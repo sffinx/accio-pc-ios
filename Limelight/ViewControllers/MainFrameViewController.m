@@ -42,6 +42,7 @@
 #include <os/proc.h>
 #include <sys/utsname.h>
 #import "../Utility/BureauDiag.h"
+#import "../Utility/BureauPalette.h"
 #import "HttpResponse.h"
 #import "HttpRequest.h"
 
@@ -217,7 +218,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
                 @"run": BureauCopy(^{ [BureauMainFrame bureauShowTailscale]; })},
           ]},
         @{@"h": @"Dépannage",
-          @"f": [NSString stringWithFormat:@"Moonlight Bureau %@ (%@)",
+          @"f": [NSString stringWithFormat:@"Accio PC %@ (%@)",
                  info[@"CFBundleShortVersionString"] ?: @"", info[@"CFBundleVersion"] ?: @""],
           @"r": @[
               @{@"t": @"Mode diagnostic", @"k": @"switch", @"v": @(BureauDiagEnabled()),
@@ -883,15 +884,15 @@ static NSMutableSet* hostList;
                         NSString* message;
                         
                         if (portTestResult == 0) {
-                            message = @"This network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC's firewall settings.\n\nVisit the Moonlight Setup Guide on GitHub for additional setup help and troubleshooting steps.";
+                            message = @"Ce réseau ne bloque pas la connexion au PC.";
                         }
                         else if (portTestResult == ML_TEST_RESULT_INCONCLUSIVE) {
-                            message = @"The network test could not be performed because none of Moonlight's connection testing servers were reachable. Check your Internet connection or try again later.";
+                            message = @"Test impossible : les serveurs de test ne répondent pas. Vérifier la connexion Internet.";
                         }
                         else {
                             char blockedPorts[512];
                             LiStringifyPortFlags(portTestResult, "\n", blockedPorts, sizeof(blockedPorts));
-                            message = [NSString stringWithFormat:@"Your current network connection seems to be blocking Moonlight. Streaming may not work while connected to this network.\n\nThe following network ports were blocked:\n%s", blockedPorts];
+                            message = [NSString stringWithFormat:@"Ce réseau bloque la connexion directe au PC. Tailscale passe quand même.\n\nPorts bloqués :\n%s", blockedPorts];
                         }
                         
                         UIAlertController* netTestAlert = [UIAlertController alertControllerWithTitle:@"Test réseau terminé" message:message preferredStyle:UIAlertControllerStyleAlert];
@@ -953,7 +954,7 @@ static NSMutableSet* hostList;
                         unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443,
                                                                                 ML_PORT_FLAG_TCP_47984 | ML_PORT_FLAG_TCP_47989);
                         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-                            error = [error stringByAppendingString:@"\n\nYour device's network connection is blocking Moonlight. Streaming may not work while connected to this network."];
+                            error = [error stringByAppendingString:@"\n\nCe réseau bloque la connexion au PC."];
                         }
                         
                         UIAlertController* hostNotFoundAlert = [UIAlertController alertControllerWithTitle:@"Ajouter un PC" message:error preferredStyle:UIAlertControllerStyleAlert];
@@ -1550,7 +1551,7 @@ static NSMutableSet* hostList;
     BOOL forwarding = [ts[@"forwarding"] boolValue];
     NSString *state = ts[@"state"];
     NSString *authURL = ts[@"authURL"];
-    _bureauTailscaleItem.tintColor = forwarding ? UIColor.systemGreenColor
+    _bureauTailscaleItem.tintColor = forwarding ? BureauAccent()
         : ([state isEqualToString:@"NeedsLogin"] ? UIColor.systemOrangeColor : [UIColor colorWithWhite:1 alpha:0.5]);
 
     if (forwarding) {
@@ -2026,28 +2027,29 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 - (void)bureauConfigureHostRow:(UICollectionViewListCell *)cell host:(TemporaryHost *)host {
     UIListContentConfiguration *c = [UIListContentConfiguration subtitleCellConfiguration];
     c.text = host.name;
+    // Accio PC: the hearth of the icon tells the state. Ember (offline), greenish ember
+    // (searching), grey pilot light (not paired), green pilot light (online), fire (session open)
     NSString *status;
-    UIColor *tint;
+    BureauFlameState flame;
     if (host.state == StateOnline && host.pairState != PairStatePaired) {
         status = @"Non appairé";
-        tint = UIColor.systemOrangeColor;
+        flame = BureauFlameUnpaired;
     } else if (host.state == StateOnline && [self bureauSessionOpen:host]) {
         status = @"Session ouverte";
-        tint = UIColor.systemGreenColor;
+        flame = BureauFlameSession;
     } else if (host.state == StateOnline) {
         status = @"En ligne";
-        tint = UIColor.systemGreenColor;
+        flame = BureauFlameOnline;
     } else if (host.state == StateOffline) {
         status = @"Hors ligne";
-        tint = UIColor.tertiaryLabelColor;
+        flame = BureauFlameOffline;
     } else {
         status = @"Recherche…";
-        tint = UIColor.secondaryLabelColor;
+        flame = BureauFlameSearching;
     }
     c.secondaryText = status;
-    c.image = [UIImage systemImageNamed:@"desktopcomputer"];
-    c.imageProperties.tintColor = tint;
-    c.imageProperties.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightRegular];
+    c.image = BureauFlameStateImage(flame, 36);
+    c.imageProperties.maximumSize = CGSizeMake(36, 36);
     c.imageProperties.reservedLayoutSize = CGSizeMake(40, 40);
     c.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
     c.secondaryTextProperties.color = UIColor.secondaryLabelColor;
@@ -2083,7 +2085,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     c.text = @"Accès à distance";
     if ([ts[@"forwarding"] boolValue]) {
         c.secondaryText = @"Actif";
-        c.imageProperties.tintColor = UIColor.systemGreenColor;
+        c.imageProperties.tintColor = BureauAccent();
     } else if ([state isEqualToString:@"NeedsLogin"]) {
         c.secondaryText = @"Connexion requise";
         c.imageProperties.tintColor = UIColor.systemOrangeColor;
@@ -2694,7 +2696,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
                 NSDateFormatter *stamp = [[NSDateFormatter alloc] init];
                 stamp.dateFormat = @"yyyyMMdd-HHmmss";
                 NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
-                               [NSString stringWithFormat:@"diagnostic-moonlight-bureau-%@.json", [stamp stringFromDate:[NSDate date]]]];
+                               [NSString stringWithFormat:@"diagnostic-accio-pc-%@.json", [stamp stringFromDate:[NSDate date]]]];
                 [json writeToURL:file atomically:YES];
                 UIViewController *top = [self bureauTopViewController];
                 UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
@@ -2879,6 +2881,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [self.navigationController setNavigationBarHidden:NO animated:NO];
     
 #if !TARGET_OS_TV
+    self.view.window.tintColor = BureauAccent();
     // Moonlight Bureau: plain system bar, same look whether the list is scrolled or not (no title
     // folding away), and without the storyboard's night-blue bar tint (the "blue band")
     UINavigationBar* navBar = self.navigationController.navigationBar;

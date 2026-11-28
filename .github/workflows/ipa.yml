@@ -1,4 +1,4 @@
-name: IPA Moonlight Bureau
+name: IPA Accio PC
 
 # Compile une IPA non signée pour iPhone (à signer ensuite par sideload : SideStore, AltStore, Sideloadly…).
 on:
@@ -106,21 +106,21 @@ jobs:
           version, build, bundle, size, date, repo, sha = sys.argv[1:]
           # Une adresse par build : une adresse fixe laisse SideStore réutiliser une IPA ou une source en cache
           url = f"https://github.com/{repo}/releases/download/latest/MoonlightBureau-{build}.ipa"
-          icon = f"https://raw.githubusercontent.com/{repo}/bureau/Limelight/Images.xcassets/AppIcon.appiconset/1024x%20icon.png"
-          desc = ("Moonlight iOS, mode bureau : zoom en pinçant en mode Touchpad, vue qui suit le curseur, "
-                  "barre d'outils (texte Unicode, raccourcis, collage depuis l'iPhone).")
+          icon = f"https://raw.githubusercontent.com/{repo}/bureau/Limelight/Images.xcassets/AppIcon.appiconset/AppIcon.png"
+          desc = ("Le bureau du PC Windows sur l'iPhone, partout : Tailscale intégré, presse-papiers partagé, "
+                  "mode données, souris façon trackpad.")
           source = {
-              "name": "Moonlight Bureau",
+              "name": "Accio PC",
               "identifier": "io.github.sffinx.moonlight-ios-bureau",
               "sourceURL": f"https://github.com/{repo}/releases/download/latest/source.json",
               "apps": [{
-                  "name": "Moonlight Bureau",
+                  "name": "Accio PC",
                   "bundleIdentifier": bundle,
                   "developerName": "sffinx (fork de Moonlight Game Streaming Project)",
-                  "subtitle": "Moonlight en mode bureau",
+                  "subtitle": "Le PC dans la poche",
                   "localizedDescription": desc,
                   "iconURL": icon,
-                  "tintColor": "#3b82f6",
+                  "tintColor": "#097B4C",
                   "category": "utilities",
                   "versions": [{
                       "version": version,
@@ -139,9 +139,9 @@ jobs:
           PY
           NOTES="IPA non signée (sideload). Build ${BUILD}, version ${VERSION}, SHA-256 ${SHA}. Source SideStore : https://github.com/${REPO}/releases/download/latest/source.json"
           if gh release view latest -R "$REPO" > /dev/null 2>&1; then
-            gh release edit latest -R "$REPO" --title "Moonlight Bureau (dernière build)" --notes "$NOTES"
+            gh release edit latest -R "$REPO" --title "Accio PC (dernière build)" --notes "$NOTES"
           else
-            gh release create latest -R "$REPO" --title "Moonlight Bureau (dernière build)" --notes "$NOTES" --target "${{ github.sha }}"
+            gh release create latest -R "$REPO" --title "Accio PC (dernière build)" --notes "$NOTES" --target "${{ github.sha }}"
           fi
           cp MoonlightBureau.ipa "MoonlightBureau-${BUILD}.ipa"
           gh release upload latest MoonlightBureau.ipa "MoonlightBureau-${BUILD}.ipa" source.json -R "$REPO" --clobber

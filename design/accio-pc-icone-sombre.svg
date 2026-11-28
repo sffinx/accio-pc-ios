@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<title>Accio PC (sombre)</title>
+
+<g transform="translate(0 -20)">
+<path d="M300 790 V500 A212 212 0 0 1 724 500 V790" fill="none" stroke="#545E57" stroke-width="36" stroke-linecap="round"/>
+<line x1="244" y1="790" x2="780" y2="790" stroke="#545E57" stroke-width="36" stroke-linecap="round"/>
+<path d="M512 330 C556 410 636 456 636 580 C636 672 580 740 512 740 C444 740 388 672 388 580 C388 500 428 466 452 418 C464 470 486 494 504 496 C494 444 488 386 512 330 Z" fill="#25D086"/>
+<path d="M512 500 C540 546 572 572 572 630 C572 680 545 712 512 712 C479 712 452 680 452 632 C452 588 486 560 512 500 Z" fill="#C5FADA"/>
+</g>
+</svg>

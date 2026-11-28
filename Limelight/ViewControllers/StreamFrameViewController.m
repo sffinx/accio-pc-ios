@@ -16,6 +16,7 @@
 #import "Utils.h"
 #import "RelativeTouchHandler.h"
 #import "../Utility/BureauDiag.h"
+#import "../Utility/BureauPalette.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -268,6 +269,169 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     return result;
 }
 
+// Accio PC: the hearth of the icon while connecting. The flame flickers, flares up and fades
+// when the PC picture arrives, or dies down to an ember when the connection fails. Same geometry
+// and colours as the app icon (BureauPalette.h). Reduce Motion: no flicker, no growing or
+// shrinking, only fades.
+@interface BureauHearthView : UIView
+- (void)bureauStartFlicker;
+- (void)bureauIgnite;
+- (void)bureauExtinguish;
+@end
+
+@implementation BureauHearthView {
+    CAShapeLayer *_arch;
+    CAShapeLayer *_ember;
+    CALayer *_fire;
+    CAShapeLayer *_flame;
+    CAShapeLayer *_core;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.userInteractionEnabled = NO;
+        self.isAccessibilityElement = NO;
+        _arch = [CAShapeLayer layer];
+        _arch.fillColor = nil;
+        _arch.strokeColor = BureauStone().CGColor;
+        _arch.lineCap = kCALineCapRound;
+        _ember = [CAShapeLayer layer];
+        _ember.fillColor = BureauListEmberDark().CGColor;
+        _ember.opacity = 0;
+        _fire = [CALayer layer];
+        _flame = [CAShapeLayer layer];
+        _flame.fillColor = BureauFlame().CGColor;
+        _core = [CAShapeLayer layer];
+        _core.fillColor = BureauCore().CGColor;
+        [self.layer addSublayer:_arch];
+        [self.layer addSublayer:_ember];
+        [self.layer addSublayer:_fire];
+        [_fire addSublayer:_flame];
+        [_fire addSublayer:_core];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
+    if (side < 1) {
+        return;
+    }
+    CGFloat k = side / 1024.0;
+    CGAffineTransform scale = CGAffineTransformMakeScale(k, k);
+    CGRect square = CGRectMake((self.bounds.size.width - side) / 2, (self.bounds.size.height - side) / 2, side, side);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    UIBezierPath *arch = BureauHearthArchPath();
+    [arch applyTransform:scale];
+    _arch.frame = square;
+    _arch.path = arch.CGPath;
+    _arch.lineWidth = 36 * k;
+    UIBezierPath *ember = BureauHearthEmberPath();
+    [ember applyTransform:scale];
+    _ember.frame = square;
+    _ember.path = ember.CGPath;
+    // The fire grows, flickers and shrinks from its base on the hearth floor
+    CGPoint base = BureauHearthFlameBase();
+    _fire.bounds = CGRectMake(0, 0, side, side);
+    _fire.anchorPoint = CGPointMake(base.x / 1024.0, base.y / 1024.0);
+    _fire.position = CGPointMake(square.origin.x + base.x * k, square.origin.y + base.y * k);
+    UIBezierPath *flame = BureauHearthFlamePath();
+    [flame applyTransform:scale];
+    _flame.frame = _fire.bounds;
+    _flame.path = flame.CGPath;
+    UIBezierPath *core = BureauHearthCorePath();
+    [core applyTransform:scale];
+    _core.frame = _fire.bounds;
+    _core.path = core.CGPath;
+    [CATransaction commit];
+}
+
+- (void)bureauStartFlicker {
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        return;
+    }
+    CAKeyframeAnimation *height = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
+    height.values = @[@1.0, @1.06, @0.97, @1.04, @0.99, @1.0];
+    height.duration = 1.6;
+    height.repeatCount = HUGE_VALF;
+    height.calculationMode = kCAAnimationCubic;
+    height.removedOnCompletion = NO;
+    [_fire addAnimation:height forKey:@"hauteur"];
+    CAKeyframeAnimation *width = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.x"];
+    width.values = @[@1.0, @0.97, @1.02, @0.98, @1.01, @1.0];
+    width.duration = 1.3;
+    width.repeatCount = HUGE_VALF;
+    width.calculationMode = kCAAnimationCubic;
+    width.removedOnCompletion = NO;
+    [_fire addAnimation:width forKey:@"largeur"];
+    CABasicAnimation *glow = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    glow.fromValue = @1.0;
+    glow.toValue = @0.8;
+    glow.duration = 0.9;
+    glow.autoreverses = YES;
+    glow.repeatCount = HUGE_VALF;
+    glow.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    glow.removedOnCompletion = NO;
+    [_core addAnimation:glow forKey:@"lueur"];
+}
+
+- (void)bureauIgnite {
+    [_fire removeAllAnimations];
+    [_core removeAllAnimations];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CABasicAnimation *flare = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        flare.fromValue = @1.0;
+        flare.toValue = @1.35;
+        flare.duration = 0.35;
+        flare.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        flare.fillMode = kCAFillModeForwards;
+        flare.removedOnCompletion = NO;
+        [_fire addAnimation:flare forKey:@"embrasement"];
+    }
+    [UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self.alpha = 0;
+    } completion:^(BOOL finished) {
+        [self removeFromSuperview];
+    }];
+}
+
+- (void)bureauExtinguish {
+    [_fire removeAllAnimations];
+    [_core removeAllAnimations];
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:0.6];
+    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn]];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        _fire.transform = CATransform3DMakeScale(0.3, 0.3, 1);
+    }
+    _fire.opacity = 0;
+    _ember.opacity = 1;
+    [CATransaction commit];
+}
+@end
+
+// Connection stages of moonlight-common-c (Connection.c, stageNames), in French for the alerts
+static NSString *BureauStageName(const char *stageName) {
+    NSString *name = stageName != NULL ? [NSString stringWithUTF8String:stageName] : nil;
+    NSDictionary<NSString *, NSString *> *french = @{
+        @"platform initialization": @"initialisation",
+        @"name resolution": @"recherche de l'adresse",
+        @"audio stream initialization": @"préparation du son",
+        @"RTSP handshake": @"ouverture de la session",
+        @"control stream initialization": @"préparation du contrôle",
+        @"video stream initialization": @"préparation de l'image",
+        @"input stream initialization": @"préparation des commandes",
+        @"control stream establishment": @"connexion du contrôle",
+        @"video stream establishment": @"connexion de l'image",
+        @"audio stream establishment": @"connexion du son",
+        @"input stream establishment": @"connexion des commandes",
+    };
+    return (name != nil ? french[name] : nil) ?: (name ?: @"?");
+}
+
 // The stream screen on display, for the reports sent by themselves (live figures)
 static __weak StreamFrameViewController *BureauActiveStream;
 
@@ -356,6 +520,7 @@ static dispatch_queue_t BureauInputQueue(void) {
     UIButton *_bureauKeyRowButton;  // small button above the menu button, unfolds the row
     NSTimer *_bureauDiagTimer;      // live figures every 5 s while the diagnostic mode is on
     NSTimeInterval _bureauStreamStart; // uptime when this screen was created (connection timings)
+    BureauHearthView *_bureauHearth;   // hearth while connecting, nil once the picture is there
     BOOL _bureauFirstFrameSeen;
 #endif
 }
@@ -407,8 +572,8 @@ static dispatch_queue_t BureauInputQueue(void) {
 #if TARGET_OS_TV
     [_stageLabel setText:[NSString stringWithFormat:@"Starting %@...", self.streamConfig.appName]];
 #else
-    // Moonlight Bureau: same night-blue as the main screen, French text
-    self.view.backgroundColor = [UIColor colorWithRed:0.05 green:0.06 blue:0.11 alpha:1];
+    // Accio PC: the dark hearth of the icon behind the connection, French text
+    self.view.backgroundColor = BureauHearth();
     [_stageLabel setText:@"Connexion au PC…"];
     _stageLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
 #endif
@@ -567,22 +732,36 @@ static dispatch_queue_t BureauInputQueue(void) {
     [self.view addSubview:_tipLabel];
 
 #if !TARGET_OS_TV
-    for (UIView *v in @[_stageLabel, _spinner, _tipLabel]) {
+    // Accio PC: the hearth replaces the spinner
+    _spinner.hidden = YES;
+    _bureauHearth = [[BureauHearthView alloc] initWithFrame:CGRectZero];
+    [self.view addSubview:_bureauHearth];
+    for (UIView *v in @[_stageLabel, _spinner, _tipLabel, _bureauHearth]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
     }
     _stageLabel.numberOfLines = 0;
     UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
+    // Hearth (96 pt, at most 28 % of a short safe area) just above the centre and the text under
+    // it: hearth + text are centred, a longer text only grows downwards, the hearth never moves
+    NSLayoutConstraint *hearthSize = [_bureauHearth.widthAnchor constraintEqualToConstant:96];
+    hearthSize.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
+        hearthSize,
+        [_bureauHearth.widthAnchor constraintLessThanOrEqualToAnchor:safeArea.heightAnchor multiplier:0.28],
+        [_bureauHearth.heightAnchor constraintEqualToAnchor:_bureauHearth.widthAnchor],
+        [_bureauHearth.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
+        [_bureauHearth.centerYAnchor constraintEqualToAnchor:safeArea.centerYAnchor constant:-18],
         [_spinner.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
         [_spinner.bottomAnchor constraintEqualToAnchor:_stageLabel.topAnchor constant:-14],
+        [_stageLabel.topAnchor constraintEqualToAnchor:_bureauHearth.bottomAnchor constant:16],
         [_stageLabel.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
-        [_stageLabel.centerYAnchor constraintEqualToAnchor:safeArea.centerYAnchor],
         [_stageLabel.widthAnchor constraintLessThanOrEqualToAnchor:safeArea.widthAnchor constant:-48],
         [_tipLabel.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
         [_tipLabel.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor constant:-24],
         [_tipLabel.widthAnchor constraintLessThanOrEqualToAnchor:safeArea.widthAnchor constant:-48],
     ]];
     _tipLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6];
+    [_bureauHearth bureauStartFlicker];
     [self setupBureauToolbar];
 #endif
 }
@@ -941,7 +1120,7 @@ static dispatch_queue_t BureauInputQueue(void) {
         
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
             title = @"Erreur de connexion";
-            message = @"Le réseau du téléphone bloque Moonlight : la session risque de ne pas marcher sur ce réseau.";
+            message = @"Le réseau du téléphone bloque la connexion au PC : la session risque de ne pas marcher sur ce réseau.";
         }
         else {
             switch (errorCode) {
@@ -994,6 +1173,9 @@ static dispatch_queue_t BureauInputQueue(void) {
             }
         }
         
+#if !TARGET_OS_TV
+        [self->_bureauHearth bureauExtinguish];
+#endif
         UIAlertController* conTermAlert = [UIAlertController alertControllerWithTitle:title
                                                                               message:message
                                                                        preferredStyle:UIAlertControllerStyleAlert];
@@ -1039,14 +1221,19 @@ static dispatch_queue_t BureauInputQueue(void) {
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
+#if TARGET_OS_TV
         NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
+#else
+        [self->_bureauHearth bureauExtinguish];
+        NSString* message = [NSString stringWithFormat:@"Étape « %@ » en échec (code %d).", BureauStageName(stageName), errorCode];
+#endif
         if (portTestFlags != 0) {
             char failingPorts[256];
             LiStringifyPortFlags(portTestFlags, "\n", failingPorts, sizeof(failingPorts));
             message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nPorts à vérifier (pare-feu, Tailscale) :\n%s", failingPorts]];
         }
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            message = [message stringByAppendingString:@"\n\nLe réseau du téléphone bloque Moonlight : la session risque de ne pas marcher sur ce réseau."];
+            message = [message stringByAppendingString:@"\n\nLe réseau du téléphone bloque la connexion au PC : la session risque de ne pas marcher sur ce réseau."];
         }
         
         UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connexion impossible"
@@ -1065,8 +1252,11 @@ static dispatch_queue_t BureauInputQueue(void) {
 - (void) launchFailed:(NSString*)message {
     Log(LOG_I, @"Launch failed: %@", message);
     BureauDiagAnomaly(@"launch_fail", [NSString stringWithFormat:@"Lancement refusé : %@", message]);
-    
+
     dispatch_async(dispatch_get_main_queue(), ^{
+#if !TARGET_OS_TV
+        [self->_bureauHearth bureauExtinguish];
+#endif
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
@@ -1172,6 +1362,14 @@ static dispatch_queue_t BureauInputQueue(void) {
 }
 
 - (void) videoContentShown {
+#if !TARGET_OS_TV
+    // The fire flares up and fades over the first picture of the PC
+    if (_bureauHearth != nil) {
+        [_bureauHearth bureauIgnite];
+        _bureauHearth = nil;
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft] impactOccurred];
+    }
+#endif
     if (!_bureauFirstFrameSeen) {
         _bureauFirstFrameSeen = YES;
         long long ms = [self bureauSinceStart];

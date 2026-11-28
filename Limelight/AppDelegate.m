@@ -11,6 +11,7 @@
 #import "Stream/TailscaleBridge.h"
 #import "MainFrameViewController.h"
 #import "Utility/BureauDiag.h"
+#import "Utility/BureauPalette.h"
 #endif
 
 @implementation AppDelegate
@@ -30,6 +31,9 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
 #if !TARGET_OS_TV
     BureauDiagInstall();
+    // Accio PC: one accent colour (OKLCH hue 158, light/dark) for the whole interface
+    self.window.tintColor = BureauAccent();
+    [UISwitch appearance].onTintColor = BureauAccent();
     // Moonlight Bureau: Tailscale inside the app. The node "iphone-moonlight-bureau" relays the
     // ports of the PC's phone instance (Sunshine Tel, 48984-49010) from 127.0.0.1 to the PC
     // "pc-maison". Its login is kept in Application Support/tailscale.
