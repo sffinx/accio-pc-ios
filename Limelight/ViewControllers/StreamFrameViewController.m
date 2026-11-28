@@ -1043,6 +1043,10 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     });
 }
 
+- (void)puffSmoke {
+    [self bureauSmokeAfter:0.05 height:0.8];
+}
+
 // PC removed: the fire goes out, then the whole hearth fades before the row leaves
 - (void)putOut {
     _bureauWaking = NO;

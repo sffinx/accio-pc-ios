@@ -358,6 +358,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
 @interface BureauHearthAnimator : NSObject <UIViewControllerAnimatedTransitioning>
 @property (nonatomic) BOOL opening;
 @property (nonatomic, copy) CGRect (^iconRect)(void); // row icon in window coordinates, CGRectNull if not on screen
+@property (nonatomic, copy) void (^landed)(void);     // chosen disconnection: the screen is back in its row
 @end
 
 @implementation BureauHearthAnimator
@@ -504,6 +505,9 @@ static UIVisualEffect *BureauGlassEffect(void) {
         if (BureauLandingExpected) {
             BureauLandingExpected = NO;
             BureauHaptic(BureauHapticLand);
+            if (self.landed != nil) {
+                self.landed();
+            }
         }
         BOOL done = ![context transitionWasCancelled];
         [context completeTransition:done];
@@ -2791,6 +2795,16 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         animator.iconRect = ^CGRect{
             MainFrameViewController *strongSelf = weakSelf;
             return strongSelf != nil ? [strongSelf bureauIconRectForHostUUID:uuid] : CGRectNull;
+        };
+        // Back into the hearth of its row: a wisp of smoke rises from it
+        animator.landed = ^{
+            MainFrameViewController *strongSelf = weakSelf;
+            for (TemporaryHost *h in strongSelf != nil ? strongSelf->_bureauHostRows : @[]) {
+                if (uuid != nil && [h.uuid isEqualToString:uuid]) {
+                    [[strongSelf bureauCellForHost:h].bureauHearth puffSmoke];
+                    break;
+                }
+            }
         };
         return animator;
     }

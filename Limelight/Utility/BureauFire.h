@@ -227,6 +227,7 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 - (void)setPressed:(BOOL)pressed;
 - (void)throwPowder;                   // the tap that opens the PC
 - (void)putOut;                        // PC removed: flame out, smoke
+- (void)puffSmoke;                     // a wisp of smoke rises (a session went back into this hearth)
 @end
 
 // Wall of emerald flames rising over a whole view (opening a session, chosen disconnection)
