@@ -50,6 +50,18 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice"
 
 #include <Limelight.h>
 
+#if !TARGET_OS_TV
+// Moonlight Bureau: gradient background whose layer always has the view's size (rotation
+// included). A sublayer kept the old width after a rotation: a lighter band cut on one side.
+@interface BureauGradientView : UIView
+@end
+@implementation BureauGradientView
++ (Class)layerClass {
+    return [CAGradientLayer class];
+}
+@end
+#endif
+
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
     TemporaryHost* _selectedHost;
@@ -1671,7 +1683,8 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     if (_bureauBackground == nil) {
-        _bureauBackground = [CAGradientLayer layer];
+        BureauGradientView *background = [[BureauGradientView alloc] init];
+        _bureauBackground = (CAGradientLayer *)background.layer;
         _bureauBackground.colors = @[
             (id)[UIColor colorWithRed:0.10 green:0.13 blue:0.24 alpha:1].CGColor,
             (id)[UIColor colorWithRed:0.04 green:0.05 blue:0.09 alpha:1].CGColor,
@@ -1679,29 +1692,42 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         _bureauBackground.startPoint = CGPointMake(0.2, 0);
         _bureauBackground.endPoint = CGPointMake(0.8, 1);
         // The view is the collection view (it scrolls): the gradient goes in its fixed backgroundView
-        UIView *background = [[UIView alloc] init];
-        [background.layer addSublayer:_bureauBackground];
         self.collectionView.backgroundView = background;
     }
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _bureauBackground.frame = self.collectionView.backgroundView.bounds.size.width > 0 ? self.collectionView.backgroundView.bounds : self.view.bounds;
-    [CATransaction commit];
 
     // Settings panel: 510 pt in landscape, but never wider than the screen minus a strip
     // that keeps the gear button visible (portrait iPhone is 430 pt wide)
     self.revealViewController.rearViewRevealWidth = MIN(510, self.view.bounds.size.width - 56);
 
-    CGRect area = self.collectionView.safeAreaLayoutGuide.layoutFrame;
-    if (!CGRectEqualToRect(hostScrollView.frame, area)) {
+    // PC cards: the visible part of the screen under the bar (bounds of a scroll view =
+    // what is shown). The safe-area guide of the collection view follows its scrolled content:
+    // after a rotation the cards were placed for the old size, off screen in landscape and
+    // too low in portrait.
+    CGRect area = UIEdgeInsetsInsetRect(self.collectionView.bounds, self.collectionView.safeAreaInsets);
+    BOOL moved = !CGRectEqualToRect(hostScrollView.frame, area);
+    if (moved) {
         hostScrollView.frame = area;
     }
     CGFloat key = area.size.width * 10000 + area.size.height;
-    if (fabs(_bureauHostsWidth - key) > 0.5) {
+    BOOL resized = fabs(_bureauHostsWidth - key) > 0.5;
+    if (moved || resized) {
         _bureauHostsWidth = key;
         [self bureauLayoutHostCards];
+    }
+    if (resized) {
         [self.collectionView.collectionViewLayout invalidateLayout];
     }
+}
+
+// After a rotation, lay everything out again for the final size
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        self->_bureauHostsWidth = 0;
+        [self.view setNeedsLayout];
+        [self.view layoutIfNeeded];
+        [self.collectionView.collectionViewLayout invalidateLayout];
+    }];
 }
 #endif
 
