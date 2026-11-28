@@ -1422,8 +1422,8 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 
 + (UIApplicationShortcutItem *)bureauQuitShortcutItem {
     return [[UIApplicationShortcutItem alloc] initWithType:BUREAU_QUIT_TYPE
-                                            localizedTitle:@"Fermer la session du PC"
-                                         localizedSubtitle:@"Ferme le bureau ouvert à distance"
+                                            localizedTitle:@"Déconnecter le PC"
+                                         localizedSubtitle:@"Ferme la session ouverte à distance"
                                                       icon:[UIApplicationShortcutIcon iconWithSystemImageName:@"xmark.circle"]
                                                   userInfo:nil];
 }
@@ -1449,50 +1449,10 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     return top;
 }
 
-// The app opens (iOS always opens it for a home-screen action), stops a running stream,
-// asks the PC to close the session, then goes back to the home screen by itself.
-// Small "working" box drawn straight on the window: an alert could not be presented while the
-// stream screen was closing (no message, and the app never went back to the home screen)
-+ (UIView *)bureauShowBusy:(NSString *)text {
-    UIWindow *window = [UIApplication sharedApplication].delegate.window;
-    UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
-    box.layer.cornerRadius = 16;
-    box.clipsToBounds = YES;
-    box.translatesAutoresizingMaskIntoConstraints = NO;
-    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    spinner.color = UIColor.whiteColor;
-    [spinner startAnimating];
-    UILabel *label = [[UILabel alloc] init];
-    label.text = text;
-    label.textColor = UIColor.whiteColor;
-    label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[spinner, label]];
-    stack.axis = UILayoutConstraintAxisHorizontal;
-    stack.spacing = 10;
-    stack.alignment = UIStackViewAlignmentCenter;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [box.contentView addSubview:stack];
-    [window addSubview:box];
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:18],
-        [stack.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-18],
-        [stack.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:14],
-        [stack.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-14],
-        [box.centerXAnchor constraintEqualToAnchor:window.centerXAnchor],
-        [box.centerYAnchor constraintEqualToAnchor:window.centerYAnchor],
-    ]];
-    return box;
-}
-
-// The app opens (iOS always opens it for a home-screen action), stops a running stream,
-// asks the PC to close the session, then goes back to the home screen by itself.
-+ (void)bureauQuitSessionFromShortcut {
-    static BOOL running = NO;
-    if (running) {
-        return; // second tap while the first one works
-    }
-    running = YES;
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauStopStreamForQuit" object:nil];
+// Asks the last PC to close its session (Sunshine /cancel). The in-app Tailscale relay when the
+// PC has one (it works everywhere; a home address on 4G/5G only costs time), otherwise its other
+// addresses. Up to 25 s while Tailscale starts; 8 s per try instead of the usual 60.
++ (void)bureauSendQuitToLastPC:(void (^)(BOOL answered, BOOL closed))done {
     NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
     TemporaryHost *host = nil;
     for (TemporaryHost *h in [[[DataManager alloc] init] getHosts]) {
@@ -1501,11 +1461,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             break;
         }
     }
-    UIView *busy = [self bureauShowBusy:@"Fermeture de la session du PC…"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        // The in-app Tailscale relay when the PC has one (it works everywhere; a home address
-        // on 4G/5G only costs time), otherwise its other addresses. Up to 25 s while
-        // Tailscale starts; 8 s per try instead of the usual 60.
         NSMutableArray *addresses = [NSMutableArray array];
         for (NSString *a in @[host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @""]) {
             if ([a hasPrefix:@"127.0.0.1:"]) {
@@ -1543,28 +1499,61 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            running = NO;
-            [busy removeFromSuperview];
             if (answered) {
                 [self bureauUpdateQuitShortcut:NO];
+                [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauSessionClosed" object:nil];
             }
-            if (closed) {
-                [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
-                UIApplication *app = UIApplication.sharedApplication;
-                SEL suspend = NSSelectorFromString(@"suspend");
-                if ([app respondsToSelector:suspend]) {
-                    ((void (*)(id, SEL))[app methodForSelector:suspend])(app, suspend);
-                }
-                return;
-            }
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Session non fermée"
-                message:(answered ? @"Le PC a refusé la demande : la session est peut-être déjà fermée."
-                                  : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès à distance est connecté.")
-                preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-            [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+            done(answered, closed);
         });
     });
+}
+
+// "Se déconnecter" in the session: the stream has stopped; the PC session is closed too, and the
+// app stays on the PC's app list (launch "Desktop" again to come back)
++ (void)bureauCloseSessionOnPC {
+    UIView *busy = [self bureauShowBusy:@"Déconnexion…"];
+    [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
+        [busy removeFromSuperview];
+        if (answered) {
+            return;
+        }
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC injoignable"
+            message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être restée ouverte. Elle se fermera à la prochaine connexion ou avec l'appui long sur l'icône de l'appli."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+    }];
+}
+
+// Home-screen action "Déconnecter le PC": iOS always opens the app for it. It stops a running
+// stream, closes the PC session, then goes back to the home screen by itself.
++ (void)bureauQuitSessionFromShortcut {
+    static BOOL running = NO;
+    if (running) {
+        return; // second tap while the first one works
+    }
+    running = YES;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauStopStreamForQuit" object:nil];
+    UIView *busy = [self bureauShowBusy:@"Déconnexion du PC…"];
+    [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
+        running = NO;
+        [busy removeFromSuperview];
+        if (closed) {
+            [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+            UIApplication *app = UIApplication.sharedApplication;
+            SEL suspend = NSSelectorFromString(@"suspend");
+            if ([app respondsToSelector:suspend]) {
+                ((void (*)(id, SEL))[app methodForSelector:suspend])(app, suspend);
+            }
+            return;
+        }
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC non déconnecté"
+            message:(answered ? @"Le PC a refusé la demande : sa session est peut-être déjà fermée."
+                              : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès à distance est connecté.")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+    }];
 }
 
 #pragma mark Moonlight Bureau: direct launch and resume
@@ -1798,6 +1787,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     }
     
 #if !TARGET_OS_TV
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSessionClosed" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(beginForegroundRefresh)
+                                                 name:@"MoonlightBureauSessionClosed" object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauWillTerminate" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauQuitOnTerminate)
                                                  name:@"MoonlightBureauWillTerminate" object:nil];

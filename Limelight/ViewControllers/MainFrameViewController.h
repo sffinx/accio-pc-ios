@@ -36,9 +36,11 @@
 + (BOOL)bureauSessionInDataMode;
 + (int)bureauDataModeBitrate;
 
-// Home-screen action "Fermer la session du PC", shown only while a session is open
+// Home-screen action "Déconnecter le PC", shown only while a session is open
 + (void)bureauUpdateQuitShortcut:(BOOL)sessionOpen;
 + (void)bureauQuitSessionFromShortcut;
+// "Se déconnecter" in a session: closes the PC session, the app stays on the app list
++ (void)bureauCloseSessionOnPC;
 #endif
 
 @end

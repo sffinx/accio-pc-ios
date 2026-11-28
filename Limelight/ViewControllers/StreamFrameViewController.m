@@ -2166,40 +2166,21 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [_scrollView setZoomScale:1.0 animated:YES];
 }
 
-// Confirmation against mis-taps, then the app closes (not back to the PC list)
+// Confirmation against mis-taps. The stream stops, the session on the PC is closed, and the app
+// shows the PC's app list: launching "Desktop" again starts a new session. The app stays open
+// (builds 45-52 closed it, which was confusing).
 - (void)bureauDisconnect {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Se déconnecter ?"
-                                                                    message:@"La connexion s'arrête et l'appli se ferme. Ta session reste ouverte sur le PC."
+                                                                    message:@"La session sur le PC se ferme. Pour y revenir, touche « Desktop »."
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [self bureauQuitApp];
+        Log(LOG_I, @"Moonlight Bureau: disconnect, closing the PC session");
+        [MainFrameViewController bureauCancelResume];
+        [self returnToMainFrame];
+        [MainFrameViewController bureauCloseSessionOnPC];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
-}
-
-// The stream stops cleanly (returnToMainFrame -> stopStream), then the app goes to the home
-// screen with the usual animation and ends. Nothing to resume at the next opening.
-// Build 45-51: iOS froze the app as soon as it reached the home screen (nothing playing
-// any more), so the planned exit never ran and the app came back on its app list. A
-// background task keeps it running until the end.
-- (void)bureauQuitApp {
-    Log(LOG_I, @"Moonlight Bureau: disconnect and quit the app");
-    [MainFrameViewController bureauCancelResume];
-    UIApplication *app = UIApplication.sharedApplication;
-    [app beginBackgroundTaskWithName:@"Quitter" expirationHandler:^{
-        exit(0);
-    }];
-    [self returnToMainFrame];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        SEL suspend = NSSelectorFromString(@"suspend");
-        if ([app respondsToSelector:suspend]) {
-            ((void (*)(id, SEL))[app methodForSelector:suspend])(app, suspend);
-        }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            exit(0);
-        });
-    });
 }
 
 - (void)bureauKeyButton:(UIButton *)sender {
@@ -2409,7 +2390,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-// Home-screen "Fermer la session du PC" while this stream is open: stop it first
+// Home-screen "Déconnecter le PC" while this stream is open: stop it first
 - (void)bureauStopForQuit {
     [MainFrameViewController bureauCancelResume];
     [self returnToMainFrame];

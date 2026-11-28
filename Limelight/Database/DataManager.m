@@ -154,8 +154,19 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
     return CGSizeMake(width, shortSide);
 }
 
+// Whole screen in landscape, in physical pixels (2796x1290 on an iPhone 15 Pro Max): the picture
+// fills the screen, under the Dynamic Island and the rounded corners, instead of the safe area
+// with black bars on both sides.
++ (CGSize) bureauFullScreenSize {
+    UIScreen* screen = [UIScreen mainScreen];
+    CGFloat scale = screen.scale;
+    CGFloat longSide = MAX(screen.bounds.size.width, screen.bounds.size.height) * scale;
+    CGFloat shortSide = MIN(screen.bounds.size.width, screen.bounds.size.height) * scale;
+    return CGSizeMake(floor(longSide / 2) * 2, floor(shortSide / 2) * 2);
+}
+
 - (void) applyBureauProfile {
-    CGSize size = [DataManager bureauSafeAreaSize];
+    CGSize size = [DataManager bureauFullScreenSize];
     NSInteger framerate = [UIScreen mainScreen].maximumFramesPerSecond > 62 ? 120 : 60;
     [self saveSettingsWithBitrate:30000           // 30 Mb/s (lower it on cellular)
                         framerate:framerate
@@ -180,6 +191,32 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
 - (void) applyBureauProfileIfNeeded {
     if (![[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_PROFILE_KEY]) {
         [self applyBureauProfile];
+    }
+    // Once: the old default (safe area, black bars) becomes the whole screen. Any other
+    // resolution chosen in the settings is kept.
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauFullScreenV1"]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauFullScreenV1"];
+        TemporarySettings* cur = [self getSettings];
+        CGSize safe = [DataManager bureauSafeAreaSize];
+        CGSize full = [DataManager bureauFullScreenSize];
+        if ([cur.width intValue] == (int)safe.width && [cur.height intValue] == (int)safe.height && safe.width < full.width) {
+            [self saveSettingsWithBitrate:[cur.bitrate integerValue]
+                                framerate:[cur.framerate integerValue]
+                                   height:(NSInteger)full.height
+                                    width:(NSInteger)full.width
+                              audioConfig:[cur.audioConfig integerValue]
+                         onscreenControls:[cur.onscreenControls integerValue]
+                            optimizeGames:cur.optimizeGames
+                          multiController:cur.multiController
+                          swapABXYButtons:cur.swapABXYButtons
+                                audioOnPC:cur.playAudioOnPC
+                           preferredCodec:cur.preferredCodec
+                           useFramePacing:cur.useFramePacing
+                                enableHdr:cur.enableHdr
+                           btMouseSupport:cur.btMouseSupport
+                        absoluteTouchMode:cur.absoluteTouchMode
+                             statsOverlay:cur.statsOverlay];
+        }
     }
 }
 
