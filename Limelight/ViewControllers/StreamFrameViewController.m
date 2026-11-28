@@ -488,23 +488,32 @@ static void BureauLayerFade(CALayer *layer, float from, float to, CFTimeInterval
     }
 }
 
+// The picture is there: its flame went to the transition, the stones fade and the hearth leaves
 - (void)bureauIgnite {
     [self bureauStopLife];
-    if (!UIAccessibilityIsReduceMotionEnabled()) {
-        CABasicAnimation *flare = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-        flare.fromValue = @1.0;
-        flare.toValue = @1.35;
-        flare.duration = 0.35;
-        flare.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-        flare.fillMode = kCAFillModeForwards;
-        flare.removedOnCompletion = NO;
-        [_fire addAnimation:flare forKey:@"embrasement"];
-    }
-    [UIView animateWithDuration:0.35 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
         self.alpha = 0;
     } completion:^(BOOL finished) {
         [self removeFromSuperview];
     }];
+}
+
+- (void)bureauHideFlame {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _fire.opacity = 0;
+    [CATransaction commit];
+}
+
+- (CGPoint)flameBaseInView:(UIView *)view {
+    CGRect square = [self bureauSquare];
+    CGFloat k = square.size.width / 1024.0;
+    CGPoint base = BureauHearthFlameBase();
+    return [self convertPoint:CGPointMake(square.origin.x + base.x * k, square.origin.y + base.y * k) toView:view];
+}
+
+- (CGFloat)flameScale {
+    return [self bureauSquare].size.width / 1024.0;
 }
 
 - (void)bureauSmokeAfter:(NSTimeInterval)delay {
@@ -678,6 +687,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     CALayer *_fire;
     CAShapeLayer *_flame;
     CAShapeLayer *_core;
+    CAGradientLayer *_halo;          // light around the hearth when it lights up
     BureauFlameState _bureauState;
     BOOL _bureauWaking;
     BOOL _bureauClosing;
@@ -696,6 +706,12 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
         _fire = [CALayer layer];
         _flame = [CAShapeLayer layer];
         _core = [CAShapeLayer layer];
+        _halo = [CAGradientLayer layer];
+        _halo.type = kCAGradientLayerRadial;
+        _halo.startPoint = CGPointMake(0.5, 0.5);
+        _halo.endPoint = CGPointMake(1, 1);
+        _halo.opacity = 0;
+        [self.layer addSublayer:_halo];
         [self.layer addSublayer:_arch];
         [self.layer addSublayer:_ember];
         [self.layer addSublayer:_fire];
@@ -741,6 +757,8 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     _flame.fillColor = [self bureauFlameColorFor:_bureauState].CGColor;
     _core.fillColor = (dark ? BureauListCoreDark() : BureauListCoreLight()).CGColor;
     _core.opacity = _bureauState == BureauFlameUnpaired ? 0 : 1;
+    UIColor *light = dark ? BureauListFlameDark() : BureauListFlameLight();
+    _halo.colors = @[(id)[light colorWithAlphaComponent:(dark ? 0.55 : 0.4)].CGColor, (id)[light colorWithAlphaComponent:0].CGColor];
     [CATransaction commit];
 }
 
@@ -791,6 +809,8 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     _core.anchorPoint = CGPointMake(coreCenter.x / side, coreCenter.y / side);
     _core.position = coreCenter;
     _core.path = core.CGPath;
+    _halo.bounds = CGRectMake(0, 0, side * 2.2, side * 2.2);
+    _halo.position = CGPointMake(square.origin.x + 512 * k, square.origin.y + (613.5 + BureauHearthShift) * k);
     [CATransaction commit];
 }
 
@@ -815,7 +835,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
         // Lights up: the flame grows out of the ember
         if (motion) {
             CAKeyframeAnimation *grow = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-            grow.values = @[@0.05, @(to * 1.16), @(to)];
+            grow.values = @[@0.05, @(to * 1.3), @(to)];
             grow.keyTimes = @[@0, @0.62, @1];
             grow.duration = 0.5;
             grow.timingFunctions = @[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
@@ -824,6 +844,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
         }
         BureauLayerFade(_fire, 0, 1, 0.18, 0, @"fondu");
         BureauLayerFade(_ember, 1, 0, 0.3, 0.05, @"fondu");
+        [self bloom];
     } else if (animated && from > 0 && to == 0) {
         // Goes out: the flame sinks into the ember, a wisp of smoke
         if (motion) {
@@ -1001,46 +1022,60 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     [CATransaction commit];
 }
 
-// The tap that opens the PC: a pinch of powder falls into the hearth and the flame leaps up
-- (void)throwPowder {
-    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
-    CGFloat to = BureauRowFireScale(_bureauState);
-    if (side < 1 || to == 0) {
-        return;
-    }
+// A halo of light opens around the hearth and fades (lighting up, the tap that opens the PC)
+- (void)bloom {
+    CAKeyframeAnimation *light = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    light.values = @[@0, @1, @0];
+    light.keyTimes = @[@0, @0.25, @1];
+    light.duration = 0.7;
+    [_halo addAnimation:light forKey:@"eclat"];
     if (!UIAccessibilityIsReduceMotionEnabled()) {
-        CAKeyframeAnimation *leap = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-        leap.values = @[@(to), @(to), @(to * 1.32), @(to * 1.1), @(to)];
-        leap.keyTimes = @[@0, @0.25, @0.5, @0.8, @1];
-        leap.duration = 0.6;
-        [_fire addAnimation:leap forKey:@"poudre"];
+        CAKeyframeAnimation *grow = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+        grow.values = @[@0.5, @1.0, @1.25];
+        grow.keyTimes = @[@0, @0.25, @1];
+        grow.duration = 0.7;
+        [_halo addAnimation:grow forKey:@"ampleur"];
     }
-    if (BureauFireLite()) {
+}
+
+// The tap that opens the PC: light around the hearth and the flame leaps up, exactly as the
+// opening transition starts from it
+- (void)flare {
+    [self bloom];
+    CGFloat to = BureauRowFireScale(_bureauState);
+    if (to == 0 || UIAccessibilityIsReduceMotionEnabled()) {
         return;
     }
-    BOOL dark = [self bureauDark];
-    CAEmitterLayer *powder = [CAEmitterLayer layer];
-    powder.frame = self.bounds;
-    powder.emitterShape = kCAEmitterLayerLine;
-    powder.emitterPosition = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + side * 0.05);
-    powder.emitterSize = CGSizeMake(side * 0.5, 1);
-    powder.renderMode = dark ? kCAEmitterLayerAdditive : kCAEmitterLayerUnordered;
-    CAEmitterCell *grain = BureauSparkCell(dark ? BureauCore() : BureauListFlameLight(), 70, 0.45, 36, side / 120.0);
-    grain.emissionLongitude = M_PI_2;
-    grain.emissionRange = M_PI / 9;
-    grain.yAcceleration = 140;
-    CAEmitterCell *glint = BureauSparkCell(dark ? BureauListFlameDark() : BureauListSearchLight(), 40, 0.35, 28, side / 150.0);
-    glint.emissionLongitude = M_PI_2;
-    glint.emissionRange = M_PI / 7;
-    glint.yAcceleration = 120;
-    powder.emitterCells = @[grain, glint];
-    [self.layer addSublayer:powder];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        powder.birthRate = 0;
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [powder removeFromSuperlayer];
-    });
+    CAKeyframeAnimation *leap = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    leap.values = @[@(to), @(to * 1.3), @(to * 1.3), @(to)];
+    leap.keyTimes = @[@0, @0.25, @0.7, @1];
+    leap.duration = 0.6;
+    leap.timingFunctions = @[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+                             [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear],
+                             [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
+    [_fire addAnimation:leap forKey:@"embrasement"];
+}
+
+- (CGPoint)flameBaseInView:(UIView *)view {
+    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
+    CGFloat k = side / 1024.0;
+    CGPoint base = BureauHearthFlameBase();
+    CGPoint local = CGPointMake((self.bounds.size.width - side) / 2 + base.x * k, (self.bounds.size.height - side) / 2 + base.y * k);
+    return [self convertPoint:local toView:view];
+}
+
+- (CGFloat)flameScale {
+    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
+    CGFloat fire = BureauRowFireScale(_bureauState);
+    return side / 1024.0 * (fire > 0 ? fire : 0.62);
+}
+
+- (UIColor *)flameColor {
+    return [self bureauFlameColorFor:_bureauState];
+}
+
+- (UIColor *)coreColor {
+    return [self bureauDark] ? BureauListCoreDark() : BureauListCoreLight();
 }
 
 - (void)puffSmoke {
@@ -1067,140 +1102,213 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
 }
 @end
 
-// Wall of emerald flames that rises over a view: pointed tongues with a light core, sparks torn
-// off the tips, and the dark of the hearth behind them
-@implementation BureauFlameCurtainView {
-    CALayer *_wall;
-    CAShapeLayer *_outer;
-    CAShapeLayer *_inner;
-    CAShapeLayer *_dark;
-    CAEmitterLayer *_sparks;
-    CGFloat _band;
-}
+// The flame of the icon as the window between two scenes (a container transform, the same motion
+// for every change of scene). Keyframed paths, so the edge stays sharp at every size.
+@implementation BureauFlamePortal
 
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        self.backgroundColor = UIColor.clearColor;
-        self.userInteractionEnabled = YES; // nothing goes through while the flames pass
-        _wall = [CALayer layer];
-        _outer = [CAShapeLayer layer];
-        _outer.fillColor = BureauFlame().CGColor;
-        _inner = [CAShapeLayer layer];
-        _inner.fillColor = BureauCore().CGColor;
-        _dark = [CAShapeLayer layer];
-        _dark.fillColor = BureauHearth().CGColor;
-        [_wall addSublayer:_outer];
-        [_wall addSublayer:_inner];
-        [_wall addSublayer:_dark];
-        [self.layer addSublayer:_wall];
-        [self bureauBuild];
-    }
-    return self;
-}
-
-- (void)bureauBuild {
-    CGFloat width = self.bounds.size.width;
-    CGFloat height = self.bounds.size.height;
-    _band = MIN(170, MAX(110, height * 0.2));
-    CGFloat band = _band;
-    NSUInteger tongues = MAX((NSUInteger)6, (NSUInteger)lround(width / 48.0));
-    CGFloat bottom = height + band + 2;
-    NSMutableArray *outer = [NSMutableArray array];
-    NSMutableArray *inner = [NSMutableArray array];
-    for (NSUInteger v = 0; v < 3; v++) {
-        [outer addObject:(__bridge id)BureauFlameWallPath(width, band, bottom, BureauFlameHeights(tongues, band * 0.95, 0.45, v + 1)).CGPath];
-        [inner addObject:(__bridge id)BureauFlameWallPath(width, band, bottom, BureauFlameHeights(tongues, band * 0.5, 0.3, v + 4)).CGPath];
-    }
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _wall.frame = CGRectMake(0, height, width, height + band);
-    _outer.frame = _wall.bounds;
-    _inner.frame = _wall.bounds;
-    _dark.frame = _wall.bounds;
-    _outer.path = (__bridge CGPathRef)outer[0];
-    _inner.path = (__bridge CGPathRef)inner[0];
-    _dark.path = BureauFlameWallPath(width, band * 1.1, bottom, BureauFlameHeights(tongues * 2, band * 0.16, 0.2, 9)).CGPath;
-    [CATransaction commit];
-    if (!UIAccessibilityIsReduceMotionEnabled()) {
-        NSArray *layers = @[_outer, _inner];
-        NSArray *shapes = @[outer, inner];
-        for (NSUInteger i = 0; i < layers.count; i++) {
-            NSArray *paths = shapes[i];
-            CAKeyframeAnimation *flicker = [CAKeyframeAnimation animationWithKeyPath:@"path"];
-            flicker.values = @[paths[0], paths[1], paths[2], paths[0]];
-            flicker.duration = i == 0 ? 0.36 : 0.3;
-            flicker.repeatCount = HUGE_VALF;
-            flicker.calculationMode = kCAAnimationCubic;
-            [(CALayer *)layers[i] addAnimation:flicker forKey:@"flammes"];
+// The journey from the small flame to the covering one. First a short flare in place (the powder
+// thrown into the fire), then a steady zoom: the size grows geometrically and the base moves in
+// proportion to the size, as a camera going into the flame would see it.
++ (NSArray *)bureauFrames:(BOOL)core smallBase:(CGPoint)b0 smallScale:(CGFloat)s0 bigBase:(CGPoint)b1 bigScale:(CGFloat)s1
+                     hole:(CGRect)hole times:(NSArray<NSNumber *> **)times {
+    NSMutableArray *paths = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *keyTimes = [NSMutableArray array];
+    const CGFloat flareEnd = 0.2;
+    const CGFloat flare = 1.3;
+    CGFloat start = MAX(s0, 0.001);
+    CGFloat bloom = start * flare;
+    CGFloat end = MAX(s1, bloom * 1.01);
+    for (NSUInteger i = 0; i <= 3; i++) {
+        CGFloat u = (CGFloat)i / 3;
+        CGFloat eased = 1 - (1 - u) * (1 - u);
+        UIBezierPath *path = BureauFlameAt(b0, start * (1 + (flare - 1) * eased), core);
+        if (!CGRectIsNull(hole)) {
+            UIBezierPath *screen = [UIBezierPath bezierPathWithRect:hole];
+            [screen appendPath:path];
+            path = screen;
         }
+        [paths addObject:(__bridge id)path.CGPath];
+        [keyTimes addObject:@(flareEnd * u)];
     }
-    if (!BureauFireLite()) {
-        _sparks = [CAEmitterLayer layer];
-        _sparks.frame = _wall.bounds;
-        _sparks.emitterShape = kCAEmitterLayerLine;
-        _sparks.emitterPosition = CGPointMake(width / 2, band * 0.35);
-        _sparks.emitterSize = CGSizeMake(width, 1);
-        _sparks.renderMode = kCAEmitterLayerAdditive;
-        CAEmitterCell *spark = BureauSparkCell(BureauCore(), (float)(width / 9), 0.7, 130, 0.3);
-        CAEmitterCell *ember = BureauSparkCell(BureauFlame(), (float)(width / 7), 0.55, 90, 0.42);
-        _sparks.emitterCells = @[spark, ember];
-        [_wall addSublayer:_sparks];
+    const NSUInteger steps = 18;
+    for (NSUInteger i = 1; i <= steps; i++) {
+        CGFloat u = (CGFloat)i / steps;
+        CGFloat p = u * u * (3 - 2 * u);
+        CGFloat s = bloom * pow(end / bloom, p);
+        CGFloat q = (s - bloom) / (end - bloom);
+        CGPoint b = CGPointMake(b0.x + (b1.x - b0.x) * q, b0.y + (b1.y - b0.y) * q);
+        UIBezierPath *path = BureauFlameAt(b, s, core);
+        if (!CGRectIsNull(hole)) {
+            UIBezierPath *screen = [UIBezierPath bezierPathWithRect:hole];
+            [screen appendPath:path];
+            path = screen;
+        }
+        [paths addObject:(__bridge id)path.CGPath];
+        [keyTimes addObject:@(flareEnd + (1 - flareEnd) * u)];
     }
+    if (times != NULL) {
+        *times = keyTimes;
+    }
+    return paths;
 }
 
-- (void)riseWithDuration:(NSTimeInterval)duration completion:(void (^)(void))completion {
-    CGFloat from = _wall.position.y;
-    CGFloat to = from - (self.bounds.size.height + _band);
++ (NSArray *)bureauReversed:(NSArray *)values {
+    return values.reverseObjectEnumerator.allObjects;
+}
+
++ (NSArray<NSNumber *> *)bureauReversedTimes:(NSArray<NSNumber *> *)times {
+    NSMutableArray<NSNumber *> *reversed = [NSMutableArray array];
+    for (NSNumber *time in times.reverseObjectEnumerator) {
+        [reversed addObject:@(1 - time.doubleValue)];
+    }
+    return reversed;
+}
+
+// Luminous edge: a light line with an emerald glow around it
++ (CAShapeLayer *)bureauRimWithFrame:(CGRect)frame {
+    CAShapeLayer *rim = [CAShapeLayer layer];
+    rim.frame = frame;
+    rim.fillColor = nil;
+    rim.strokeColor = BureauCore().CGColor;
+    rim.lineWidth = 1.5;
+    rim.lineJoin = kCALineJoinRound;
+    rim.shadowColor = BureauFlame().CGColor;
+    rim.shadowOpacity = 1;
+    rim.shadowRadius = 10;
+    rim.shadowOffset = CGSizeZero;
+    rim.opacity = 0;
+    return rim;
+}
+
++ (CAKeyframeAnimation *)bureauMove:(NSArray *)paths times:(NSArray<NSNumber *> *)times duration:(CFTimeInterval)duration {
+    CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"path"];
+    move.values = paths;
+    move.keyTimes = times;
+    move.duration = duration;
+    move.calculationMode = kCAAnimationLinear;
+    return move;
+}
+
++ (CAKeyframeAnimation *)bureauOpacity:(NSArray<NSNumber *> *)values times:(NSArray<NSNumber *> *)times duration:(CFTimeInterval)duration {
+    CAKeyframeAnimation *fade = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    fade.values = values;
+    fade.keyTimes = times;
+    fade.duration = duration;
+    return fade;
+}
+
++ (void)maskView:(UIView *)view opening:(BOOL)opening smallBase:(CGPoint)base smallScale:(CGFloat)scale
+           flame:(UIColor *)flame core:(UIColor *)core duration:(CFTimeInterval)duration completion:(void (^)(void))completion {
+    CGRect bounds = view.bounds;
+    CGFloat big = BureauFlameCoverScale(bounds);
+    CGPoint bigBase = BureauFlameCoverBase(bounds, big);
+    NSArray<NSNumber *> *times = nil;
+    NSArray *shapes = [self bureauFrames:NO smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:CGRectNull times:&times];
+    NSArray *hearts = [self bureauFrames:YES smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:CGRectNull times:NULL];
+    if (!opening) {
+        shapes = [self bureauReversed:shapes];
+        hearts = [self bureauReversed:hearts];
+        times = [self bureauReversedTimes:times];
+    }
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.frame = bounds;
+    mask.path = (__bridge CGPathRef)shapes.lastObject;
+    // The flame itself (its colour and light core) at the small end
+    CAShapeLayer *fill = [CAShapeLayer layer];
+    fill.frame = bounds;
+    fill.fillColor = flame.CGColor;
+    fill.path = (__bridge CGPathRef)shapes.lastObject;
+    fill.opacity = opening ? 0 : 1;
+    CAShapeLayer *heart = [CAShapeLayer layer];
+    heart.frame = bounds;
+    heart.fillColor = core.CGColor;
+    heart.path = (__bridge CGPathRef)hearts.lastObject;
+    heart.opacity = opening ? 0 : 1;
+    CAShapeLayer *rim = [self bureauRimWithFrame:view.frame];
+    rim.path = (__bridge CGPathRef)shapes.lastObject;
     [CATransaction begin];
-    [CATransaction setCompletionBlock:completion];
     [CATransaction setDisableActions:YES];
-    _wall.position = CGPointMake(_wall.position.x, to);
-    CABasicAnimation *rise = [CABasicAnimation animationWithKeyPath:@"position.y"];
-    rise.fromValue = @(from);
-    rise.toValue = @(to);
-    rise.duration = duration;
-    rise.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.32 :0.0 :0.22 :1.0];
-    [_wall addAnimation:rise forKey:@"montee"];
+    view.layer.mask = mask;
+    [view.layer addSublayer:fill];
+    [view.layer addSublayer:heart];
+    [view.superview.layer insertSublayer:rim above:view.layer];
+    [CATransaction commit];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        [fill removeFromSuperlayer];
+        [heart removeFromSuperlayer];
+        [rim removeFromSuperlayer];
+        if (opening) {
+            view.layer.mask = nil;
+        }
+        if (completion != nil) {
+            completion();
+        }
+    }];
+    [mask addAnimation:[self bureauMove:shapes times:times duration:duration] forKey:@"portail"];
+    [fill addAnimation:[self bureauMove:shapes times:times duration:duration] forKey:@"portail"];
+    [rim addAnimation:[self bureauMove:shapes times:times duration:duration] forKey:@"portail"];
+    [heart addAnimation:[self bureauMove:hearts times:times duration:duration] forKey:@"portail"];
+    // Opening: the flame becomes the window onto the next scene. Closing: the other way round.
+    NSArray<NSNumber *> *swap = opening ? @[@1, @1, @0, @0] : @[@0, @0, @1, @1];
+    NSArray<NSNumber *> *swapTimes = opening ? @[@0, @0.22, @0.55, @1] : @[@0, @0.45, @0.8, @1];
+    [fill addAnimation:[self bureauOpacity:swap times:swapTimes duration:duration] forKey:@"fondu"];
+    [heart addAnimation:[self bureauOpacity:swap times:swapTimes duration:duration] forKey:@"fondu"];
+    NSArray<NSNumber *> *glowTimes = opening ? @[@0, @0.18, @0.7, @1] : @[@0, @0.3, @0.82, @1];
+    [rim addAnimation:[self bureauOpacity:@[@0, @1, @1, @0] times:glowTimes duration:duration] forKey:@"eclat"];
     [CATransaction commit];
 }
 
-- (void)fallIntoPoint:(CGPoint)point duration:(NSTimeInterval)duration completion:(void (^)(void))completion {
-    CGFloat big = MAX(self.bounds.size.width, self.bounds.size.height) * 1.7;
-    UIColor *flame = BureauFlame();
-    CAGradientLayer *glow = [CAGradientLayer layer];
-    glow.type = kCAGradientLayerRadial;
-    glow.colors = @[(id)[flame colorWithAlphaComponent:0.55].CGColor, (id)[flame colorWithAlphaComponent:0].CGColor];
-    glow.startPoint = CGPointMake(0.5, 0.5);
-    glow.endPoint = CGPointMake(1, 1);
-    _sparks.birthRate = 0;
++ (void)openHoleInVeil:(UIView *)veil smallBase:(CGPoint)base smallScale:(CGFloat)scale
+              duration:(CFTimeInterval)duration completion:(void (^)(void))completion {
+    CGRect bounds = veil.bounds;
+    CGFloat big = BureauFlameCoverScale(bounds);
+    CGPoint bigBase = BureauFlameCoverBase(bounds, big);
+    NSArray<NSNumber *> *times = nil;
+    NSArray *holes = [self bureauFrames:NO smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:bounds times:&times];
+    NSArray *shapes = [self bureauFrames:NO smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:CGRectNull times:NULL];
+    NSArray *hearts = [self bureauFrames:YES smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:CGRectNull times:NULL];
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.frame = bounds;
+    mask.fillRule = kCAFillRuleEvenOdd;
+    mask.path = (__bridge CGPathRef)holes.lastObject;
+    // Under the veil, in the hole: the flame of the hearth (colour and core), fading as it opens
+    CAShapeLayer *fill = [CAShapeLayer layer];
+    fill.frame = veil.frame;
+    fill.fillColor = BureauFlame().CGColor;
+    fill.path = (__bridge CGPathRef)shapes.lastObject;
+    fill.opacity = 0;
+    CAShapeLayer *heart = [CAShapeLayer layer];
+    heart.frame = veil.frame;
+    heart.fillColor = BureauCore().CGColor;
+    heart.path = (__bridge CGPathRef)hearts.lastObject;
+    heart.opacity = 0;
+    CAShapeLayer *rim = [self bureauRimWithFrame:veil.frame];
+    rim.path = (__bridge CGPathRef)shapes.lastObject;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    glow.bounds = CGRectMake(0, 0, 80, 80);
-    glow.position = point;
-    glow.opacity = 0;
-    _wall.opacity = 0;
-    [self.layer addSublayer:glow];
+    veil.layer.mask = mask;
+    [veil.superview.layer insertSublayer:fill below:veil.layer];
+    [veil.superview.layer insertSublayer:heart above:fill];
+    [veil.superview.layer insertSublayer:rim above:veil.layer];
     [CATransaction commit];
     [CATransaction begin];
-    [CATransaction setCompletionBlock:completion];
-    CABasicAnimation *gather = [CABasicAnimation animationWithKeyPath:@"bounds.size"];
-    gather.fromValue = [NSValue valueWithCGSize:CGSizeMake(big, big)];
-    gather.toValue = [NSValue valueWithCGSize:CGSizeMake(80, 80)];
-    gather.duration = duration;
-    gather.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
-    [glow addAnimation:gather forKey:@"chute"];
-    CAKeyframeAnimation *light = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-    light.values = @[@0.6, @0.85, @0];
-    light.keyTimes = @[@0, @0.7, @1];
-    light.duration = duration;
-    [glow addAnimation:light forKey:@"lumiere"];
-    CABasicAnimation *clear = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    clear.fromValue = @1;
-    clear.toValue = @0;
-    clear.duration = duration * 0.85;
-    clear.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
-    [_wall addAnimation:clear forKey:@"dissipation"];
+    [CATransaction setCompletionBlock:^{
+        [fill removeFromSuperlayer];
+        [heart removeFromSuperlayer];
+        [rim removeFromSuperlayer];
+        if (completion != nil) {
+            completion();
+        }
+    }];
+    [mask addAnimation:[self bureauMove:holes times:times duration:duration] forKey:@"portail"];
+    [fill addAnimation:[self bureauMove:shapes times:times duration:duration] forKey:@"portail"];
+    [rim addAnimation:[self bureauMove:shapes times:times duration:duration] forKey:@"portail"];
+    [heart addAnimation:[self bureauMove:hearts times:times duration:duration] forKey:@"portail"];
+    NSArray<NSNumber *> *swapTimes = @[@0, @0.22, @0.55, @1];
+    [fill addAnimation:[self bureauOpacity:@[@1, @1, @0, @0] times:swapTimes duration:duration] forKey:@"fondu"];
+    [heart addAnimation:[self bureauOpacity:@[@1, @1, @0, @0] times:swapTimes duration:duration] forKey:@"fondu"];
+    [rim addAnimation:[self bureauOpacity:@[@0, @1, @1, @0] times:@[@0, @0.18, @0.7, @1] duration:duration] forKey:@"eclat"];
     [CATransaction commit];
 }
 @end
@@ -1354,7 +1462,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
         });
         return;
     }
-    NSTimeInterval length = rising ? 0.42 : 0.36;
+    NSTimeInterval length = rising ? 0.55 : 0.5;
     CHHapticEvent *rush = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous
                                                          parameters:@[[self bureauParameter:CHHapticEventParameterIDHapticIntensity value:0.7],
                                                                       [self bureauParameter:CHHapticEventParameterIDHapticSharpness value:0.18]]
@@ -1631,6 +1739,30 @@ static dispatch_queue_t BureauInputQueue(void) {
 #endif
 }
 
+#if !TARGET_OS_TV
+// Accio PC: the bar of the list fades away with the opening instead of sliding up, so nothing
+// moves on either screen; without a transition it simply goes
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    UINavigationController *nav = self.navigationController;
+    if (nav == nil || nav.navigationBarHidden) {
+        return;
+    }
+    id<UIViewControllerTransitionCoordinator> coordinator = self.transitionCoordinator;
+    if (animated && coordinator != nil) {
+        UINavigationBar *bar = nav.navigationBar;
+        [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            bar.alpha = 0;
+        } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            [nav setNavigationBarHidden:YES animated:NO];
+            bar.alpha = 1;
+        }];
+    } else {
+        [nav setNavigationBarHidden:YES animated:NO];
+    }
+}
+#endif
+
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
@@ -1668,7 +1800,9 @@ static dispatch_queue_t BureauInputQueue(void) {
 {
     [super viewDidLoad];
     
+#if TARGET_OS_TV
     [self.navigationController setNavigationBarHidden:YES animated:YES];
+#endif
     
     [UIApplication sharedApplication].idleTimerDisabled = YES;
     
@@ -2613,15 +2747,15 @@ static dispatch_queue_t BureauInputQueue(void) {
     }
 }
 
-// First picture: the dark of the hearth opens from the fire outwards, edged with emerald
-// flames, then a light veil of soot clears from the edges of the screen
-- (void)bureauRevealPicture {
+// First picture: the flame of the hearth opens onto the PC, the same flame as the icon and the
+// opening (BureauFlamePortal)
+- (void)bureauRevealPictureFrom:(BureauHearthView *)hearth {
     UIView *veil = _bureauVeil;
     _bureauVeil = nil;
     if (veil == nil) {
         return;
     }
-    if (UIAccessibilityIsReduceMotionEnabled() || veil.window == nil) {
+    if (UIAccessibilityIsReduceMotionEnabled() || veil.window == nil || hearth == nil || hearth.window == nil) {
         BureauFade(0.3, ^{
             veil.alpha = 0;
         }, ^(BOOL finished) {
@@ -2629,95 +2763,12 @@ static dispatch_queue_t BureauInputQueue(void) {
         });
         return;
     }
-    CGRect bounds = veil.bounds;
-    CGPoint center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds) - 18);
-    CGFloat far = hypot(MAX(center.x, bounds.size.width - center.x), MAX(center.y, bounds.size.height - center.y)) * 1.25 + 40;
-    UIBezierPath *closed = [UIBezierPath bezierPathWithRect:bounds];
-    BureauAppendFlameRing(closed, center, 10, 13, 0);
-    UIBezierPath *open = [UIBezierPath bezierPathWithRect:bounds];
-    BureauAppendFlameRing(open, center, far, 13, 1.4);
-    UIBezierPath *ringFrom = [UIBezierPath bezierPath];
-    BureauAppendFlameRing(ringFrom, center, 10, 13, 0);
-    UIBezierPath *ringTo = [UIBezierPath bezierPath];
-    BureauAppendFlameRing(ringTo, center, far, 13, 1.4);
-    CAShapeLayer *hole = [CAShapeLayer layer];
-    hole.frame = bounds;
-    hole.fillRule = kCAFillRuleEvenOdd;
-    hole.path = open.CGPath;
-    veil.layer.mask = hole;
-    CAShapeLayer *halo = [CAShapeLayer layer];
-    halo.frame = bounds;
-    halo.fillColor = nil;
-    halo.strokeColor = [BureauFlame() colorWithAlphaComponent:0.28].CGColor;
-    halo.lineWidth = 16;
-    halo.lineJoin = kCALineJoinRound;
-    halo.path = ringTo.CGPath;
-    halo.opacity = 0;
-    CAShapeLayer *rim = [CAShapeLayer layer];
-    rim.frame = bounds;
-    rim.fillColor = nil;
-    rim.strokeColor = BureauFlame().CGColor;
-    rim.lineWidth = 3;
-    rim.lineJoin = kCALineJoinRound;
-    rim.path = ringTo.CGPath;
-    rim.opacity = 0;
-    [self.view.layer insertSublayer:halo above:veil.layer];
-    [self.view.layer insertSublayer:rim above:halo];
-    CFTimeInterval duration = 0.62;
-    CAMediaTimingFunction *outwards = [CAMediaTimingFunction functionWithControlPoints:0.5 :0.0 :0.75 :1.0];
-    [CATransaction begin];
-    [CATransaction setCompletionBlock:^{
+    CGPoint base = [hearth flameBaseInView:veil];
+    CGFloat scale = [hearth flameScale];
+    [hearth bureauHideFlame];
+    [BureauFlamePortal openHoleInVeil:veil smallBase:base smallScale:scale duration:0.55 completion:^{
         [veil removeFromSuperview];
-        [rim removeFromSuperlayer];
-        [halo removeFromSuperlayer];
     }];
-    CABasicAnimation *opening = [CABasicAnimation animationWithKeyPath:@"path"];
-    opening.fromValue = (__bridge id)closed.CGPath;
-    opening.toValue = (__bridge id)open.CGPath;
-    opening.duration = duration;
-    opening.timingFunction = outwards;
-    [hole addAnimation:opening forKey:@"ouverture"];
-    for (CAShapeLayer *edge in @[rim, halo]) {
-        CABasicAnimation *grow = [CABasicAnimation animationWithKeyPath:@"path"];
-        grow.fromValue = (__bridge id)ringFrom.CGPath;
-        grow.toValue = (__bridge id)ringTo.CGPath;
-        grow.duration = duration;
-        grow.timingFunction = outwards;
-        CAKeyframeAnimation *shine = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-        shine.values = @[@0, @1, @1, @0];
-        shine.keyTimes = @[@0, @0.12, @0.55, @1];
-        shine.duration = duration;
-        [edge addAnimation:grow forKey:@"bord"];
-        [edge addAnimation:shine forKey:@"eclat"];
-    }
-    [CATransaction commit];
-    [self bureauSootVignette];
-}
-
-// Out of the fireplace with a little soot: the edges darken an instant, then clear
-- (void)bureauSootVignette {
-    UIColor *soot = BureauHearth();
-    CAGradientLayer *vignette = [CAGradientLayer layer];
-    vignette.type = kCAGradientLayerRadial;
-    vignette.colors = @[(id)[soot colorWithAlphaComponent:0].CGColor, (id)[soot colorWithAlphaComponent:0].CGColor,
-                        (id)[soot colorWithAlphaComponent:0.6].CGColor];
-    vignette.locations = @[@0, @0.55, @1];
-    vignette.startPoint = CGPointMake(0.5, 0.5);
-    vignette.endPoint = CGPointMake(1, 1);
-    vignette.frame = self.view.bounds;
-    vignette.opacity = 0;
-    UIView *picture = _scrollView != nil ? (UIView *)_scrollView : (UIView *)_streamView;
-    [self.view.layer insertSublayer:vignette above:picture.layer];
-    [CATransaction begin];
-    [CATransaction setCompletionBlock:^{
-        [vignette removeFromSuperlayer];
-    }];
-    CAKeyframeAnimation *clear = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-    clear.values = @[@0, @1, @0];
-    clear.keyTimes = @[@0, @0.3, @1];
-    clear.duration = 1.1;
-    [vignette addAnimation:clear forKey:@"suie"];
-    [CATransaction commit];
 }
 
 // Connection lost during the session (not chosen): the picture dims, a small fire turns red,
@@ -2758,42 +2809,18 @@ static dispatch_queue_t BureauInputQueue(void) {
     });
 }
 
-// Chosen disconnection: the picture burns away from the bottom in emerald flames, the hearth
-// appears, then the screen goes back into its PC's row (BureauHearthAnimator)
-- (void)bureauBurnThen:(void (^)(void))then {
-    if (UIAccessibilityIsReduceMotionEnabled() || self.view.window == nil) {
-        then();
-        return;
-    }
-    [self.view endEditing:YES];
-    BureauFlameCurtainView *curtain = [[BureauFlameCurtainView alloc] initWithFrame:self.view.bounds];
-    [self.view addSubview:curtain];
-    CGFloat side = MIN(96, self.view.bounds.size.height * 0.28);
-    BureauHearthView *hearth = [[BureauHearthView alloc] initWithFrame:CGRectMake(0, 0, side, side)];
-    hearth.center = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds) - 18);
-    hearth.alpha = 0;
-    [BureauHapticPlayer whooshRising:NO];
-    [curtain riseWithDuration:0.38 completion:^{
-        [self.view addSubview:hearth];
-        [hearth bureauStartFlicker];
-        BureauFade(0.12, ^{
-            hearth.alpha = 1;
-        }, ^(BOOL finished) {
-            then();
-        });
-    }];
-}
 #endif
 
 - (void) videoContentShown {
 #if !TARGET_OS_TV
-    // The fire flares up and fades over the first picture of the PC
-    if (_bureauHearth != nil) {
-        [_bureauHearth bureauIgnite];
+    // The flame of the hearth opens onto the PC
+    if (_bureauHearth != nil || _bureauVeil != nil) {
+        BureauHearthView *hearth = _bureauHearth;
         _bureauHearth = nil;
+        [self bureauRevealPictureFrom:hearth];
+        [hearth bureauIgnite];
         BureauHaptic(BureauHapticLand);
     }
-    [self bureauRevealPicture];
     [self bureauDropCancel];
 #endif
     if (!_bureauFirstFrameSeen) {
@@ -4138,12 +4165,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         Log(LOG_I, @"Moonlight Bureau: disconnect, closing the PC session");
         [MainFrameViewController bureauCancelResume];
-        // Accio PC: the picture burns away into the hearth, which goes back into its row
-        [self bureauBurnThen:^{
-            [MainFrameViewController bureauExpectLanding];
-            [self returnToMainFrame];
-            [MainFrameViewController bureauCloseSessionOnPC];
-        }];
+        // Accio PC: the session goes back into the flame of its PC's row (BureauHearthAnimator)
+        [MainFrameViewController bureauExpectLanding];
+        [self returnToMainFrame];
+        [MainFrameViewController bureauCloseSessionOnPC];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }

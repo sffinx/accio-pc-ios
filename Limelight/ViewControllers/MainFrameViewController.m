@@ -357,22 +357,14 @@ static UIVisualEffect *BureauGlassEffect(void) {
 // moves. With Reduce Motion, a fade.
 @interface BureauHearthAnimator : NSObject <UIViewControllerAnimatedTransitioning>
 @property (nonatomic) BOOL opening;
-@property (nonatomic, copy) CGRect (^iconRect)(void); // row icon in window coordinates, CGRectNull if not on screen
-@property (nonatomic, copy) void (^landed)(void);     // chosen disconnection: the screen is back in its row
+@property (nonatomic, copy) BureauRowHearthView *(^rowHearth)(void); // hearth of the PC's row, nil if not on screen
+@property (nonatomic, copy) void (^landed)(void);                    // chosen disconnection: back in its row
 @end
 
 @implementation BureauHearthAnimator
 
 - (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context {
-    return [context isAnimated] ? (self.opening ? 0.8 : 0.5) : 0;
-}
-
-- (CGRect)bureauIconIn:(UIView *)container {
-    CGRect icon = self.iconRect != nil ? self.iconRect() : CGRectNull;
-    if (CGRectIsNull(icon) || icon.size.width < 1 || icon.size.height < 1) {
-        return CGRectNull;
-    }
-    return [container convertRect:icon fromView:nil];
+    return [context isAnimated] ? (self.opening ? 0.72 : 0.62) : 0;
 }
 
 - (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
@@ -388,22 +380,31 @@ static UIVisualEffect *BureauGlassEffect(void) {
     }
 }
 
+// What lies behind recedes while a scene goes through the flame: blurred and darkened
+- (UIVisualEffectView *)bureauDepthIn:(UIView *)container blurred:(BOOL)blurred {
+    UIVisualEffectView *depth = [[UIVisualEffectView alloc] initWithEffect:(blurred ? [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark] : nil)];
+    depth.frame = container.bounds;
+    depth.userInteractionEnabled = NO;
+    UIView *dim = [[UIView alloc] initWithFrame:depth.bounds];
+    dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    dim.backgroundColor = [BureauHearth() colorWithAlphaComponent:0.5];
+    dim.alpha = blurred ? 1 : 0;
+    dim.tag = 1;
+    [depth.contentView addSubview:dim];
+    return depth;
+}
+
 - (void)bureauOpen:(id<UIViewControllerContextTransitioning>)context from:(UIView *)fromView to:(UIView *)toView target:(UIViewController *)toVC {
     UIView *container = context.containerView;
     NSTimeInterval duration = [self transitionDuration:context];
     id<BureauHearthTransitionTarget> target = [toVC conformsToProtocol:@protocol(BureauHearthTransitionTarget)] ? (id<BureauHearthTransitionTarget>)toVC : nil;
-    // The session screen takes its place behind the list, without its controls
-    if (fromView.superview == container) {
-        [container insertSubview:toView belowSubview:fromView];
-    } else {
-        [container insertSubview:toView atIndex:0];
-    }
+    [container addSubview:toView];
     [target bureauSetControlsHidden:YES];
     [toView layoutIfNeeded];
-    UIWindow *window = container.window;
     void (^finish)(void) = ^{
-        [container bringSubviewToFront:toView];
+        toView.layer.mask = nil;
         toView.alpha = 1;
+        [container bringSubviewToFront:toView];
         BOOL done = ![context transitionWasCancelled];
         [context completeTransition:done];
         [target bureauSetControlsHidden:NO];
@@ -413,10 +414,8 @@ static UIVisualEffect *BureauGlassEffect(void) {
         finish();
         return;
     }
-    CGRect hearth = (target != nil && window != nil) ? [target bureauHearthFrameInView:window] : CGRectNull;
-    if (duration == 0 || UIAccessibilityIsReduceMotionEnabled() || window == nil || CGRectIsNull(hearth)) {
-        // Reduce Motion: the session fades in over the list
-        [container bringSubviewToFront:toView];
+    if (duration == 0 || UIAccessibilityIsReduceMotionEnabled()) {
+        // Reduce Motion: the session simply fades in
         toView.alpha = 0;
         [UIView animateWithDuration:(duration > 0 ? 0.3 : 0) animations:^{
             toView.alpha = 1;
@@ -425,22 +424,42 @@ static UIVisualEffect *BureauGlassEffect(void) {
         }];
         return;
     }
-    // The journey by the fire: emerald flames rise over the whole screen (bars included), then
-    // their light falls into the hearth of the session, which flares up as it lands
-    BureauFlameCurtainView *curtain = [[BureauFlameCurtainView alloc] initWithFrame:window.bounds];
-    [window addSubview:curtain];
+    // The flame it starts from: the one of the PC's row (its colours too), else the session's own
+    BureauRowHearthView *row = self.rowHearth != nil ? self.rowHearth() : nil;
+    CGPoint base;
+    CGFloat scale;
+    UIColor *flame = BureauFlame();
+    UIColor *core = BureauCore();
+    if (row != nil && row.window != nil) {
+        base = [row flameBaseInView:toView];
+        scale = [row flameScale];
+        flame = [row flameColor];
+        core = [row coreColor];
+    } else {
+        CGRect hearth = target != nil ? [target bureauHearthFrameInView:toView] : CGRectNull;
+        if (CGRectIsNull(hearth) || hearth.size.width < 1) {
+            hearth = CGRectMake(CGRectGetMidX(toView.bounds) - 48, CGRectGetMidY(toView.bounds) - 66, 96, 96);
+        }
+        CGPoint origin = BureauHearthFlameBase();
+        scale = hearth.size.width / 1024.0;
+        base = CGPointMake(hearth.origin.x + origin.x * scale, hearth.origin.y + origin.y * scale);
+    }
+    UIVisualEffectView *depth = [self bureauDepthIn:container blurred:NO];
+    UIView *dim = [depth.contentView viewWithTag:1];
+    [container insertSubview:depth belowSubview:toView];
+    [UIView animateWithDuration:duration * 0.85 delay:duration * 0.1 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        depth.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
+        dim.alpha = 1;
+    } completion:nil];
     [BureauHapticPlayer whooshRising:YES];
-    CGPoint into = CGPointMake(CGRectGetMidX(hearth), CGRectGetMidY(hearth));
-    [curtain riseWithDuration:0.42 completion:^{
-        [container bringSubviewToFront:toView];
-        [curtain fallIntoPoint:into duration:0.38 completion:^{
-            [curtain removeFromSuperview];
-            finish();
-        }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [target bureauHearthLand];
-        });
+    [BureauFlamePortal maskView:toView opening:YES smallBase:base smallScale:scale flame:flame core:core duration:duration completion:^{
+        [depth removeFromSuperview];
+        finish();
     }];
+    // The hearth of the session flares as the flame reaches it
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * 0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [target bureauHearthLand];
+    });
 }
 
 - (void)bureauClose:(id<UIViewControllerContextTransitioning>)context from:(UIView *)fromView to:(UIView *)toView {
@@ -473,34 +492,40 @@ static UIVisualEffect *BureauGlassEffect(void) {
         }];
         return;
     }
-    CGRect full = fromView.frame;
-    picture.frame = full;
+    picture.frame = fromView.frame;
     picture.userInteractionEnabled = NO;
-    picture.layer.cornerCurve = kCACornerCurveContinuous;
-    picture.layer.masksToBounds = YES;
     [container addSubview:picture];
     fromView.hidden = YES;
-    // Into the fire: the screen shrinks into its PC's icon and dissolves on the way; without a
-    // visible row, it recedes and fades
-    CGRect icon = [self bureauIconIn:container];
-    CGPoint end;
-    CGFloat k;
-    CGFloat radius;
-    if (!CGRectIsNull(icon)) {
-        end = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
-        k = MAX(icon.size.width, icon.size.height) / MAX(full.size.width, full.size.height);
-        radius = MIN(icon.size.width * 0.225 / k, MIN(full.size.width, full.size.height) / 2);
+    // The list behind starts blurred and dark, and clears as the session goes back into its flame
+    UIVisualEffectView *depth = [self bureauDepthIn:container blurred:YES];
+    UIView *dim = [depth.contentView viewWithTag:1];
+    [container insertSubview:depth belowSubview:picture];
+    [UIView animateWithDuration:duration * 0.85 delay:duration * 0.1 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        depth.effect = nil;
+        dim.alpha = 0;
+    } completion:nil];
+    // The flame it goes into: the one of the PC's row, else a small flame in the middle that fades
+    BureauRowHearthView *row = self.rowHearth != nil ? self.rowHearth() : nil;
+    CGPoint base;
+    CGFloat scale;
+    UIColor *flame = BureauFlame();
+    UIColor *core = BureauCore();
+    if (row != nil && row.window != nil) {
+        base = [row flameBaseInView:picture];
+        scale = [row flameScale];
+        flame = [row flameColor];
+        core = [row coreColor];
     } else {
-        end = CGPointMake(CGRectGetMidX(full), CGRectGetMidY(full));
-        k = 0.85;
-        radius = 40 / k;
+        scale = 0.06;
+        base = CGPointMake(CGRectGetMidX(picture.bounds), CGRectGetMidY(picture.bounds) + BureauFlameInnerLift * scale);
+        [UIView animateWithDuration:duration * 0.25 delay:duration * 0.75 options:0 animations:^{
+            picture.alpha = 0;
+        } completion:nil];
     }
-    [UIView animateWithDuration:duration delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
-        picture.center = end;
-        picture.transform = CGAffineTransformMakeScale(k, k);
-        picture.layer.cornerRadius = radius;
-    } completion:^(BOOL finished) {
+    [BureauHapticPlayer whooshRising:NO];
+    [BureauFlamePortal maskView:picture opening:NO smallBase:base smallScale:scale flame:flame core:core duration:duration completion:^{
         [picture removeFromSuperview];
+        [depth removeFromSuperview];
         fromView.hidden = NO;
         if (BureauLandingExpected) {
             BureauLandingExpected = NO;
@@ -512,9 +537,6 @@ static UIVisualEffect *BureauGlassEffect(void) {
         BOOL done = ![context transitionWasCancelled];
         [context completeTransition:done];
     }];
-    [UIView animateWithDuration:duration * 0.55 delay:duration * 0.3 options:UIViewAnimationOptionCurveEaseIn animations:^{
-        picture.alpha = 0;
-    } completion:nil];
 }
 
 @end
@@ -739,7 +761,6 @@ static UIImage *BureauRowPlaceholder(void) {
     BOOL _bureauTailscaleWasForwarding;
     NSMutableDictionary<NSString*, NSString*>* _bureauRowSignatures; // what each visible row shows
     NSString* _bureauSessionHostUUID;   // PC of the open session: its row takes the screen back
-    CGRect _bureauOpenFromRect;         // its row's icon when the session starts (window coordinates)
     NSMutableDictionary<NSString*, NSDate*>* _bureauWakeUntil; // PCs being woken up, until when
 #endif
 #if !TARGET_OS_TV
@@ -1682,9 +1703,8 @@ static NSMutableSet* hostList;
         StreamFrameViewController* streamFrame = segue.destinationViewController;
         streamFrame.streamConfig = _streamConfig;
 #if !TARGET_OS_TV
-        // Where the session grows from: the hearth of this PC's row, as it is now
+        // The session grows from the flame of this PC's row, and goes back into it
         _bureauSessionHostUUID = _selectedHost.uuid;
-        _bureauOpenFromRect = [self bureauIconRectForHostUUID:_selectedHost.uuid];
 #endif
     }
 }
@@ -1729,7 +1749,6 @@ static NSMutableSet* hostList;
     [super viewDidLoad];
 #if !TARGET_OS_TV
     BureauMainFrame = self;
-    _bureauOpenFromRect = CGRectNull;
     self.navigationController.delegate = self;
 #endif
         
@@ -2740,75 +2759,44 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     }
 }
 
-// Hearth icon of a PC's row in window coordinates; CGRectNull when the row is not fully visible
-- (CGRect)bureauIconRectForHostUUID:(NSString *)uuid {
-    if (uuid == nil || self.collectionView.window == nil) {
-        return CGRectNull;
+// Visible row of a PC by its identifier, if any
+- (BureauListCell *)bureauCellForHostUUID:(NSString *)uuid {
+    if (uuid == nil) {
+        return nil;
     }
-    NSUInteger index = NSNotFound;
-    for (NSUInteger i = 0; i < _bureauHostRows.count; i++) {
-        if ([_bureauHostRows[i].uuid isEqualToString:uuid]) {
-            index = i;
-            break;
+    for (TemporaryHost *h in _bureauHostRows) {
+        if ([h.uuid isEqualToString:uuid]) {
+            return [self bureauCellForHost:h];
         }
     }
-    if (index == NSNotFound) {
-        return CGRectNull;
-    }
-    UICollectionViewCell *cell = [self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:index inSection:0]];
-    if (cell == nil) {
-        return CGRectNull;
-    }
-    UIView *content = cell.contentView;
-    CGRect icon = CGRectMake(content.layoutMargins.left + 2, CGRectGetMidY(content.bounds) - 18, 36, 36);
-    if ([content isKindOfClass:[UIListContentView class]]) {
-        UILayoutGuide *guide = ((UIListContentView *)content).imageLayoutGuide;
-        if (guide != nil && guide.layoutFrame.size.width > 1) {
-            icon = guide.layoutFrame;
-        }
-    }
-    CGRect inWindow = [content convertRect:icon toView:nil];
-    CGRect visible = [self.collectionView convertRect:UIEdgeInsetsInsetRect(self.collectionView.bounds, self.collectionView.adjustedContentInset) toView:nil];
-    return CGRectContainsRect(visible, inWindow) ? inWindow : CGRectNull;
+    return nil;
 }
 
-// Session screen: opens from its PC's row, closes back into it
+// Session screen: opens through the flame of its PC's row, closes back into it
 - (id<UIViewControllerAnimatedTransitioning>)navigationController:(UINavigationController *)navigationController
                                   animationControllerForOperation:(UINavigationControllerOperation)operation
                                                fromViewController:(UIViewController *)fromVC
                                                  toViewController:(UIViewController *)toVC {
-    if (operation == UINavigationControllerOperationPush && fromVC == self && [toVC isKindOfClass:[StreamFrameViewController class]]) {
-        BureauHearthAnimator *animator = [[BureauHearthAnimator alloc] init];
-        animator.opening = YES;
-        CGRect icon = _bureauOpenFromRect;
-        animator.iconRect = ^CGRect{
-            return icon;
-        };
-        _bureauOpenFromRect = CGRectNull;
-        return animator;
+    BOOL opening = operation == UINavigationControllerOperationPush && fromVC == self && [toVC isKindOfClass:[StreamFrameViewController class]];
+    BOOL closing = operation == UINavigationControllerOperationPop && toVC == self && [fromVC isKindOfClass:[StreamFrameViewController class]];
+    if (!opening && !closing) {
+        return nil;
     }
-    if (operation == UINavigationControllerOperationPop && toVC == self && [fromVC isKindOfClass:[StreamFrameViewController class]]) {
-        BureauHearthAnimator *animator = [[BureauHearthAnimator alloc] init];
-        animator.opening = NO;
-        NSString *uuid = _bureauSessionHostUUID;
-        __weak typeof(self) weakSelf = self;
-        animator.iconRect = ^CGRect{
-            MainFrameViewController *strongSelf = weakSelf;
-            return strongSelf != nil ? [strongSelf bureauIconRectForHostUUID:uuid] : CGRectNull;
-        };
-        // Back into the hearth of its row: a wisp of smoke rises from it
-        animator.landed = ^{
-            MainFrameViewController *strongSelf = weakSelf;
-            for (TemporaryHost *h in strongSelf != nil ? strongSelf->_bureauHostRows : @[]) {
-                if (uuid != nil && [h.uuid isEqualToString:uuid]) {
-                    [[strongSelf bureauCellForHost:h].bureauHearth puffSmoke];
-                    break;
-                }
-            }
-        };
-        return animator;
-    }
-    return nil;
+    BureauHearthAnimator *animator = [[BureauHearthAnimator alloc] init];
+    animator.opening = opening;
+    NSString *uuid = _bureauSessionHostUUID;
+    __weak typeof(self) weakSelf = self;
+    animator.rowHearth = ^BureauRowHearthView *{
+        BureauListCell *row = [weakSelf bureauCellForHostUUID:uuid];
+        return row.bureauOverlay == row.bureauHearth ? row.bureauHearth : nil;
+    };
+    // Back in the hearth of its row: light around it and a wisp of smoke
+    animator.landed = ^{
+        BureauRowHearthView *hearth = [weakSelf bureauCellForHostUUID:uuid].bureauHearth;
+        [hearth bloom];
+        [hearth puffSmoke];
+    };
+    return animator;
 }
 
 - (BOOL)bureauSessionOpen:(TemporaryHost *)host {
@@ -2961,7 +2949,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         return;
     }
     BureauHaptic(BureauHapticTap);
-    [[self bureauCellForHost:host].bureauHearth throwPowder];
+    [[self bureauCellForHost:host].bureauHearth flare];
     // A session opened with other picture settings: the PC keeps its old virtual screen on a
     // resume, so the session is closed and a new one starts with the current settings
     TemporarySettings *now = [[[DataManager alloc] init] getSettings];
@@ -3798,7 +3786,22 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 {
     [super viewWillAppear:animated];
 #if !TARGET_OS_TV
-    [self.navigationController setNavigationBarHidden:NO animated:animated];
+    // Back from a session: the bar fades in with the flame instead of sliding down (the list does
+    // not move); otherwise as usual
+    id<UIViewControllerTransitionCoordinator> coordinator = self.transitionCoordinator;
+    UIViewController *leaving = [coordinator viewControllerForKey:UITransitionContextFromViewControllerKey];
+    if (animated && [leaving isKindOfClass:[StreamFrameViewController class]] && self.navigationController.navigationBarHidden) {
+        UINavigationBar *bar = self.navigationController.navigationBar;
+        [self.navigationController setNavigationBarHidden:NO animated:NO];
+        bar.alpha = 0;
+        [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            bar.alpha = 1;
+        } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            bar.alpha = 1;
+        }];
+    } else {
+        [self.navigationController setNavigationBarHidden:NO animated:animated];
+    }
 #endif
     
     // We can get here on home press while streaming

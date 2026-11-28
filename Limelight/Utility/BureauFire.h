@@ -3,9 +3,11 @@
 //  Accio PC
 //
 //  The fire of the identity, alive: the hearth of the connection screen, the small hearth of each
-//  PC row, the wall of flames of the transitions, the waiting flame, sparks and smoke. Floo powder
-//  for those who know: powder thrown into the fire, emerald flames higher than you, the whirl of
-//  the journey, soot on arrival. Nothing is written, everything is in the motion.
+//  PC row, the waiting flame, sparks and smoke, and one transition for every change of scene: the
+//  flame of the icon used as a window (a container transform). It grows from the flame of a PC's
+//  row into the session, from the flame of the session's hearth into the PC, and shrinks back into
+//  the row when the session ends. For those who know Floo powder: you go through the green flame.
+//  Nothing is written, everything is in the motion.
 //  Interfaces and small drawing helpers here; the classes are implemented once, in
 //  StreamFrameViewController.m. Header only otherwise: import it by relative path.
 //
@@ -20,7 +22,7 @@ static inline BOOL BureauFireLite(void) {
     return UIAccessibilityIsReduceMotionEnabled() || [NSProcessInfo processInfo].lowPowerModeEnabled;
 }
 
-// Soft round particle (sparks, embers, powder), white so that each cell gives its colour
+// Soft round particle (sparks, embers), white so that each cell gives its colour
 static inline UIImage *BureauSparkImage(void) {
     static UIImage *image;
     static dispatch_once_t once;
@@ -58,61 +60,6 @@ static inline CAEmitterCell *BureauSparkCell(UIColor *color, float birthRate, fl
     cell.scaleSpeed = -scale * 0.5;
     cell.alphaSpeed = -1.0f / lifetime;
     return cell;
-}
-
-// Pseudo-random but always the same heights for flame tongues (no flicker from one build to the next)
-static inline NSArray<NSNumber *> *BureauFlameHeights(NSUInteger count, CGFloat maximum, CGFloat minimumRatio, CGFloat seed) {
-    NSMutableArray<NSNumber *> *heights = [NSMutableArray arrayWithCapacity:count];
-    for (NSUInteger i = 0; i < count; i++) {
-        double v = sin((double)i * 12.9898 + seed * 78.233) * 43758.5453;
-        v = v - floor(v);
-        [heights addObject:@(maximum * (minimumRatio + (1 - minimumRatio) * v))];
-    }
-    return heights;
-}
-
-// Wall of flames: pointed tongues standing on the line `base`, tips raised by `heights`, closed
-// down to `bottom`. Paths with the same number of tongues can be animated into one another.
-static inline UIBezierPath *BureauFlameWallPath(CGFloat width, CGFloat base, CGFloat bottom, NSArray<NSNumber *> *heights) {
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    NSUInteger count = MAX(heights.count, (NSUInteger)1);
-    CGFloat w = (width + 4) / count;
-    [path moveToPoint:CGPointMake(-2, bottom)];
-    [path addLineToPoint:CGPointMake(-2, base)];
-    for (NSUInteger i = 0; i < count; i++) {
-        CGFloat x0 = -2 + i * w;
-        CGFloat x1 = x0 + w;
-        CGFloat xm = (x0 + x1) / 2;
-        CGFloat h = i < heights.count ? heights[i].doubleValue : 0;
-        [path addCurveToPoint:CGPointMake(xm + w * 0.08, base - h)
-                controlPoint1:CGPointMake(x0 + w * 0.30, base - h * 0.15)
-                controlPoint2:CGPointMake(xm - w * 0.12, base - h * 0.70)];
-        [path addCurveToPoint:CGPointMake(x1, base)
-                controlPoint1:CGPointMake(xm + w * 0.02, base - h * 0.55)
-                controlPoint2:CGPointMake(x1 - w * 0.25, base - h * 0.12)];
-    }
-    [path addLineToPoint:CGPointMake(width + 2, bottom)];
-    [path closePath];
-    return path;
-}
-
-// Circle of radius `radius` whose edge is made of flames licking outwards. Same number of points
-// at every radius, so a growing ring can be animated.
-static inline void BureauAppendFlameRing(UIBezierPath *path, CGPoint center, CGFloat radius, NSUInteger tongues, CGFloat phase) {
-    NSUInteger steps = tongues * 12;
-    for (NSUInteger i = 0; i <= steps; i++) {
-        CGFloat a = (CGFloat)i / steps * 2 * M_PI;
-        CGFloat wave = sin(tongues * a + phase);
-        CGFloat lick = pow(MAX(0.0, wave), 3) * 0.11 + 0.025 * sin(tongues * 2.3 * a + phase * 1.7);
-        CGFloat r = radius * (1 + lick);
-        CGPoint point = CGPointMake(center.x + r * cos(a), center.y + r * sin(a));
-        if (i == 0) {
-            [path moveToPoint:point];
-        } else {
-            [path addLineToPoint:point];
-        }
-    }
-    [path closePath];
 }
 
 // A thin wisp of smoke rising from `base` (in `layer` coordinates), gone by itself
@@ -169,6 +116,31 @@ static inline void BureauSmokeWisp(CALayer *layer, CGPoint base, CGFloat height,
     [CATransaction commit];
 }
 
+// Flame (or its light core) of the icon, placed by the base point of the flame, `scale` points per
+// unit of the icon (1024 units = the whole icon)
+static inline UIBezierPath *BureauFlameAt(CGPoint base, CGFloat scale, BOOL core) {
+    UIBezierPath *path = core ? BureauHearthCorePath() : BureauHearthFlamePath();
+    CGPoint origin = BureauHearthFlameBase();
+    CGAffineTransform t = CGAffineTransformMakeTranslation(-origin.x, -origin.y);
+    t = CGAffineTransformConcat(t, CGAffineTransformMakeScale(scale, scale));
+    t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(base.x, base.y));
+    [path applyTransform:t];
+    return path;
+}
+
+// Largest circle inside the flame (computed from its curves): radius 117.6 units, centre 126.5
+// units above the base point. Used to make the flame cover a whole screen.
+static const CGFloat BureauFlameInnerRadius = 117.6;
+static const CGFloat BureauFlameInnerLift = 126.5;
+
+static inline CGFloat BureauFlameCoverScale(CGRect rect) {
+    return (hypot(rect.size.width, rect.size.height) / 2 + 24) / BureauFlameInnerRadius;
+}
+
+static inline CGPoint BureauFlameCoverBase(CGRect rect, CGFloat scale) {
+    return CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect) + BureauFlameInnerLift * scale);
+}
+
 // Flame of the icon as a one-colour glyph (round button of the session): outline with the core
 // cut out. `fire` 1 = full, smaller = a weaker fire (poor connection).
 static inline UIImage *BureauFlameGlyph(CGFloat height, CGFloat fire) {
@@ -177,15 +149,9 @@ static inline UIImage *BureauFlameGlyph(CGFloat height, CGFloat fire) {
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         // Flame box in the icon space: x 388...636, y 310...720 (drawing moved up by 20)
         CGFloat k = side / 430.0;
-        CGPoint base = BureauHearthFlameBase();
-        CGAffineTransform t = CGAffineTransformMakeTranslation(-base.x, -base.y);
-        t = CGAffineTransformConcat(t, CGAffineTransformMakeScale(fire * k, fire * k));
-        t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(side / 2, side - 8 * k));
-        UIBezierPath *flame = BureauHearthFlamePath();
-        [flame applyTransform:t];
-        UIBezierPath *core = BureauHearthCorePath();
-        [core applyTransform:t];
-        [flame appendPath:core];
+        CGPoint base = CGPointMake(side / 2, side - 8 * k);
+        UIBezierPath *flame = BureauFlameAt(base, fire * k, NO);
+        [flame appendPath:BureauFlameAt(base, fire * k, YES)];
         flame.usesEvenOddFillRule = YES;
         [UIColor.blackColor setFill];
         [flame fill];
@@ -204,17 +170,20 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 #pragma mark Live views (implemented in StreamFrameViewController.m)
 
 // Hearth of the connection screen (dark background): flickers with a glow on the stones and a
-// few rising embers, flares up and fades on the first picture, turns red and dies down on a
+// few rising embers, gives its flame to the picture when it arrives, turns red and dies down on a
 // failure, calms down to a cold ember on a chosen end
 @interface BureauHearthView : UIView
 - (void)bureauStartFlicker;
-- (void)bureauIgnite;                  // first picture: flare up and fade (removes itself)
+- (void)bureauIgnite;                  // the picture is there: the stones fade (removes itself)
+- (void)bureauHideFlame;               // the flame is taken over by the transition
 - (void)bureauExtinguish;              // failure: red sputter, red ember, smoke
 - (void)bureauCalmDown;                // chosen end: the flame sinks into a cold ember, smoke
-- (void)bureauLand;                    // the flames of the opening fall into it: short flare
+- (void)bureauLand;                    // the opening reaches it: short flare
 - (void)bureauStoke;                   // touched while waiting: sparks and a flare
 - (void)bureauSetWhirl:(BOOL)on;       // long wait: slow green vortex behind the fire
 - (void)bureauSetBanked;               // no flame, only a faint ember (app switcher, offline preview)
+- (CGPoint)flameBaseInView:(UIView *)view;
+- (CGFloat)flameScale;                 // points per unit of the icon
 @end
 
 // Small hearth of a PC row, colours of the list (light and dark)
@@ -225,16 +194,28 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 @property (nonatomic) BOOL dormant;    // empty list: the ember glows very slowly
 - (void)setState:(BureauFlameState)state animated:(BOOL)animated;
 - (void)setPressed:(BOOL)pressed;
-- (void)throwPowder;                   // the tap that opens the PC
+- (void)bloom;                         // a halo of light opens around the hearth and fades
+- (void)flare;                         // the tap that opens the PC: the flame leaps, light around it
 - (void)putOut;                        // PC removed: flame out, smoke
 - (void)puffSmoke;                     // a wisp of smoke rises (a session went back into this hearth)
+- (CGPoint)flameBaseInView:(UIView *)view;
+- (CGFloat)flameScale;                 // points per unit of the icon, for the current state
+- (UIColor *)flameColor;               // resolved for the current appearance
+- (UIColor *)coreColor;
 @end
 
-// Wall of emerald flames rising over a whole view (opening a session, chosen disconnection)
-@interface BureauFlameCurtainView : UIView
-- (void)riseWithDuration:(NSTimeInterval)duration completion:(void (^)(void))completion;
-// Once risen: the dark clears while the light of the flames falls into `point`
-- (void)fallIntoPoint:(CGPoint)point duration:(NSTimeInterval)duration completion:(void (^)(void))completion;
+// The flame of the icon as the window between two scenes. It grows from a small flame (a hearth's
+// flame, given by its base point and scale) until it covers the view, or shrinks back into it:
+// first a short flare in place, then a steady zoom into the flame. The edge glows emerald; at the
+// small end the window is the flame itself (its colour and core), so it starts or ends exactly as
+// the flame it comes from or goes into.
+@interface BureauFlamePortal : NSObject
+// `view` is seen only inside the flame (it is masked), above what lies behind it
++ (void)maskView:(UIView *)view opening:(BOOL)opening smallBase:(CGPoint)base smallScale:(CGFloat)scale
+           flame:(UIColor *)flame core:(UIColor *)core duration:(CFTimeInterval)duration completion:(void (^)(void))completion;
+// `veil` gets a flame-shaped hole that grows: what lies under the veil shows through
++ (void)openHoleInVeil:(UIView *)veil smallBase:(CGPoint)base smallScale:(CGFloat)scale
+              duration:(CFTimeInterval)duration completion:(void (^)(void))completion;
 @end
 
 // Waiting sign of the whole app: a small flickering flame
@@ -243,7 +224,7 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 
 // Richer haptics of the fire (Core Haptics), plain impacts where it is not available
 @interface BureauHapticPlayer : NSObject
-+ (void)whooshRising:(BOOL)rising;     // flames of the transitions: swells up, or dies away
++ (void)whooshRising:(BOOL)rising;     // the transitions: swells up, or dies away
 + (void)crackle;                       // fire stoked
 @end
 
