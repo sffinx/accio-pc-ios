@@ -1312,7 +1312,17 @@ static NSMutableSet* hostList;
 // Adjust the subviews for the safe area on the iPhone X.
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
-    
+#if !TARGET_OS_TV
+    // The list handles the safe areas itself: the extra 20 pt of Moonlight's grid shifted it
+    // sideways after a rotation
+    self.collectionView.contentInset = UIEdgeInsetsZero;
+    if (self.collectionView.contentOffset.x != 0) {
+        self.collectionView.contentOffset = CGPointMake(0, self.collectionView.contentOffset.y);
+    }
+    if (YES) {
+        return;
+    }
+#endif
     [self adjustScrollViewForSafeArea:self.collectionView];
     [self adjustScrollViewForSafeArea:self->hostScrollView];
 }
@@ -1944,13 +1954,14 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     [self.collectionView registerClass:[UICollectionViewListCell class] forSupplementaryViewOfKind:UICollectionElementKindSectionFooter withReuseIdentifier:@"BureauFooter"];
     self.collectionView.backgroundView = nil;
     self.collectionView.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    self.collectionView.alwaysBounceVertical = YES;
-    UIRefreshControl *refresh = [[UIRefreshControl alloc] init];
-    [refresh addTarget:self action:@selector(bureauPullToRefresh:) forControlEvents:UIControlEventValueChanged];
-    self.collectionView.refreshControl = refresh;
-
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
-    self.navigationController.navigationBar.prefersLargeTitles = YES;
+    // Still screen: no rubber band (the list moves only when it is longer than the screen), no
+    // sideways offset (the old 20 pt insets of Moonlight's grid shifted it), small fixed title
+    self.collectionView.alwaysBounceVertical = NO;
+    self.collectionView.alwaysBounceHorizontal = NO;
+    self.collectionView.contentInset = UIEdgeInsetsZero;
+    self.collectionView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    self.navigationController.navigationBar.prefersLargeTitles = NO;
     // Gear on the right, nothing else: remote access and the PC list are in the page itself
     _settingsButton.target = self;
     _settingsButton.action = @selector(bureauShowSettings);
@@ -2811,18 +2822,23 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [self.navigationController setNavigationBarHidden:NO animated:YES];
     
 #if !TARGET_OS_TV
-    // Moonlight Bureau: system bar (large title, material when scrolled), light or dark like iOS
+    // Moonlight Bureau: plain system bar, same look whether the list is scrolled or not (no title
+    // folding away), and without the storyboard's night-blue bar tint (the "blue band")
     UINavigationBar* navBar = self.navigationController.navigationBar;
-    navBar.prefersLargeTitles = YES;
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+    navBar.prefersLargeTitles = NO;
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     UINavigationBarAppearance* standard = [[UINavigationBarAppearance alloc] init];
     [standard configureWithDefaultBackground];
-    UINavigationBarAppearance* edge = [[UINavigationBarAppearance alloc] init];
-    [edge configureWithTransparentBackground];
     navBar.standardAppearance = standard;
     navBar.compactAppearance = standard;
-    navBar.scrollEdgeAppearance = edge;
-    navBar.compactScrollEdgeAppearance = edge;
+    navBar.scrollEdgeAppearance = standard;
+    navBar.compactScrollEdgeAppearance = standard;
+    navBar.barTintColor = nil;
+    navBar.backgroundColor = nil;
+    [navBar setBackgroundImage:nil forBarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
+    [navBar setShadowImage:nil];
+    self.revealViewController.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.revealViewController.rearViewController.view.hidden = YES;
     navBar.tintColor = nil;
     navBar.barStyle = UIBarStyleDefault;
     navBar.translucent = YES;

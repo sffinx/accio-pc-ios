@@ -144,14 +144,22 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
 // Safe-area size of this screen in landscape, in physical pixels (same rule as the
 // "Safe Area" resolution in Settings): long side minus the notch / Dynamic Island insets.
 + (CGSize) bureauSafeAreaSize {
+    // Landscape safe area of this screen, in physical pixels: long side minus the Dynamic Island
+    // insets on both sides, short side minus the home indicator (21 pt on Face ID iPhones in
+    // landscape). Before build 62 the home indicator was ignored: the bottom of the PC (taskbar)
+    // went under it.
     UIScreen* screen = [UIScreen mainScreen];
     CGFloat scale = screen.scale;
     CGFloat longSide = MAX(screen.bounds.size.width, screen.bounds.size.height) * scale;
     CGFloat shortSide = MIN(screen.bounds.size.width, screen.bounds.size.height) * scale;
-    UIEdgeInsets insets = UIApplication.sharedApplication.windows.firstObject.safeAreaInsets;
-    CGFloat inset = MAX(MAX(insets.left, insets.right), insets.top);
-    CGFloat width = floor((longSide - 2 * inset * scale) / 2) * 2;
-    return CGSizeMake(width, shortSide);
+    UIWindow* window = UIApplication.sharedApplication.windows.firstObject;
+    UIEdgeInsets insets = window.safeAreaInsets;
+    BOOL landscape = window.bounds.size.width > window.bounds.size.height;
+    CGFloat side = landscape ? MAX(insets.left, insets.right) : insets.top;
+    CGFloat bottom = landscape ? insets.bottom : (insets.bottom > 0 ? 21 : 0);
+    CGFloat width = floor((longSide - 2 * side * scale) / 2) * 2;
+    CGFloat height = floor((shortSide - bottom * scale) / 2) * 2;
+    return CGSizeMake(width, height);
 }
 
 // Whole screen in landscape, in physical pixels (2796x1290 on an iPhone 15 Pro Max): the picture
@@ -194,6 +202,17 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
     }
     // Once (build 58): back to "visible edges". The whole screen of builds 55-57 hid the PC's
     // edges under the Dynamic Island and the rounded corners; it stays one tap away.
+    // Once (build 62): "visible edges" also keeps clear of the home indicator
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauVisibleEdgesV3"]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV3"];
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV2"];
+        TemporarySettings* cur = [self getSettings];
+        CGSize safe = [DataManager bureauSafeAreaSize];
+        CGSize full = [DataManager bureauFullScreenSize];
+        if ([cur.width intValue] == (int)safe.width && [cur.height intValue] == (int)full.height && safe.height < full.height) {
+            [self bureauSaveResolution:safe];
+        }
+    }
     if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauVisibleEdgesV2"]) {
         [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV2"];
         if ([DataManager bureauImageIsFullScreen]) {

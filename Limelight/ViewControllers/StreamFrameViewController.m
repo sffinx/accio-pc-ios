@@ -1354,14 +1354,27 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = @"MoonlightBureauOrientatio
     [self bureauCenterOnCursor];
 }
 
-// Stream view = whole screen at zoom 1 (the scroll view was sized once at creation)
+// Area of the picture: whole screen ("whole screen" mode), or the safe area ("visible edges":
+// clear of the Dynamic Island, the rounded corners and the home indicator, so every edge of
+// the PC is visible). The stream resolution has the same shape as this area.
+- (CGRect)bureauPictureArea {
+    CGSize full = [DataManager bureauFullScreenSize];
+    if (self.streamConfig.width >= (int)full.width && self.streamConfig.height >= (int)full.height) {
+        return self.view.bounds;
+    }
+    CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+    return safe.size.width > 100 && safe.size.height > 100 ? safe : self.view.bounds;
+}
+
+// Stream view = picture area at zoom 1 (the scroll view was sized once at creation)
 - (void)bureauFitStreamView {
+    CGRect area = [self bureauPictureArea];
     if (_scrollView == nil) {
-        _streamView.frame = self.view.bounds;
+        _streamView.frame = area;
         return;
     }
-    if (!CGRectEqualToRect(_scrollView.frame, self.view.bounds)) {
-        _scrollView.frame = self.view.bounds;
+    if (!CGRectEqualToRect(_scrollView.frame, area)) {
+        _scrollView.frame = area;
     }
     CGSize size = _scrollView.bounds.size;
     if (_scrollView.zoomScale <= 1.001f &&
@@ -1767,6 +1780,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         return;
     }
     if (pan.state != UIGestureRecognizerStateChanged) {
+        if (_bureauWheelMode == 2 && _scrollView.zoomScale < 1.1) {
+            [_scrollView setZoomScale:1.0 animated:YES];
+            [_scrollView setContentOffset:CGPointZero animated:YES];
+        }
         if (_bureauWheelMode == 1) {
             if (pan.state == UIGestureRecognizerStateEnded) {
                 CGPoint v = [pan velocityInView:nil];
