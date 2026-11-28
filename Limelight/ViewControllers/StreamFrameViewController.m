@@ -4227,6 +4227,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         Log(LOG_I, @"Moonlight Bureau: disconnect, closing the PC session");
+        BureauDiagEvent(@"disconnect", nil);
         [MainFrameViewController bureauCancelResume];
         // Accio PC: the session goes back into the flame of its PC's row (BureauHearthAnimator)
         [MainFrameViewController bureauExpectLanding];

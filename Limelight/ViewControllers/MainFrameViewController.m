@@ -578,6 +578,8 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
     [flier layoutIfNeeded];
     // The hearth leaves its row (hidden, not faded: a refresh of the list sets its alpha)
     row.hidden = YES;
+    BureauDiagEvent(@"tr_open", @{@"c": @[@((int)container.bounds.size.width), @((int)container.bounds.size.height)],
+                                  @"row": @(row != nil)});
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
         [CATransaction begin];
@@ -588,6 +590,7 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
         [scrim removeFromSuperview];
         row.hidden = NO;
         [CATransaction commit];
+        BureauDiagEvent(@"tr_open_end", nil);
         [target bureauHearthLand];
         finish();
     }];
@@ -728,17 +731,27 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
         flier.layer.transform = CATransform3DMakeScale(endScale, endScale, 1);
         row.hidden = YES;
     }
+    BureauDiagEvent(@"tr_close", @{@"c": @[@((int)container.bounds.size.width), @((int)container.bounds.size.height)],
+                                   @"row": @(row != nil), @"fire": @(fire), @"hearth": @(hearthShown)});
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
+        BOOL done = ![context transitionWasCancelled];
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         [tile removeFromSuperview];
         [flier removeFromSuperview];
         [scrim removeFromSuperview];
-        fromView.hidden = NO;
         row.hidden = NO;
+        if (done) {
+            // The session screen leaves now and stays hidden. Shown again until UIKit took it
+            // away, it came back over the list for half a second when the list then turned from
+            // landscape to portrait (build 73).
+            [fromView removeFromSuperview];
+        } else {
+            fromView.hidden = NO;
+        }
         [CATransaction commit];
-        BOOL done = ![context transitionWasCancelled];
+        BureauDiagEvent(@"tr_close_end", @{@"done": @(done)});
         [self bureauLanded:(flier != nil ? row : nil) done:done];
         [context completeTransition:done];
     }];
@@ -2662,6 +2675,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     [list bureauReloadList];
     UIView *busy = (list == nil || uuid == nil) ? [self bureauShowBusy:@"Déconnexion…"] : nil;
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
+        BureauDiagEvent(@"quit_answer", @{@"ok": @(answered), @"closed": @(closed)});
         BureauAfterLanding(^{
             BureauClosingHostUUID = nil;
             [self bureauHideBusy:busy];
@@ -3924,6 +3938,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 // After a rotation, lay everything out again for the final size
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    BureauDiagEvent(@"list_turn", @{@"to": @[@((int)size.width), @((int)size.height)]});
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         [self.collectionView.collectionViewLayout invalidateLayout];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
