@@ -212,6 +212,38 @@ static BOOL BureauSendToPCClipboard(NSString *address, unsigned short port, NSDa
     return ok;
 }
 
+static BOOL BureauHelperReadLine(int fd, char *line, size_t size) {
+    size_t used = 0;
+    while (used < size - 1 && BureauHelperRead(fd, line + used, 1)) {
+        if (line[used] == '\n') {
+            line[used] = 0;
+            return YES;
+        }
+        used++;
+    }
+    line[used] = 0;
+    return NO;
+}
+
+// Windows clipboard change counter (GetClipboardSequenceNumber), -1 if unknown (older helper)
+static long long BureauFetchPCClipboardSequence(NSString *address, unsigned short port) {
+    int fd = BureauHelperConnect(address, port);
+    if (fd < 0) {
+        return -1;
+    }
+    long long sequence = -1;
+    char line[40];
+    if (BureauHelperSend(fd, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding]) &&
+        BureauHelperReadLine(fd, line, sizeof(line))) {
+        long long value = 0;
+        if (sscanf(line, "MBSEQ %lld", &value) == 1) {
+            sequence = value;
+        }
+    }
+    close(fd);
+    return sequence;
+}
+
 // PC -> iPhone: "MBCOPY1", the helper answers "MBTEXT <bytes>" and the PC clipboard text.
 // nil if the PC did not answer, @"" if its clipboard holds no text.
 static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) {
@@ -222,16 +254,7 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     NSString *result = nil;
     if (BureauHelperSend(fd, [@"MBCOPY1\n" dataUsingEncoding:NSUTF8StringEncoding])) {
         char line[40];
-        size_t used = 0;
-        BOOL complete = NO;
-        while (used < sizeof(line) - 1 && BureauHelperRead(fd, line + used, 1)) {
-            if (line[used] == '\n') {
-                complete = YES;
-                break;
-            }
-            used++;
-        }
-        line[used] = 0;
+        BOOL complete = BureauHelperReadLine(fd, line, sizeof(line));
         unsigned long length = 0;
         if (complete && sscanf(line, "MBTEXT %lu", &length) == 1 && length <= 4 * 1024 * 1024) {
             NSMutableData *data = [NSMutableData dataWithLength:length];
@@ -2175,14 +2198,13 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 // Paste: the whole text at once (PC clipboard + Ctrl+V), line breaks kept as they are. A
 // paste inserts them as new lines in a text field: they never act as Enter, so a chat app
-// does not send the message halfway. Only final blank lines are dropped.
+// does not send the message halfway. Only final line breaks are dropped.
 - (void)bureauPasteFromPhone {
     NSString *text = UIPasteboard.generalPasteboard.string ?: @"";
     text = [[text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
             stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
-    NSRange last = [text rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet].invertedSet
-                                         options:NSBackwardsSearch];
-    if (last.location == NSNotFound) {
+    // Nothing but blanks: nothing to paste
+    if ([text rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet].invertedSet].location == NSNotFound) {
         UIAlertController *empty = [UIAlertController alertControllerWithTitle:@"Rien à coller"
                                                                         message:@"Copie d'abord un texte sur l'iPhone."
                                                                  preferredStyle:UIAlertControllerStyleAlert];
@@ -2190,7 +2212,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [self presentViewController:empty animated:YES completion:nil];
         return;
     }
-    text = [text substringToIndex:NSMaxRange(last)];
+    // Final line breaks only (a final space is part of the text)
+    while ([text hasSuffix:@"\n"]) {
+        text = [text substringToIndex:text.length - 1];
+    }
     [self bureauPasteText:text];
 }
 
@@ -2223,11 +2248,34 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     unsigned short port = 0;
     NSString *address = [self bureauHelperAddress:&port];
     dispatch_async(BureauInputQueue(), ^{
-        if (copySelection) {
+        BOOL nothingSelected = NO;
+        if (copySelection && address.length > 0) {
+            // Ctrl+C, then wait until the PC clipboard really changes (up to 1.5 s): ready as
+            // soon as the PC app has copied, and an unchanged clipboard means nothing was
+            // selected (before, its old content was taken as if it were the selection)
+            long long before = BureauFetchPCClipboardSequence(address, port);
             [self bureauKeyPressSync:BUREAU_VK_C modifiers:MODIFIER_CTRL];
-            usleep(300 * 1000); // let the PC app fill its clipboard
+            if (before < 0) {
+                usleep(300 * 1000); // helper without the change counter
+            } else {
+                nothingSelected = YES;
+                for (int i = 0; i < 15; i++) {
+                    usleep(100 * 1000);
+                    long long now = BureauFetchPCClipboardSequence(address, port);
+                    if (now >= 0 && now != before) {
+                        nothingSelected = NO;
+                        usleep(50 * 1000); // some apps write several formats one after another
+                        break;
+                    }
+                }
+            }
         }
-        NSString *text = address.length > 0 ? BureauFetchPCClipboard(address, port) : nil;
+        NSString *text = nil;
+        if (nothingSelected) {
+            text = @"";
+        } else if (address.length > 0) {
+            text = BureauFetchPCClipboard(address, port);
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (text == nil) {
                 UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Copie indisponible"

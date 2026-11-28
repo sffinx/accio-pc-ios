@@ -1418,7 +1418,47 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 
 // The app opens (iOS always opens it for a home-screen action), stops a running stream,
 // asks the PC to close the session, then goes back to the home screen by itself.
+// Small "working" box drawn straight on the window: an alert could not be presented while the
+// stream screen was closing (no message, and the app never went back to the home screen)
++ (UIView *)bureauShowBusy:(NSString *)text {
+    UIWindow *window = [UIApplication sharedApplication].delegate.window;
+    UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    box.layer.cornerRadius = 16;
+    box.clipsToBounds = YES;
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    spinner.color = UIColor.whiteColor;
+    [spinner startAnimating];
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[spinner, label]];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.spacing = 10;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [box.contentView addSubview:stack];
+    [window addSubview:box];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:18],
+        [stack.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-18],
+        [stack.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:14],
+        [stack.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-14],
+        [box.centerXAnchor constraintEqualToAnchor:window.centerXAnchor],
+        [box.centerYAnchor constraintEqualToAnchor:window.centerYAnchor],
+    ]];
+    return box;
+}
+
+// The app opens (iOS always opens it for a home-screen action), stops a running stream,
+// asks the PC to close the session, then goes back to the home screen by itself.
 + (void)bureauQuitSessionFromShortcut {
+    static BOOL running = NO;
+    if (running) {
+        return; // second tap while the first one works
+    }
+    running = YES;
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauStopStreamForQuit" object:nil];
     NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
     TemporaryHost *host = nil;
@@ -1428,21 +1468,20 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             break;
         }
     }
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:@"Fermeture de la session du PC…"
-                                                                  message:nil
-                                                           preferredStyle:UIAlertControllerStyleAlert];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [[self bureauTopViewController] presentViewController:wait animated:YES completion:nil];
-    });
+    UIView *busy = [self bureauShowBusy:@"Fermeture de la session du PC…"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        // Relay first (works everywhere), then the other addresses; up to 25 s while
-        // Tailscale starts
+        // The in-app Tailscale relay when the PC has one (it works everywhere; a home address
+        // on 4G/5G only costs time), otherwise its other addresses. Up to 25 s while
+        // Tailscale starts; 8 s per try instead of the usual 60.
         NSMutableArray *addresses = [NSMutableArray array];
         for (NSString *a in @[host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @""]) {
-            if (a.length > 0 && ![addresses containsObject:a]) {
-                if ([a hasPrefix:@"127.0.0.1:"]) {
-                    [addresses insertObject:a atIndex:0];
-                } else {
+            if ([a hasPrefix:@"127.0.0.1:"]) {
+                [addresses addObject:a];
+            }
+        }
+        if (addresses.count == 0) {
+            for (NSString *a in @[host.localAddress ?: @"", host.address ?: @"", host.externalAddress ?: @""]) {
+                if (a.length > 0 && ![addresses containsObject:a]) {
                     [addresses addObject:a];
                 }
             }
@@ -1453,10 +1492,11 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             for (NSString *address in addresses) {
                 host.activeAddress = address;
                 HttpManager *hMan = [[HttpManager alloc] initWithHost:host];
-                NSURLRequest *quit = [hMan newQuitAppRequest];
+                NSMutableURLRequest *quit = [[hMan newQuitAppRequest] mutableCopy];
                 if (quit == nil) {
                     continue;
                 }
+                quit.timeoutInterval = 8;
                 HttpResponse *response = [[HttpResponse alloc] init];
                 [hMan executeRequestSynchronously:[HttpRequest requestForResponse:response withUrlRequest:quit]];
                 if (response.statusCode >= 100 && response.statusCode != EHOSTDOWN) {
@@ -1470,27 +1510,26 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
-            [wait dismissViewControllerAnimated:YES completion:^{
-                if (closed) {
-                    [self bureauUpdateQuitShortcut:NO];
-                    [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
-                    UIApplication *app = UIApplication.sharedApplication;
-                    SEL suspend = NSSelectorFromString(@"suspend");
-                    if ([app respondsToSelector:suspend]) {
-                        ((void (*)(id, SEL))[app methodForSelector:suspend])(app, suspend);
-                    }
-                    return;
+            running = NO;
+            [busy removeFromSuperview];
+            if (answered) {
+                [self bureauUpdateQuitShortcut:NO];
+            }
+            if (closed) {
+                [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+                UIApplication *app = UIApplication.sharedApplication;
+                SEL suspend = NSSelectorFromString(@"suspend");
+                if ([app respondsToSelector:suspend]) {
+                    ((void (*)(id, SEL))[app methodForSelector:suspend])(app, suspend);
                 }
-                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Session non fermée"
-                    message:(answered ? @"Le PC a refusé la demande : la session est peut-être déjà fermée."
-                                      : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès à distance est connecté.")
-                    preferredStyle:UIAlertControllerStyleAlert];
-                [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-                if (answered) {
-                    [self bureauUpdateQuitShortcut:NO];
-                }
-                [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
-            }];
+                return;
+            }
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Session non fermée"
+                message:(answered ? @"Le PC a refusé la demande : la session est peut-être déjà fermée."
+                                  : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès à distance est connecté.")
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
         });
     });
 }

@@ -335,8 +335,8 @@ func run(dir string, hostname string, _ int, _ int) {
 			addLog("relais actif")
 		}
 
-		// Fast while starting, then every 2 s
-		if ready {
+		// Fast while starting, then every 2 s (also while waiting for a login: nothing to rush)
+		if ready || st.BackendState == "NeedsLogin" {
 			time.Sleep(2 * time.Second)
 		} else {
 			time.Sleep(300 * time.Millisecond)
