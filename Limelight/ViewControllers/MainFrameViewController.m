@@ -352,9 +352,50 @@ static UIVisualEffect *BureauGlassEffect(void) {
 #if !TARGET_OS_TV
 #pragma mark - Accio PC: session transition
 
-// The session opens from the hearth of its PC's row, like an app from its icon on the home
-// screen, and closes back into it. One spring without bounce both ways, the list itself never
-// moves. With Reduce Motion, a fade.
+// The session opens from the hearth of its PC's row: that hearth flies to the middle of the screen
+// while the dark of the icon opens around it, like an app from its icon on the home screen, and it
+// lands as the hearth of the connection screen. The session closes back into the flame of the row
+// (the PC picture goes into it). The list itself never moves. With Reduce Motion, a fade.
+
+// Easing of what moves on screen, cubic-bezier(0.4, 0, 0.2, 1): it leaves gently, travels and
+// settles softly. Progress (0 to 1) at the time t (0 to 1).
+static CGFloat BureauEaseStandard(CGFloat t) {
+    if (t <= 0) {
+        return 0;
+    }
+    if (t >= 1) {
+        return 1;
+    }
+    const CGFloat x1 = 0.4;
+    const CGFloat x2 = 0.2;
+    CGFloat lo = 0;
+    CGFloat hi = 1;
+    CGFloat s = t;
+    for (int i = 0; i < 30; i++) {
+        CGFloat x = 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
+        if (fabs(x - t) < 1e-6) {
+            break;
+        }
+        if (x < t) {
+            lo = s;
+        } else {
+            hi = s;
+        }
+        CGFloat slope = 3 * (1 - s) * (1 - s) * x1 + 6 * (1 - s) * s * (x2 - x1) + 3 * s * s * (1 - x2);
+        CGFloat next = slope > 1e-6 ? s - (x - t) / slope : -1;
+        s = (next > lo && next < hi) ? next : (lo + hi) / 2;
+    }
+    return 3 * (1 - s) * s * s + s * s * s;
+}
+
+static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, NSArray<NSNumber *> *times, CFTimeInterval duration) {
+    CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:keyPath];
+    animation.values = values;
+    animation.keyTimes = times;
+    animation.duration = duration;
+    return animation;
+}
+
 @interface BureauHearthAnimator : NSObject <UIViewControllerAnimatedTransitioning>
 @property (nonatomic) BOOL opening;
 @property (nonatomic, copy) BureauRowHearthView *(^rowHearth)(void); // hearth of the PC's row, nil if not on screen
@@ -364,7 +405,8 @@ static UIVisualEffect *BureauGlassEffect(void) {
 @implementation BureauHearthAnimator
 
 - (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context {
-    return [context isAnimated] ? (self.opening ? 0.72 : 0.62) : 0;
+    // Opening: as long as the haptic swell (BureauHapticPlayer), whose last tap is the landing
+    return [context isAnimated] ? (self.opening ? 0.55 : 0.62) : 0;
 }
 
 - (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
@@ -380,7 +422,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
     }
 }
 
-// What lies behind recedes while a scene goes through the flame: blurred and darkened
+// What lies behind recedes while the session goes back into the flame: blurred and darkened
 - (UIVisualEffectView *)bureauDepthIn:(UIView *)container blurred:(BOOL)blurred {
     UIVisualEffectView *depth = [[UIVisualEffectView alloc] initWithEffect:(blurred ? [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark] : nil)];
     depth.frame = container.bounds;
@@ -394,6 +436,9 @@ static UIVisualEffect *BureauGlassEffect(void) {
     return depth;
 }
 
+// The hearth of the PC's row flies to the middle on a gentle arc, growing as it travels and its
+// fire catching, while the dark of the icon opens around it (from an app icon to the whole
+// screen). It lands as the hearth of the connection screen: a flare, sparks, the last haptic tap.
 - (void)bureauOpen:(id<UIViewControllerContextTransitioning>)context from:(UIView *)fromView to:(UIView *)toView target:(UIViewController *)toVC {
     UIView *container = context.containerView;
     NSTimeInterval duration = [self transitionDuration:context];
@@ -402,7 +447,6 @@ static UIVisualEffect *BureauGlassEffect(void) {
     [target bureauSetControlsHidden:YES];
     [toView layoutIfNeeded];
     void (^finish)(void) = ^{
-        toView.layer.mask = nil;
         toView.alpha = 1;
         [container bringSubviewToFront:toView];
         BOOL done = ![context transitionWasCancelled];
@@ -414,7 +458,8 @@ static UIVisualEffect *BureauGlassEffect(void) {
         finish();
         return;
     }
-    if (duration == 0 || UIAccessibilityIsReduceMotionEnabled()) {
+    CGRect hearth = target != nil ? [target bureauHearthFrameInView:container] : CGRectNull;
+    if (duration == 0 || UIAccessibilityIsReduceMotionEnabled() || CGRectIsNull(hearth) || hearth.size.width < 1) {
         // Reduce Motion: the session simply fades in
         toView.alpha = 0;
         [UIView animateWithDuration:(duration > 0 ? 0.3 : 0) animations:^{
@@ -424,42 +469,112 @@ static UIVisualEffect *BureauGlassEffect(void) {
         }];
         return;
     }
-    // The flame it starts from: the one of the PC's row (its colours too), else the session's own
+    // Where it flies from: the hearth of the PC's row, else a smaller hearth in the middle
     BureauRowHearthView *row = self.rowHearth != nil ? self.rowHearth() : nil;
-    CGPoint base;
-    CGFloat scale;
-    UIColor *flame = BureauFlame();
-    UIColor *core = BureauCore();
-    if (row != nil && row.window != nil) {
-        base = [row flameBaseInView:toView];
-        scale = [row flameScale];
-        flame = [row flameColor];
-        core = [row coreColor];
-    } else {
-        CGRect hearth = target != nil ? [target bureauHearthFrameInView:toView] : CGRectNull;
-        if (CGRectIsNull(hearth) || hearth.size.width < 1) {
-            hearth = CGRectMake(CGRectGetMidX(toView.bounds) - 48, CGRectGetMidY(toView.bounds) - 66, 96, 96);
-        }
-        CGPoint origin = BureauHearthFlameBase();
-        scale = hearth.size.width / 1024.0;
-        base = CGPointMake(hearth.origin.x + origin.x * scale, hearth.origin.y + origin.y * scale);
+    if (row.window == nil) {
+        row = nil;
     }
-    UIVisualEffectView *depth = [self bureauDepthIn:container blurred:NO];
-    UIView *dim = [depth.contentView viewWithTag:1];
-    [container insertSubview:depth belowSubview:toView];
-    [UIView animateWithDuration:duration * 0.85 delay:duration * 0.1 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        depth.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
-        dim.alpha = 1;
-    } completion:nil];
-    [BureauHapticPlayer whooshRising:YES];
-    [BureauFlamePortal maskView:toView opening:YES smallBase:base smallScale:scale flame:flame core:core duration:duration completion:^{
-        [depth removeFromSuperview];
+    CGFloat side = MIN(hearth.size.width, hearth.size.height);
+    CGRect from = CGRectInset(hearth, side * 0.2, side * 0.2);
+    if (row != nil) {
+        CGFloat rowSide = MIN(row.bounds.size.width, row.bounds.size.height);
+        CGPoint center = [row convertPoint:CGPointMake(CGRectGetMidX(row.bounds), CGRectGetMidY(row.bounds)) toView:container];
+        from = CGRectMake(center.x - rowSide / 2, center.y - rowSide / 2, rowSide, rowSide);
+    }
+    CGPoint start = CGPointMake(CGRectGetMidX(from), CGRectGetMidY(from));
+    CGPoint end = CGPointMake(CGRectGetMidX(hearth), CGRectGetMidY(hearth));
+    // A gentle arc, bowed towards the top of the screen: tossed into the hearth from a row above
+    // it, rising like a flame from a row below
+    CGFloat dx = end.x - start.x;
+    CGFloat dy = end.y - start.y;
+    CGFloat length = hypot(dx, dy);
+    CGPoint bow = CGPointZero;
+    if (length > 1) {
+        CGPoint normal = CGPointMake(dy / length, -dx / length);
+        if (normal.y > 0 || (normal.y == 0 && normal.x < 0)) {
+            normal = CGPointMake(-normal.x, -normal.y);
+        }
+        CGFloat depth = MIN(length * 0.08, 36);
+        bow = CGPointMake(normal.x * depth, normal.y * depth);
+    }
+    // The dark of the icon: from the row's hearth (an app icon) to the whole screen. Its edges end
+    // just past the screen, so its rounded corners never show, whatever the phone.
+    const CGFloat corner = 44;
+    CGRect cover = CGRectInset(container.bounds, -ceil(corner * 0.3), -ceil(corner * 0.3));
+    CGPoint coverCenter = CGPointMake(CGRectGetMidX(cover), CGRectGetMidY(cover));
+    CGFloat startScale = from.size.width / side;
+    // One progress for all of it: the hearth grows as it travels, the dark with it
+    const NSUInteger steps = 32;
+    NSMutableArray<NSNumber *> *times = [NSMutableArray array];
+    NSMutableArray *hearthPlaces = [NSMutableArray array];
+    NSMutableArray *hearthSizes = [NSMutableArray array];
+    NSMutableArray *tilePlaces = [NSMutableArray array];
+    NSMutableArray *tileSizes = [NSMutableArray array];
+    NSMutableArray *tileCorners = [NSMutableArray array];
+    for (NSUInteger i = 0; i <= steps; i++) {
+        CGFloat t = (CGFloat)i / steps;
+        CGFloat u = BureauEaseStandard(t);
+        CGFloat arc = 4 * u * (1 - u);
+        [times addObject:@(t)];
+        [hearthPlaces addObject:[NSValue valueWithCGPoint:CGPointMake(start.x + dx * u + bow.x * arc, start.y + dy * u + bow.y * arc)]];
+        [hearthSizes addObject:@(startScale + (1 - startScale) * u)];
+        [tilePlaces addObject:[NSValue valueWithCGPoint:CGPointMake(start.x + (coverCenter.x - start.x) * u + bow.x * arc,
+                                                                    start.y + (coverCenter.y - start.y) * u + bow.y * arc)]];
+        CGFloat width = from.size.width + (cover.size.width - from.size.width) * u;
+        CGFloat height = from.size.height + (cover.size.height - from.size.height) * u;
+        [tileSizes addObject:[NSValue valueWithCGRect:CGRectMake(0, 0, width, height)]];
+        [tileCorners addObject:@(MIN(MIN(width, height) * 0.2237, corner))];
+    }
+    // Behind, the list recedes a little
+    UIView *scrim = [[UIView alloc] initWithFrame:container.bounds];
+    scrim.backgroundColor = BureauHearth();
+    scrim.alpha = 0;
+    scrim.userInteractionEnabled = NO;
+    [container insertSubview:scrim belowSubview:toView];
+    // The session screen shows once the hearth has landed: until then, the dark and the flying
+    // hearth are exactly what it looks like
+    toView.alpha = 0;
+    UIView *tile = [[UIView alloc] initWithFrame:cover];
+    tile.backgroundColor = BureauHearth();
+    tile.userInteractionEnabled = NO;
+    tile.layer.cornerRadius = corner;
+    tile.layer.cornerCurve = kCACornerCurveContinuous;
+    [container addSubview:tile];
+    BureauHearthView *flier = [[BureauHearthView alloc] initWithFrame:hearth];
+    [container addSubview:flier];
+    [flier setNeedsLayout];
+    [flier layoutIfNeeded];
+    // The hearth leaves its row (back in place once the list is gone)
+    row.alpha = 0;
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        toView.alpha = 1;
+        [flier removeFromSuperview];
+        [tile removeFromSuperview];
+        [scrim removeFromSuperview];
+        row.alpha = 1;
+        [CATransaction commit];
+        [target bureauHearthLand];
         finish();
     }];
-    // The hearth of the session flares as the flame reaches it
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * 0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [target bureauHearthLand];
-    });
+    [flier.layer addAnimation:BureauKeyframes(@"position", hearthPlaces, times, duration) forKey:@"envol"];
+    [flier.layer addAnimation:BureauKeyframes(@"transform.scale", hearthSizes, times, duration) forKey:@"envol-taille"];
+    [tile.layer addAnimation:BureauKeyframes(@"position", tilePlaces, times, duration) forKey:@"envol"];
+    [tile.layer addAnimation:BureauKeyframes(@"bounds", tileSizes, times, duration) forKey:@"envol-taille"];
+    [tile.layer addAnimation:BureauKeyframes(@"cornerRadius", tileCorners, times, duration) forKey:@"envol-coins"];
+    // The dark comes out from behind the hearth
+    [tile.layer addAnimation:BureauKeyframes(@"opacity", @[@0, @1, @1], @[@0, @0.18, @1], duration) forKey:@"envol-fondu"];
+    if (row == nil) {
+        [flier.layer addAnimation:BureauKeyframes(@"opacity", @[@0, @1, @1], @[@0, @0.25, @1], duration) forKey:@"envol-fondu"];
+    }
+    [flier bureauFlyFromRow:row duration:duration];
+    [CATransaction commit];
+    [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        scrim.alpha = 0.25;
+    } completion:nil];
+    [BureauHapticPlayer whooshRising:YES];
 }
 
 - (void)bureauClose:(id<UIViewControllerContextTransitioning>)context from:(UIView *)fromView to:(UIView *)toView {
@@ -2772,7 +2887,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     return nil;
 }
 
-// Session screen: opens through the flame of its PC's row, closes back into it
+// Session screen: opens from the hearth of its PC's row, closes back into the flame of that row
 - (id<UIViewControllerAnimatedTransitioning>)navigationController:(UINavigationController *)navigationController
                                   animationControllerForOperation:(UINavigationControllerOperation)operation
                                                fromViewController:(UIViewController *)fromVC

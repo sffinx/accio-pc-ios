@@ -516,6 +516,45 @@ static void BureauLayerFade(CALayer *layer, float from, float to, CFTimeInterval
     return [self bureauSquare].size.width / 1024.0;
 }
 
+// Opening: this hearth starts with the look of the PC row's hearth it flies from (its colours, the
+// size of its fire, its thicker stones) and takes its own on the way, while the dark opens behind
+// it. The caller moves it. Without a row, only its fire grows.
+- (void)bureauFlyFromRow:(BureauRowHearthView *)row duration:(CFTimeInterval)duration {
+    [self layoutIfNeeded];
+    CGFloat k = [self bureauSquare].size.width / 1024.0;
+    CAMediaTimingFunction *settle = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    CGFloat fire = row != nil ? row.fireSize : 0.62;
+    if (row != nil) {
+        NSArray *changes = @[@[_arch, @"strokeColor", row.stoneColor],
+                             @[_flame, @"fillColor", row.flameColor],
+                             @[_core, @"fillColor", row.coreColor]];
+        for (NSArray *change in changes) {
+            CABasicAnimation *colour = [CABasicAnimation animationWithKeyPath:change[1]];
+            colour.fromValue = (id)((UIColor *)change[2]).CGColor;
+            colour.duration = duration * 0.35;
+            colour.timingFunction = settle;
+            [(CALayer *)change[0] addAnimation:colour forKey:@"envol-couleur"];
+        }
+        CABasicAnimation *stones = [CABasicAnimation animationWithKeyPath:@"lineWidth"];
+        stones.fromValue = @(row.stoneWidth * k);
+        stones.duration = duration;
+        stones.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.4 :0 :0.2 :1];
+        [_arch addAnimation:stones forKey:@"envol-pierres"];
+    }
+    // The fire catches: full well before it lands
+    CABasicAnimation *grow = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    grow.fromValue = @(MAX(fire, 0.05));
+    grow.toValue = @1;
+    grow.duration = duration * 0.7;
+    grow.timingFunction = settle;
+    [_fire addAnimation:grow forKey:@"envol-feu"];
+    CABasicAnimation *light = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    light.fromValue = @0;
+    light.duration = duration * 0.5;
+    light.timingFunction = settle;
+    [_glow addAnimation:light forKey:@"envol-lueur"];
+}
+
 - (void)bureauSmokeAfter:(NSTimeInterval)delay {
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -590,7 +629,7 @@ static void BureauLayerFade(CALayer *layer, float from, float to, CFTimeInterval
     [self bureauSmokeAfter:0.45];
 }
 
-// The light of the opening flames falls into the hearth: a short flare
+// The hearth flying from the PC's row lands in this one: a short flare, a few sparks fly up
 - (void)bureauLand {
     if (UIAccessibilityIsReduceMotionEnabled()) {
         return;
@@ -604,6 +643,16 @@ static void BureauLayerFade(CALayer *layer, float from, float to, CFTimeInterval
     light.values = @[@0.8, @1.0, @0.8];
     light.duration = 0.5;
     [_glow addAnimation:light forKey:@"arrivee"];
+    if (_sparks != nil && _alive) {
+        _sparks.birthRate = 7;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.16 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            BureauHearthView *strongSelf = weakSelf;
+            if (strongSelf != nil) {
+                strongSelf->_sparks.birthRate = strongSelf->_alive ? 1 : 0;
+            }
+        });
+    }
 }
 
 // Touched while waiting: the fire is stoked (no effect on the connection)
@@ -752,7 +801,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     BOOL dark = [self bureauDark];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _arch.strokeColor = (dark ? BureauListStoneDark() : BureauListStoneLight()).CGColor;
+    _arch.strokeColor = [self stoneColor].CGColor;
     _ember.fillColor = [self bureauEmberColorFor:_bureauState].CGColor;
     _flame.fillColor = [self bureauFlameColorFor:_bureauState].CGColor;
     _core.fillColor = (dark ? BureauListCoreDark() : BureauListCoreLight()).CGColor;
@@ -784,8 +833,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     [arch applyTransform:scale];
     _arch.frame = square;
     _arch.path = arch.CGPath;
-    // Thicker stones at list size, so they stay readable
-    _arch.lineWidth = (side < 60 ? 56 : 40) * k;
+    _arch.lineWidth = [self stoneWidth] * k;
     // Ember and core scale about their own centre (press, breath)
     CGPoint emberCenter = CGPointMake(512 * k, (790 + BureauHearthShift - 54) * k);
     UIBezierPath *ember = BureauHearthEmberPath();
@@ -1078,6 +1126,19 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     return [self bureauDark] ? BureauListCoreDark() : BureauListCoreLight();
 }
 
+- (UIColor *)stoneColor {
+    return [self bureauDark] ? BureauListStoneDark() : BureauListStoneLight();
+}
+
+// Thicker stones at list size, so they stay readable
+- (CGFloat)stoneWidth {
+    return MIN(self.bounds.size.width, self.bounds.size.height) < 60 ? 56 : 40;
+}
+
+- (CGFloat)fireSize {
+    return BureauRowFireScale(_bureauState);
+}
+
 - (void)puffSmoke {
     [self bureauSmokeAfter:0.05 height:0.8];
 }
@@ -1102,8 +1163,9 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
 }
 @end
 
-// The flame of the icon as the window between two scenes (a container transform, the same motion
-// for every change of scene). Keyframed paths, so the edge stays sharp at every size.
+// The flame of the icon as the window onto the PC picture: it opens from the flame of the
+// connection screen's hearth, and closes into the flame of the PC's row. Keyframed paths, so the
+// edge stays sharp at every size.
 @implementation BureauFlamePortal
 
 // The journey from the small flame to the covering one. First a short flare in place (the powder
@@ -1740,8 +1802,8 @@ static dispatch_queue_t BureauInputQueue(void) {
 }
 
 #if !TARGET_OS_TV
-// Accio PC: the bar of the list fades away with the opening instead of sliding up, so nothing
-// moves on either screen; without a transition it simply goes
+// Accio PC: the bar of the list fades away as the opening starts instead of sliding up, gone
+// before the hearth flying from the row passes under it; without a transition it simply goes
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     UINavigationController *nav = self.navigationController;
@@ -1751,9 +1813,10 @@ static dispatch_queue_t BureauInputQueue(void) {
     id<UIViewControllerTransitionCoordinator> coordinator = self.transitionCoordinator;
     if (animated && coordinator != nil) {
         UINavigationBar *bar = nav.navigationBar;
-        [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
             bar.alpha = 0;
-        } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        } completion:nil];
+        [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
             [nav setNavigationBarHidden:YES animated:NO];
             bar.alpha = 1;
         }];
@@ -1998,7 +2061,7 @@ static dispatch_queue_t BureauInputQueue(void) {
     // Hearth (96 pt, at most 28 % of a short screen) just above the centre and the text under it:
     // hearth + text are centred, a longer text only grows downwards, the hearth never moves. Placed
     // on the view itself, not on its safe area: the bars that come and go while the session opens
-    // never move it (the opening flies a picture of this very layout).
+    // never move it (the hearth flying from the PC's row lands exactly on it).
     NSLayoutConstraint *hearthSize = [_bureauHearth.widthAnchor constraintEqualToConstant:96];
     hearthSize.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
@@ -2676,24 +2739,27 @@ static dispatch_queue_t BureauInputQueue(void) {
     return [_bureauHearth convertRect:_bureauHearth.bounds toView:view];
 }
 
-// Hidden: the round button and the tip are not part of the picture that flies from the row.
-// Shown again: they fade in once the screen is in place.
+// Hidden while the hearth flies from the PC's row: the text, the round button and the tip. Shown
+// again: they fade in once it has landed.
 - (void)bureauSetControlsHidden:(BOOL)hidden {
     if (hidden) {
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(bureauFabSleep) object:nil];
         [_bureauFab.layer removeAllAnimations];
         [_tipLabel.layer removeAllAnimations];
+        [_stageLabel.layer removeAllAnimations];
         _bureauFab.alpha = 0;
         _tipLabel.alpha = 0;
+        _stageLabel.alpha = 0;
         return;
     }
     BureauFade(0.3, ^{
+        self->_stageLabel.alpha = 1;
         self->_tipLabel.alpha = 1;
     }, nil);
     [self bureauFabWake];
 }
 
-// Accio PC: the light of the opening flames has fallen into the hearth
+// Accio PC: the hearth flying from the PC's row has landed in this one
 - (void)bureauHearthLand {
     [_bureauHearth bureauLand];
 }

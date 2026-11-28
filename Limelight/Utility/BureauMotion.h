@@ -102,6 +102,6 @@ static inline void BureauHaptic(BureauHapticKind kind) {
 // session opens from the PC's row (BureauHearthAnimator in MainFrameViewController.m)
 @protocol BureauHearthTransitionTarget <NSObject>
 - (CGRect)bureauHearthFrameInView:(UIView *)view;   // CGRectNull once the PC picture is there
-- (void)bureauSetControlsHidden:(BOOL)hidden;       // round button and tip; faded back in
-- (void)bureauHearthLand;                           // the light of the opening flames falls into it
+- (void)bureauSetControlsHidden:(BOOL)hidden;       // text, round button and tip; faded back in
+- (void)bureauHearthLand;                           // the hearth flying from the row lands in it
 @end

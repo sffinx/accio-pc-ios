@@ -3,11 +3,12 @@
 //  Accio PC
 //
 //  The fire of the identity, alive: the hearth of the connection screen, the small hearth of each
-//  PC row, the waiting flame, sparks and smoke, and one transition for every change of scene: the
-//  flame of the icon used as a window (a container transform). It grows from the flame of a PC's
-//  row into the session, from the flame of the session's hearth into the PC, and shrinks back into
-//  the row when the session ends. For those who know Floo powder: you go through the green flame.
-//  Nothing is written, everything is in the motion.
+//  PC row, the waiting flame, sparks and smoke, and the changes of scene. A session opens from the
+//  hearth of its PC's row: that hearth flies to the middle of the screen, its fire catching on the
+//  way, while the dark of the icon opens around it and becomes the screen. The PC picture then
+//  appears through the flame of that hearth (the flame of the icon used as a window), and goes
+//  back into the flame of the row when the session ends. For those who know Floo powder: you go
+//  through the green flame. Nothing is written, everything is in the motion.
 //  Interfaces and small drawing helpers here; the classes are implemented once, in
 //  StreamFrameViewController.m. Header only otherwise: import it by relative path.
 //
@@ -169,6 +170,8 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 
 #pragma mark Live views (implemented in StreamFrameViewController.m)
 
+@class BureauRowHearthView;
+
 // Hearth of the connection screen (dark background): flickers with a glow on the stones and a
 // few rising embers, gives its flame to the picture when it arrives, turns red and dies down on a
 // failure, calms down to a cold ember on a chosen end
@@ -178,12 +181,15 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 - (void)bureauHideFlame;               // the flame is taken over by the transition
 - (void)bureauExtinguish;              // failure: red sputter, red ember, smoke
 - (void)bureauCalmDown;                // chosen end: the flame sinks into a cold ember, smoke
-- (void)bureauLand;                    // the opening reaches it: short flare
+- (void)bureauLand;                    // the hearth flying from the row lands in it: flare, sparks
 - (void)bureauStoke;                   // touched while waiting: sparks and a flare
 - (void)bureauSetWhirl:(BOOL)on;       // long wait: slow green vortex behind the fire
 - (void)bureauSetBanked;               // no flame, only a faint ember (app switcher, offline preview)
 - (CGPoint)flameBaseInView:(UIView *)view;
 - (CGFloat)flameScale;                 // points per unit of the icon
+// Opening: starts with the look of the PC row's hearth it flies from (colours, size of the fire,
+// thicker stones) and takes its own on the way; the caller moves it. Row nil: only the fire grows.
+- (void)bureauFlyFromRow:(BureauRowHearthView *)row duration:(CFTimeInterval)duration;
 @end
 
 // Small hearth of a PC row, colours of the list (light and dark)
@@ -202,6 +208,9 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 - (CGFloat)flameScale;                 // points per unit of the icon, for the current state
 - (UIColor *)flameColor;               // resolved for the current appearance
 - (UIColor *)coreColor;
+- (UIColor *)stoneColor;
+- (CGFloat)stoneWidth;                 // its stone line, in units of the icon (thicker when small)
+- (CGFloat)fireSize;                   // its fire as a part of the full one, 0 for an ember
 @end
 
 // The flame of the icon as the window between two scenes. It grows from a small flame (a hearth's
