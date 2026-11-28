@@ -66,6 +66,285 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice"
 @end
 #endif
 
+
+#if !TARGET_OS_TV
+#pragma mark - Moonlight Bureau: native settings sheet
+
+// Blocks kept in dictionaries must live on the heap
+static id BureauCopy(id block) {
+    return [block copy];
+}
+
+// Liquid Glass on iOS 26+, system material before
+static UIVisualEffect *BureauGlassEffect(void) {
+    if (@available(iOS 26.0, *)) {
+        return [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+    }
+    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+}
+
+// Réglages as an iOS sheet (inset grouped list, pop-up choices like the Settings app), saved
+// at each change. Replaces the side panel of Moonlight, which slid the whole screen sideways.
+@interface BureauSettingsViewController : UITableViewController
+@end
+
+@implementation BureauSettingsViewController {
+    TemporarySettings *_s;
+    NSArray<NSDictionary *> *_sections;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Réglages";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"OK" style:UIBarButtonItemStyleDone
+                                                                             target:self action:@selector(bureauClose)];
+    _s = [[[DataManager alloc] init] getSettings];
+    [self bureauBuild];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self bureauBuild];
+    [self.tableView reloadData];
+}
+
+- (void)bureauClose {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)bureauSave {
+    [[[DataManager alloc] init] saveSettingsWithBitrate:[_s.bitrate integerValue]
+                                              framerate:[_s.framerate integerValue]
+                                                 height:[_s.height integerValue]
+                                                  width:[_s.width integerValue]
+                                            audioConfig:[_s.audioConfig integerValue]
+                                       onscreenControls:[_s.onscreenControls integerValue]
+                                          optimizeGames:_s.optimizeGames
+                                        multiController:_s.multiController
+                                        swapABXYButtons:_s.swapABXYButtons
+                                              audioOnPC:_s.playAudioOnPC
+                                         preferredCodec:_s.preferredCodec
+                                         useFramePacing:_s.useFramePacing
+                                              enableHdr:_s.enableHdr
+                                         btMouseSupport:_s.btMouseSupport
+                                      absoluteTouchMode:_s.absoluteTouchMode
+                                           statsOverlay:_s.statsOverlay];
+}
+
+// Rows: @{t: title, k: kind (menu, switch, action, value), o: options [[label, value]], v: current value,
+// set: block(value), run: block(), val: text on the right, red: destructive}
+- (void)bureauBuild {
+    __weak typeof(self) weakSelf = self;
+    TemporarySettings *s = _s;
+    CGSize full = [DataManager bureauFullScreenSize];
+    CGSize safe = [DataManager bureauSafeAreaSize];
+    BOOL isFull = [s.width intValue] == (int)full.width && [s.height intValue] == (int)full.height;
+    BOOL isSafe = [s.width intValue] == (int)safe.width && [s.height intValue] == (int)safe.height;
+    NSMutableArray *display = [NSMutableArray arrayWithArray:@[@[@"Bords visibles", @0], @[@"Écran entier", @1]]];
+    if (!isFull && !isSafe) {
+        [display addObject:@[[NSString stringWithFormat:@"%@ × %@", s.width, s.height], @2]];
+    }
+    NSMutableArray *fps = [NSMutableArray arrayWithArray:@[@[@"30 images/s", @30], @[@"60 images/s", @60]]];
+    if ([UIScreen mainScreen].maximumFramesPerSecond >= 120) {
+        [fps addObject:@[@"120 images/s", @120]];
+    }
+    int mbps = (int)lround([s.bitrate intValue] / 1000.0);
+    NSArray *rates = @[@10, @20, @30, @50, @80];
+    NSNumber *rate = @10;
+    for (NSNumber *r in rates) {
+        if (abs([r intValue] - mbps) < abs([rate intValue] - mbps)) {
+            rate = r;
+        }
+    }
+    NSMutableArray *rateOptions = [NSMutableArray array];
+    for (NSNumber *r in rates) {
+        [rateOptions addObject:@[[NSString stringWithFormat:@"%@ Mb/s", r], r]];
+    }
+
+    NSDictionary *info = [NSBundle mainBundle].infoDictionary;
+    NSDictionary *ts = [self bureauTailscale];
+    NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
+    NSString *tsText = [ts[@"forwarding"] boolValue] ? @"Actif" :
+        ([tsState isEqualToString:@"NeedsLogin"] ? @"Connexion requise" :
+         ([tsState isEqualToString:@"Running"] ? @"Aucun PC joignable" : @"Démarrage…"));
+
+    _sections = @[
+        @{@"h": @"Image",
+          @"f": [NSString stringWithFormat:@"Bords visibles : tout le PC se voit, avec de fines bandes sur les côtés. Écran entier : l'image remplit l'écran, ses bords passent sous la Dynamic Island et les coins.\n\nÀ %d Mb/s : %.0f Go par heure au plus (vidéo, défilement). Un bureau immobile consomme très peu.", mbps, mbps * 0.45],
+          @"r": @[
+              @{@"t": @"Affichage", @"k": @"menu", @"o": display, @"v": @(isFull ? 1 : (isSafe ? 0 : 2)),
+                @"set": BureauCopy(^(NSNumber *v) {
+                    if ([v intValue] == 2) { return; }
+                    CGSize size = [v intValue] == 1 ? full : safe;
+                    s.width = @((int)size.width);
+                    s.height = @((int)size.height);
+                })},
+              @{@"t": @"Fluidité", @"k": @"menu", @"o": fps, @"v": @([s.framerate intValue]),
+                @"set": BureauCopy(^(NSNumber *v) { s.framerate = v; })},
+              @{@"t": @"Qualité maximale", @"k": @"menu", @"o": rateOptions, @"v": rate,
+                @"set": BureauCopy(^(NSNumber *v) { s.bitrate = @([v intValue] * 1000); })},
+              @{@"t": @"Format vidéo", @"k": @"menu",
+                @"o": @[@[@"HEVC (recommandé)", @(CODEC_PREF_HEVC)], @[@"H.264", @(CODEC_PREF_H264)], @[@"Automatique", @(CODEC_PREF_AUTO)]],
+                @"v": @((int)s.preferredCodec),
+                @"set": BureauCopy(^(NSNumber *v) { s.preferredCodec = [v intValue]; })},
+              @{@"t": @"Image régulière", @"k": @"switch", @"v": @(s.useFramePacing),
+                @"set": BureauCopy(^(NSNumber *v) { s.useFramePacing = [v boolValue]; })},
+          ]},
+        @{@"h": @"Données mobiles",
+          @"f": @"Mode données : 60 images/s et 6 Mb/s au plus, la netteté du texte est gardée. En automatique, il s'active hors Wi-Fi ou en mode Données réduites d'iOS.",
+          @"r": @[
+              @{@"t": @"Mode données", @"k": @"menu",
+                @"o": @[@[@"Automatique", @0], @[@"Toujours", @1], @[@"Jamais", @(-1)]],
+                @"v": @([MainFrameViewController bureauDataModeChoice]),
+                @"set": BureauCopy(^(NSNumber *v) { [MainFrameViewController bureauSetDataModeChoice:[v integerValue]]; })},
+          ]},
+        @{@"h": @"Contrôle",
+          @"f": @"Pavé tactile : le doigt déplace le curseur comme sur un ordinateur portable. Toucher direct : le curseur va là où tu touches.",
+          @"r": @[
+              @{@"t": @"Toucher", @"k": @"menu", @"o": @[@[@"Pavé tactile", @NO], @[@"Toucher direct", @YES]], @"v": @(s.absoluteTouchMode),
+                @"set": BureauCopy(^(NSNumber *v) { s.absoluteTouchMode = [v boolValue]; })},
+              @{@"t": @"Son", @"k": @"menu", @"o": @[@[@"Sur l'iPhone", @NO], @[@"Sur le PC", @YES]], @"v": @(s.playAudioOnPC),
+                @"set": BureauCopy(^(NSNumber *v) { s.playAudioOnPC = [v boolValue]; })},
+          ]},
+        @{@"h": @"Session",
+          @"f": @"Activé : balayer l'appli hors du multitâche ferme aussi la session sur le PC. Désactivé : elle reste ouverte et se reprend plus tard.",
+          @"r": @[
+              @{@"t": @"Fermer la session en quittant", @"k": @"switch",
+                @"v": @([[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauQuitOnKill"]),
+                @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:@"MoonlightBureauQuitOnKill"]; })},
+          ]},
+        @{@"h": @"Accès à distance",
+          @"f": @"Tailscale (gratuit) relie l'iPhone à ton PC partout, en Wi-Fi comme en 4G/5G, sans réglage de box.",
+          @"r": @[
+              @{@"t": @"Tailscale", @"k": @"value", @"val": tsText,
+                @"run": BureauCopy(^{ [BureauMainFrame bureauShowTailscale]; })},
+          ]},
+        @{@"h": @"Dépannage",
+          @"f": [NSString stringWithFormat:@"Le mode diagnostic note les événements utiles au dépannage, jamais le texte tapé ni le presse-papiers. Le rapport part vers le PC et peut être partagé.\n\nMoonlight Bureau %@ (build %@), basé sur Moonlight, logiciel libre (GPL-3.0).",
+                 info[@"CFBundleShortVersionString"] ?: @"", info[@"CFBundleVersion"] ?: @""],
+          @"r": @[
+              @{@"t": @"Mode diagnostic", @"k": @"switch", @"v": @(BureauDiagEnabled()),
+                @"set": BureauCopy(^(NSNumber *v) { BureauDiagSetEnabled([v boolValue]); })},
+              @{@"t": @"Lancer un diagnostic complet", @"k": @"action",
+                @"run": BureauCopy(^{ [MainFrameViewController bureauRunDiagnosticForHost:nil extra:nil]; })},
+              @{@"t": @"Rétablir les réglages recommandés", @"k": @"action", @"red": @YES,
+                @"run": BureauCopy(^{ [weakSelf bureauConfirmReset]; })},
+          ]},
+    ];
+}
+
+- (NSDictionary *)bureauTailscale {
+    char *raw = MBTailscaleStatus();
+    if (raw == NULL) {
+        return @{};
+    }
+    NSDictionary *ts = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:raw length:strlen(raw)] options:0 error:nil];
+    free(raw);
+    return [ts isKindOfClass:[NSDictionary class]] ? ts : @{};
+}
+
+- (void)bureauChanged {
+    [self bureauSave];
+    [self bureauBuild];
+    [UIView performWithoutAnimation:^{
+        [self.tableView reloadData];
+    }];
+}
+
+- (void)bureauConfirmReset {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Rétablir les réglages recommandés ?"
+                                                                   message:@"Bords visibles, 120 images/s, 30 Mb/s, HEVC, pavé tactile, son sur l'iPhone."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Rétablir" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [[[DataManager alloc] init] applyBureauProfile];
+        self->_s = [[[DataManager alloc] init] getSettings];
+        [self bureauBuild];
+        [self.tableView reloadData];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return _sections.count;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return [_sections[section][@"r"] count];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return _sections[section][@"h"];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return _sections[section][@"f"];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *row = _sections[indexPath.section][@"r"][indexPath.row];
+    NSString *kind = row[@"k"];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UIListContentConfiguration *content = [kind isEqualToString:@"value"] ? [UIListContentConfiguration valueCellConfiguration] : [cell defaultContentConfiguration];
+    content.text = row[@"t"];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+
+    if ([kind isEqualToString:@"menu"]) {
+        void (^set)(NSNumber *) = row[@"set"];
+        NSMutableArray *actions = [NSMutableArray array];
+        __weak typeof(self) weakSelf = self;
+        for (NSArray *option in row[@"o"]) {
+            UIAction *action = [UIAction actionWithTitle:option[0] image:nil identifier:nil handler:^(UIAction *a) {
+                set(option[1]);
+                [weakSelf bureauChanged];
+            }];
+            action.state = [option[1] isEqual:row[@"v"]] ? UIMenuElementStateOn : UIMenuElementStateOff;
+            [actions addObject:action];
+        }
+        UIButtonConfiguration *conf = [UIButtonConfiguration plainButtonConfiguration];
+        conf.indicator = UIButtonConfigurationIndicatorPopup;
+        conf.contentInsets = NSDirectionalEdgeInsetsMake(6, 6, 6, 0);
+        UIButton *button = [UIButton buttonWithConfiguration:conf primaryAction:nil];
+        button.menu = [UIMenu menuWithChildren:actions];
+        button.showsMenuAsPrimaryAction = YES;
+        button.changesSelectionAsPrimaryAction = YES;
+        [button sizeToFit];
+        cell.accessoryView = button;
+        cell.accessibilityHint = @"Choisir une valeur";
+    } else if ([kind isEqualToString:@"switch"]) {
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.on = [row[@"v"] boolValue];
+        void (^set)(NSNumber *) = row[@"set"];
+        __weak typeof(self) weakSelf = self;
+        __weak UISwitch *weakToggle = toggle;
+        [toggle addAction:[UIAction actionWithHandler:^(UIAction *a) {
+            set(@(weakToggle.on));
+            [weakSelf bureauChanged];
+        }] forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+    } else if ([kind isEqualToString:@"action"]) {
+        content.textProperties.color = [row[@"red"] boolValue] ? UIColor.systemRedColor : self.view.tintColor;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if ([kind isEqualToString:@"value"]) {
+        content.secondaryText = row[@"val"];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    }
+    cell.contentConfiguration = content;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *row = _sections[indexPath.section][@"r"][indexPath.row];
+    void (^run)(void) = row[@"run"];
+    if (run != nil) {
+        run();
+    }
+}
+@end
+#endif
+
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
     TemporaryHost* _selectedHost;
@@ -84,6 +363,8 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice"
     bool _background;
     // Moonlight Bureau: launch the PC's app as soon as its list is known (shortcut, resume)
     NSDate* _bureauAutoLaunchUntil;
+    NSArray<TemporaryHost*>* _bureauHostRows;   // PCs shown in the list, in order
+    NSString* _bureauListSignature;             // what the rows showed at the last refresh
 #if !TARGET_OS_TV
     NSTimer* _bureauTailscaleTimer;
     UIBarButtonItem* _bureauTailscaleItem;
@@ -171,6 +452,10 @@ static NSMutableSet* hostList;
 
 - (void)enableUpButton {
 #if !TARGET_OS_TV
+    if (YES) {
+        [self disableUpButton]; // the list never leaves the screen on iOS
+        return;
+    }
     [self->_upButton setTitle:@"Mes PC"];
     [self->_upButton setImage:[UIImage systemImageNamed:@"chevron.left"]];
     if (@available(iOS 16.0, *)) {
@@ -180,6 +465,12 @@ static NSMutableSet* hostList;
 }
 
 - (void)updateTitle {
+#if !TARGET_OS_TV
+    if (YES) {
+        self.title = @"Mes PC";
+        return;
+    }
+#endif
     if (_selectedHost != nil) {
         self.title = _selectedHost.name;
     }
@@ -354,9 +645,13 @@ static NSMutableSet* hostList;
     
     [self updateTitle];
     [self disableUpButton];
-    
+
+#if !TARGET_OS_TV
+    [self bureauReloadList];
+#else
     [self.collectionView reloadData];
     [self.view addSubview:hostScrollView];
+#endif
 }
 
 - (void) receivedAssetForApp:(TemporaryApp*)app {
@@ -409,7 +704,18 @@ static NSMutableSet* hostList;
         return;
     }
     
-    [self showLoadingFrame: ^{
+    void (^showLoading)(void (^)(void)) = ^(void (^work)(void)) {
+#if !TARGET_OS_TV
+        // Moonlight Bureau: a refresh nobody asked for (back from a session, relay up) runs
+        // quietly; the list row shows the state
+        if (view == nil) {
+            work();
+            return;
+        }
+#endif
+        [self showLoadingFrame:work];
+    };
+    showLoading(^{
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             // Wait for the PC's status to be known
             while (host.state == StateUnknown) {
@@ -485,7 +791,7 @@ static NSMutableSet* hostList;
                 }
             }
         });
-    }];
+    });
 }
 
 - (UIViewController*) activeViewController {
@@ -956,16 +1262,7 @@ static NSMutableSet* hostList;
 #if !TARGET_OS_TV
         // Moonlight Bureau: back from the settings, the PC cards (or the app tiles) are laid
         // out again from scratch; they could stay missing after the panel closed
-        _bureauHostsWidth = 0;
-        if (_selectedHost == nil) {
-            [self updateHosts];
-            if (hostScrollView.superview == nil) {
-                [self.view addSubview:hostScrollView];
-            }
-        } else {
-            [self.collectionView reloadData];
-        }
-        [self.view setNeedsLayout];
+        [self bureauReloadList];
 #endif
     }
     
@@ -1111,12 +1408,18 @@ static NSMutableSet* hostList;
     [self retrieveSavedHosts];
     _discMan = [[DiscoveryManager alloc] initWithHosts:[hostList allObjects] andCallback:self];
         
+#if !TARGET_OS_TV
+    [self bureauSetupList];
+#endif
     if ([hostList count] == 1) {
+        // Fetches the app list in the background (no screen change on iOS): one tap connects
         [self hostClicked:[hostList anyObject] view:nil];
     }
     else {
         [self updateTitle];
+#if TARGET_OS_TV
         [self.view addSubview:hostScrollView];
+#endif
     }
 }
 
@@ -1224,6 +1527,7 @@ static NSMutableSet* hostList;
         BureauDiagEvent(@"ts", @{@"s": ts[@"state"] ?: @"", @"f": ts[@"forwarding"] ?: @NO, @"pc": ts[@"targetName"] ?: @""});
     }
     _bureauTailscale = ts;
+    [self bureauReloadList];
     BOOL forwarding = [ts[@"forwarding"] boolValue];
     NSString *state = ts[@"state"];
     NSString *authURL = ts[@"authURL"];
@@ -1479,16 +1783,15 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 // stream screen was closing (no message, and the app never went back to the home screen)
 + (UIView *)bureauShowBusy:(NSString *)text {
     UIWindow *window = [UIApplication sharedApplication].delegate.window;
-    UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:BureauGlassEffect()];
     box.layer.cornerRadius = 16;
     box.clipsToBounds = YES;
     box.translatesAutoresizingMaskIntoConstraints = NO;
     UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    spinner.color = UIColor.whiteColor;
     [spinner startAnimating];
     UILabel *label = [[UILabel alloc] init];
     label.text = text;
-    label.textColor = UIColor.whiteColor;
+    label.textColor = UIColor.labelColor;
     label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[spinner, label]];
     stack.axis = UILayoutConstraintAxisHorizontal;
@@ -1615,6 +1918,380 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     }];
 }
 
+#pragma mark Moonlight Bureau: native PC list
+
+// The main screen is an iOS list (inset grouped, like Settings): one row per PC with its state,
+// one row to add a PC, one row for remote access. iOS lays it out (rotation, safe areas, text
+// size): no hand-placed cards any more, so nothing can overlap or leave the screen.
+- (void)bureauSetupList {
+    UICollectionLayoutListConfiguration *config = [[UICollectionLayoutListConfiguration alloc] initWithAppearance:UICollectionLayoutListAppearanceInsetGrouped];
+    config.footerMode = UICollectionLayoutListFooterModeSupplementary;
+    __weak typeof(self) weakSelf = self;
+    config.trailingSwipeActionsConfigurationProvider = ^UISwipeActionsConfiguration *(NSIndexPath *indexPath) {
+        return [weakSelf bureauSwipeActionsAt:indexPath];
+    };
+    self.collectionView.collectionViewLayout = [UICollectionViewCompositionalLayout layoutWithListConfiguration:config];
+    [self.collectionView registerClass:[UICollectionViewListCell class] forCellWithReuseIdentifier:@"BureauRow"];
+    [self.collectionView registerClass:[UICollectionViewListCell class] forSupplementaryViewOfKind:UICollectionElementKindSectionFooter withReuseIdentifier:@"BureauFooter"];
+    self.collectionView.backgroundView = nil;
+    self.collectionView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.collectionView.alwaysBounceVertical = YES;
+    UIRefreshControl *refresh = [[UIRefreshControl alloc] init];
+    [refresh addTarget:self action:@selector(bureauPullToRefresh:) forControlEvents:UIControlEventValueChanged];
+    self.collectionView.refreshControl = refresh;
+
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+    self.navigationController.navigationBar.prefersLargeTitles = YES;
+    // Gear on the right, nothing else: remote access and the PC list are in the page itself
+    _settingsButton.target = self;
+    _settingsButton.action = @selector(bureauShowSettings);
+    self.navigationItem.leftBarButtonItems = @[];
+    self.navigationItem.rightBarButtonItems = @[_settingsButton];
+    [hostScrollView removeFromSuperview];
+    [self bureauReloadList];
+}
+
+- (void)bureauShowSettings {
+    BureauSettingsViewController *settings = [[BureauSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)bureauPullToRefresh:(UIRefreshControl *)refresh {
+    [_discMan resetDiscoveryState];
+    [_discMan startDiscovery];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [refresh endRefreshing];
+        [self bureauReloadList];
+    });
+}
+
+// What the rows show; when it changes, only the visible rows are redrawn (an open menu or a
+// swipe in progress is not interrupted by a full reload)
+- (NSString *)bureauListSignature {
+    NSMutableString *sig = [NSMutableString string];
+    for (TemporaryHost *h in _bureauHostRows) {
+        [sig appendFormat:@"%@|%@|%d|%d|%@;", h.uuid ?: @"", h.name ?: @"", h.state, h.pairState, h.currentGame ?: @""];
+    }
+    [sig appendFormat:@"ts:%@|%@", _bureauTailscale[@"state"] ?: @"", _bureauTailscale[@"forwarding"] ?: @""];
+    return sig;
+}
+
+- (void)bureauReloadList {
+    NSArray *hosts;
+    @synchronized (hostList) {
+        hosts = [[hostList allObjects] sortedArrayUsingSelector:@selector(compareName:)];
+    }
+    BOOL sameRows = hosts.count == _bureauHostRows.count;
+    for (NSUInteger i = 0; sameRows && i < hosts.count; i++) {
+        sameRows = hosts[i] == _bureauHostRows[i];
+    }
+    _bureauHostRows = hosts;
+    NSString *sig = [self bureauListSignature];
+    if (!sameRows || _bureauListSignature == nil) {
+        _bureauListSignature = sig;
+        [self.collectionView reloadData];
+    } else if (![sig isEqualToString:_bureauListSignature]) {
+        _bureauListSignature = sig;
+        [self.collectionView reconfigureItemsAtIndexPaths:self.collectionView.indexPathsForVisibleItems];
+    }
+}
+
+- (BOOL)bureauSessionOpen:(TemporaryHost *)host {
+    return host.currentGame.length > 0 && ![host.currentGame isEqualToString:@"0"];
+}
+
+- (void)bureauConfigureHostRow:(UICollectionViewListCell *)cell host:(TemporaryHost *)host {
+    UIListContentConfiguration *c = [UIListContentConfiguration subtitleCellConfiguration];
+    c.text = host.name;
+    NSString *status;
+    UIColor *tint;
+    if (host.state == StateOnline && host.pairState != PairStatePaired) {
+        status = @"Non appairé · toucher pour appairer";
+        tint = UIColor.systemOrangeColor;
+    } else if (host.state == StateOnline && [self bureauSessionOpen:host]) {
+        status = @"Session ouverte · toucher pour reprendre";
+        tint = UIColor.systemGreenColor;
+    } else if (host.state == StateOnline) {
+        status = @"En ligne · toucher pour se connecter";
+        tint = UIColor.systemGreenColor;
+    } else if (host.state == StateOffline) {
+        status = @"Hors ligne";
+        tint = UIColor.tertiaryLabelColor;
+    } else {
+        status = @"Recherche…";
+        tint = UIColor.secondaryLabelColor;
+    }
+    c.secondaryText = status;
+    c.image = [UIImage systemImageNamed:@"desktopcomputer"];
+    c.imageProperties.tintColor = tint;
+    c.imageProperties.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightRegular];
+    c.imageProperties.reservedLayoutSize = CGSizeMake(40, 40);
+    c.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    c.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    c.textToSecondaryTextVerticalPadding = 3;
+    c.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 0, 10, 0);
+    cell.contentConfiguration = c;
+    cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", host.name, status];
+
+    NSMutableArray *accessories = [NSMutableArray array];
+    if (host.state == StateUnknown) {
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spinner startAnimating];
+        [accessories addObject:[[UICellAccessoryCustomView alloc] initWithCustomView:spinner placement:UICellAccessoryPlacementTrailing]];
+    }
+    UIButton *more = [UIButton buttonWithType:UIButtonTypeSystem];
+    [more setImage:[UIImage systemImageNamed:@"ellipsis.circle" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20]] forState:UIControlStateNormal];
+    more.frame = CGRectMake(0, 0, 44, 44);
+    __weak typeof(self) weakSelf = self;
+    more.menu = [UIMenu menuWithChildren:@[[UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
+        UIMenu *menu = [weakSelf bureauMenuForHost:host];
+        completion(menu != nil ? @[menu] : @[]);
+    }]]];
+    more.showsMenuAsPrimaryAction = YES;
+    more.accessibilityLabel = [NSString stringWithFormat:@"Options de %@", host.name];
+    [accessories addObject:[[UICellAccessoryCustomView alloc] initWithCustomView:more placement:UICellAccessoryPlacementTrailing]];
+    cell.accessories = accessories;
+}
+
+- (void)bureauConfigureRemoteRow:(UICollectionViewListCell *)cell {
+    NSDictionary *ts = _bureauTailscale ?: @{};
+    NSString *state = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
+    UIListContentConfiguration *c = [UIListContentConfiguration subtitleCellConfiguration];
+    c.text = @"Accès à distance";
+    if ([ts[@"forwarding"] boolValue]) {
+        c.secondaryText = @"Actif · ton PC est joignable partout";
+        c.imageProperties.tintColor = UIColor.systemGreenColor;
+    } else if ([state isEqualToString:@"NeedsLogin"]) {
+        c.secondaryText = @"Connexion requise · toucher pour se connecter";
+        c.imageProperties.tintColor = UIColor.systemOrangeColor;
+    } else if ([state isEqualToString:@"Running"]) {
+        c.secondaryText = @"Aucun PC joignable pour l'instant";
+        c.imageProperties.tintColor = UIColor.systemOrangeColor;
+    } else {
+        c.secondaryText = @"Démarrage…";
+        c.imageProperties.tintColor = UIColor.secondaryLabelColor;
+    }
+    c.image = [UIImage systemImageNamed:@"network"];
+    c.imageProperties.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular];
+    c.imageProperties.reservedLayoutSize = CGSizeMake(40, 40);
+    c.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    c.textToSecondaryTextVerticalPadding = 3;
+    cell.contentConfiguration = c;
+    cell.accessories = @[[[UICellAccessoryDisclosureIndicator alloc] init]];
+}
+
+- (void)bureauConfigureAddRow:(UICollectionViewListCell *)cell {
+    UIListContentConfiguration *c = [UIListContentConfiguration cellConfiguration];
+    c.text = @"Ajouter un PC";
+    c.image = [UIImage systemImageNamed:@"plus.circle.fill"];
+    c.imageProperties.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular];
+    c.imageProperties.reservedLayoutSize = CGSizeMake(40, 30);
+    c.textProperties.color = self.view.tintColor;
+    cell.contentConfiguration = c;
+    cell.accessories = @[];
+}
+
+// One tap: straight into the PC (its open session, else "Desktop"), no app grid in between
+- (void)bureauOpenHost:(TemporaryHost *)host view:(UIView *)view {
+    UIView *anchor = view ?: self.view;
+    if (host.state == StateOffline) {
+        [self bureauOfflineAlert:host];
+        return;
+    }
+    if (host.state != StateOnline || host.pairState != PairStatePaired) {
+        [self hostClicked:host view:anchor]; // still searching (waits) or pairing
+        return;
+    }
+    TemporaryApp *app = [self findRunningApp:host];
+    if (app == nil) {
+        for (TemporaryApp *candidate in host.appList) {
+            if ([candidate.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame) {
+                app = candidate;
+            }
+        }
+    }
+    if (app == nil && host.appList.count == 1) {
+        app = host.appList.anyObject;
+    }
+    BureauDiagEvent(@"open", @{@"pc": host.name ?: @"", @"app": app.name ?: @"", @"known": @(host.appList.count)});
+    if (app != nil) {
+        [_appManager stopRetrieving];
+        _selectedHost = host;
+        [self prepareToStreamApp:app];
+        [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+        return;
+    }
+    // App list not known yet: fetch it, then connect by itself
+    _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:60];
+    [self hostClicked:host view:anchor];
+}
+
+- (void)bureauOfflineAlert:(TemporaryHost *)host {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ est hors ligne", host.name]
+        message:@"Vérifie que le PC est allumé, que Sunshine y tourne et que l'accès à distance est actif."
+        preferredStyle:UIAlertControllerStyleAlert];
+    if (host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"]) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Réveiller le PC" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                [WakeOnLanManager wakeHost:host];
+            });
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"Diagnostic complet" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (UIMenu *)bureauMenuForHost:(TemporaryHost *)host {
+    if (host == nil) {
+        return nil;
+    }
+    __weak typeof(self) weakSelf = self;
+    BOOL online = host.state == StateOnline;
+    BOOL paired = host.pairState == PairStatePaired;
+    BOOL session = [self bureauSessionOpen:host];
+    NSMutableArray *main = [NSMutableArray array];
+    if (online && paired) {
+        [main addObject:[UIAction actionWithTitle:(session ? @"Reprendre la session" : @"Se connecter")
+                                            image:[UIImage systemImageNamed:@"play.fill"] identifier:nil
+                                          handler:^(UIAction *a) { [weakSelf bureauOpenHost:host view:nil]; }]];
+        NSMutableArray *apps = [NSMutableArray array];
+        for (TemporaryApp *app in [[host.appList allObjects] sortedArrayUsingSelector:@selector(compareName:)]) {
+            if (app.hidden) {
+                continue;
+            }
+            [apps addObject:[UIAction actionWithTitle:app.name image:nil identifier:nil handler:^(UIAction *a) {
+                [weakSelf appClicked:app view:nil];
+            }]];
+        }
+        if (apps.count > 1) {
+            [main addObject:[UIMenu menuWithTitle:@"Ouvrir une appli" image:[UIImage systemImageNamed:@"square.grid.2x2"] identifier:nil options:0 children:apps]];
+        }
+        if (session) {
+            UIAction *close = [UIAction actionWithTitle:@"Déconnecter le PC" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil
+                                                handler:^(UIAction *a) { [weakSelf bureauConfirmCloseSession:host]; }];
+            close.attributes = UIMenuElementAttributesDestructive;
+            [main addObject:close];
+        }
+    } else if (online) {
+        [main addObject:[UIAction actionWithTitle:@"Appairer" image:[UIImage systemImageNamed:@"lock.open"] identifier:nil
+                                          handler:^(UIAction *a) { [weakSelf hostClicked:host view:weakSelf.view]; }]];
+    } else if (host.state == StateOffline && host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"]) {
+        [main addObject:[UIAction actionWithTitle:@"Réveiller le PC" image:[UIImage systemImageNamed:@"power"] identifier:nil
+                                          handler:^(UIAction *a) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                [WakeOnLanManager wakeHost:host];
+            });
+        }]];
+    }
+    UIMenu *help = [UIMenu menuWithTitle:@"Dépannage" image:[UIImage systemImageNamed:@"stethoscope"] identifier:nil options:0 children:@[
+        [UIAction actionWithTitle:@"Diagnostic complet" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil
+                          handler:^(UIAction *a) { [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil]; }],
+        [UIAction actionWithTitle:(BureauDiagEnabled() ? @"Couper le mode diagnostic" : @"Activer le mode diagnostic")
+                            image:[UIImage systemImageNamed:@"list.bullet.clipboard"] identifier:nil
+                          handler:^(UIAction *a) { [MainFrameViewController bureauToggleDiagnosticMode]; }],
+        [UIAction actionWithTitle:@"Tester le réseau" image:[UIImage systemImageNamed:@"antenna.radiowaves.left.and.right"] identifier:nil
+                          handler:^(UIAction *a) { [weakSelf bureauNetworkTest]; }],
+    ]];
+    UIAction *remove = [UIAction actionWithTitle:@"Retirer ce PC" image:[UIImage systemImageNamed:@"trash"] identifier:nil
+                                         handler:^(UIAction *a) { [weakSelf bureauConfirmRemoveHost:host]; }];
+    remove.attributes = UIMenuElementAttributesDestructive;
+    return [UIMenu menuWithTitle:host.name ?: @"" children:@[
+        [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:main],
+        help,
+        [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[remove]],
+    ]];
+}
+
+- (UISwipeActionsConfiguration *)bureauSwipeActionsAt:(NSIndexPath *)indexPath {
+    if (indexPath.section != 0 || indexPath.item >= (NSInteger)_bureauHostRows.count) {
+        return nil;
+    }
+    TemporaryHost *host = _bureauHostRows[indexPath.item];
+    __weak typeof(self) weakSelf = self;
+    NSMutableArray *actions = [NSMutableArray array];
+    UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Retirer"
+                                                                       handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        [weakSelf bureauConfirmRemoveHost:host];
+        done(YES);
+    }];
+    remove.backgroundColor = UIColor.systemRedColor;
+    remove.image = [UIImage systemImageNamed:@"trash"];
+    [actions addObject:remove];
+    if ([self bureauSessionOpen:host] && host.state == StateOnline) {
+        UIContextualAction *close = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Déconnecter"
+                                                                          handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [weakSelf bureauConfirmCloseSession:host];
+            done(YES);
+        }];
+        close.backgroundColor = UIColor.systemOrangeColor;
+        close.image = [UIImage systemImageNamed:@"xmark.circle"];
+        [actions addObject:close];
+    }
+    UISwipeActionsConfiguration *config = [UISwipeActionsConfiguration configurationWithActions:actions];
+    config.performsFirstActionWithFullSwipe = NO;
+    return config;
+}
+
+- (void)bureauConfirmCloseSession:(TemporaryHost *)host {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Déconnecter le PC ?"
+                                                                   message:@"La session ouverte sur le PC se ferme."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        if (host.uuid != nil) {
+            [[NSUserDefaults standardUserDefaults] setObject:host.uuid forKey:@"MoonlightBureauLastHost"];
+        }
+        [MainFrameViewController bureauCloseSessionOnPC];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)bureauConfirmRemoveHost:(TemporaryHost *)host {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Retirer %@ ?", host.name]
+                                                                   message:@"Il faudra l'appairer de nouveau pour s'y connecter."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Retirer" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [self->_discMan removeHostFromDiscovery:host];
+        [[[DataManager alloc] init] removeHost:host];
+        @synchronized (hostList) {
+            [hostList removeObject:host];
+        }
+        [self bureauReloadList];
+        [self updateHostShortcuts];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+// Moonlight's own test: are the streaming ports blocked by this network?
+- (void)bureauNetworkTest {
+    UIView *busy = [MainFrameViewController bureauShowBusy:@"Test du réseau…"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        unsigned int result = LiTestClientConnectivity(CONN_TEST_SERVER, 443, ML_PORT_FLAG_ALL);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [busy removeFromSuperview];
+            NSString *message;
+            if (result == 0) {
+                message = @"Ce réseau ne bloque pas la connexion au PC.";
+            } else if (result == ML_TEST_RESULT_INCONCLUSIVE) {
+                message = @"Test impossible : les serveurs de test ne répondent pas. Vérifie la connexion Internet.";
+            } else {
+                char blocked[512];
+                LiStringifyPortFlags(result, "\n", blocked, sizeof(blocked));
+                message = [NSString stringWithFormat:@"Ce réseau bloque certains ports. La connexion directe peut échouer ici ; l'accès à distance (Tailscale) contourne ce blocage.\n\nPorts bloqués :\n%s", blocked];
+            }
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Test du réseau" message:message preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        });
+    });
+}
+
 #pragma mark Moonlight Bureau: image mode and interface checks
 
 // A new session on the same PC (after its session was closed): used when the resolution changes,
@@ -1637,27 +2314,23 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     }];
 }
 
-// Automatic check of the app tiles: inside the visible width, same size as the layout asks
+// Automatic check of the list rows: inside the visible width, not under the side safe areas
 - (void)bureauCheckTiles {
-    if (_selectedHost == nil || !BureauDiagEnabled()) {
+    if (!BureauDiagEnabled()) {
         return;
     }
     UICollectionView *cv = self.collectionView;
-    CGFloat visible = cv.bounds.size.width - cv.safeAreaInsets.left - cv.safeAreaInsets.right;
-    CGSize expected = [self collectionView:cv layout:cv.collectionViewLayout sizeForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
+    UIEdgeInsets safe = cv.safeAreaInsets;
     NSMutableArray *frames = [NSMutableArray array];
     for (UICollectionViewCell *cell in cv.visibleCells) {
         CGRect f = cell.frame;
         [frames addObject:@[@(round(f.origin.x)), @(round(f.origin.y)), @(round(f.size.width)), @(round(f.size.height))]];
-        if (CGRectGetMaxX(f) > cv.bounds.size.width + 1 || fabs(f.size.width - expected.width) > 1) {
-            BureauDiagAnomaly(@"ui_tiles", [NSString stringWithFormat:@"Tuile mal placée après rotation : %@, attendu %.0f pt de large, zone visible %.0f pt.",
-                                            NSStringFromCGRect(f), expected.width, visible]);
+        if (f.origin.x < safe.left - 1 || CGRectGetMaxX(f) > cv.bounds.size.width - safe.right + 1 || f.size.height < 30) {
+            BureauDiagAnomaly(@"ui_list", [NSString stringWithFormat:@"Ligne mal placée : %@ (largeur visible %.0f pt, marges %.0f/%.0f).",
+                                           NSStringFromCGRect(f), cv.bounds.size.width, safe.left, safe.right]);
         }
     }
-    BureauDiagEvent(@"tiles", @{@"n": @(cv.visibleCells.count), @"apps": @(_sortedAppList.count), @"vis": @(round(visible)), @"f": frames});
-    if (cv.visibleCells.count == 0 && _sortedAppList.count > 0) {
-        BureauDiagAnomaly(@"ui_tiles", @"Aucune tuile d'appli visible alors que la liste n'est pas vide.");
-    }
+    BureauDiagEvent(@"list", @{@"n": @(cv.visibleCells.count), @"pcs": @(_bureauHostRows.count), @"w": @(round(cv.bounds.size.width)), @"f": frames});
 }
 
 // What the main screen shows, for the diagnostic report
@@ -1678,7 +2351,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     UIEdgeInsets in = cv.safeAreaInsets;
     CGRect hs = hostScrollView.frame;
     UIViewController *top = [MainFrameViewController bureauTopViewController];
-    return @{@"mode": (_selectedHost != nil ? @"apps" : @"pcs"),
+    return @{@"mode": @"liste",
              @"cv": @[@(round(cv.bounds.origin.x)), @(round(cv.bounds.origin.y)), @(round(cv.bounds.size.width)), @(round(cv.bounds.size.height))],
              @"ins": @[@(in.top), @(in.left), @(in.bottom), @(in.right)],
              @"tiles": cells, @"apps": @(_sortedAppList.count),
@@ -2070,41 +2743,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 // Background and PC row follow the size (rotation, first layout)
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    if (_bureauBackground == nil) {
-        BureauGradientView *background = [[BureauGradientView alloc] init];
-        _bureauBackground = (CAGradientLayer *)background.layer;
-        _bureauBackground.colors = @[
-            (id)[UIColor colorWithRed:0.10 green:0.13 blue:0.24 alpha:1].CGColor,
-            (id)[UIColor colorWithRed:0.04 green:0.05 blue:0.09 alpha:1].CGColor,
-        ];
-        _bureauBackground.startPoint = CGPointMake(0.2, 0);
-        _bureauBackground.endPoint = CGPointMake(0.8, 1);
-        // The view is the collection view (it scrolls): the gradient goes in its fixed backgroundView
-        self.collectionView.backgroundView = background;
-    }
-
-    // Settings panel: 510 pt in landscape, but never wider than the screen minus a strip
-    // that keeps the gear button visible (portrait iPhone is 430 pt wide)
-    self.revealViewController.rearViewRevealWidth = MIN(510, self.view.bounds.size.width - 56);
-
-    // PC cards: the visible part of the screen under the bar (bounds of a scroll view =
-    // what is shown). The safe-area guide of the collection view follows its scrolled content:
-    // after a rotation the cards were placed for the old size, off screen in landscape and
-    // too low in portrait.
-    CGRect area = UIEdgeInsetsInsetRect(self.collectionView.bounds, self.collectionView.safeAreaInsets);
-    BOOL moved = !CGRectEqualToRect(hostScrollView.frame, area);
-    if (moved) {
-        hostScrollView.frame = area;
-    }
-    CGFloat key = area.size.width * 10000 + area.size.height;
-    BOOL resized = fabs(_bureauHostsWidth - key) > 0.5;
-    if (moved || resized) {
-        _bureauHostsWidth = key;
-        [self bureauLayoutHostCards];
-    }
-    if (resized) {
-        [self.collectionView.collectionViewLayout invalidateLayout];
-    }
 }
 
 // After a rotation, lay everything out again for the final size
@@ -2113,13 +2751,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         [self.collectionView.collectionViewLayout invalidateLayout];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-        self->_bureauHostsWidth = 0;
-        [self.view setNeedsLayout];
-        [self.view layoutIfNeeded];
-        [self.collectionView.collectionViewLayout invalidateLayout];
-        if (self->_selectedHost != nil) {
-            [self.collectionView reloadData];
-        }
         [self.collectionView layoutIfNeeded];
         [self bureauCheckTiles];
     }];
@@ -2155,26 +2786,23 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [self.navigationController setNavigationBarHidden:NO animated:YES];
     
 #if !TARGET_OS_TV
-    // Moonlight Bureau: transparent bar over the gradient, white title
-    UINavigationBarAppearance* bar = [[UINavigationBarAppearance alloc] init];
-    [bar configureWithTransparentBackground];
-    bar.titleTextAttributes = @{
-        NSForegroundColorAttributeName: UIColor.whiteColor,
-        NSFontAttributeName: [UIFont systemFontOfSize:18 weight:UIFontWeightBold],
-    };
+    // Moonlight Bureau: system bar (large title, material when scrolled), light or dark like iOS
     UINavigationBar* navBar = self.navigationController.navigationBar;
-    navBar.barTintColor = nil;
+    navBar.prefersLargeTitles = YES;
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+    UINavigationBarAppearance* standard = [[UINavigationBarAppearance alloc] init];
+    [standard configureWithDefaultBackground];
+    UINavigationBarAppearance* edge = [[UINavigationBarAppearance alloc] init];
+    [edge configureWithTransparentBackground];
+    navBar.standardAppearance = standard;
+    navBar.compactAppearance = standard;
+    navBar.scrollEdgeAppearance = edge;
+    navBar.compactScrollEdgeAppearance = edge;
+    navBar.tintColor = nil;
     navBar.barStyle = UIBarStyleDefault;
-    [navBar setBackgroundImage:nil forBarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
-    [navBar setShadowImage:nil];
-    self.navigationController.view.backgroundColor = [UIColor colorWithRed:0.10 green:0.13 blue:0.24 alpha:1];
-    self.extendedLayoutIncludesOpaqueBars = YES;
-    navBar.standardAppearance = bar;
-    navBar.scrollEdgeAppearance = bar;
-    navBar.compactAppearance = bar;
-    navBar.compactScrollEdgeAppearance = bar;
-    navBar.tintColor = UIColor.whiteColor;
     navBar.translucent = YES;
+    self.navigationController.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    [self bureauReloadList];
 #endif
 
 #if TARGET_OS_TV
@@ -2335,6 +2963,14 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 
 - (void)updateHosts {
     Log(LOG_I, @"Updating hosts...");
+#if !TARGET_OS_TV
+    if (YES) {
+        [self bureauReloadList];
+        [self updateHostShortcuts];
+        [self updateTitle];
+        return;
+    }
+#endif
     for (UIView* v in [hostScrollView.subviews copy]) {
         if ([v isKindOfClass:[UIComputerView class]]) {
             [v removeFromSuperview];
@@ -2534,10 +3170,72 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         _sortedAppList = visibleAppList;
     }
     
+#if !TARGET_OS_TV
+    [self bureauReloadList];
+#else
     [hostScrollView removeFromSuperview];
     [self.collectionView reloadData];
+#endif
 }
 
+#if !TARGET_OS_TV
+- (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    UICollectionViewListCell* cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"BureauRow" forIndexPath:indexPath];
+    if (indexPath.section == 1) {
+        [self bureauConfigureRemoteRow:cell];
+    } else if (indexPath.item < (NSInteger)_bureauHostRows.count) {
+        [self bureauConfigureHostRow:cell host:_bureauHostRows[indexPath.item]];
+    } else {
+        [self bureauConfigureAddRow:cell];
+    }
+    return cell;
+}
+
+- (UICollectionReusableView *)collectionView:(UICollectionView *)collectionView viewForSupplementaryElementOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)indexPath {
+    UICollectionViewListCell* footer = [collectionView dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:@"BureauFooter" forIndexPath:indexPath];
+    UIListContentConfiguration* c = [UIListContentConfiguration groupedFooterConfiguration];
+    if (indexPath.section == 0) {
+        c.text = _bureauHostRows.count == 0 ?
+            @"Aucun PC pour l'instant. Il apparaît tout seul quand l'accès à distance est actif ou sur le même Wi-Fi ; sinon, ajoute-le avec son adresse." :
+            @"Toucher un PC pour l'utiliser. Le bouton … ou un appui long donnent les autres options ; glisser vers la gauche pour déconnecter ou retirer.";
+    } else {
+        c.text = @"Tailscale (gratuit) relie l'iPhone à ton PC partout, en Wi-Fi comme en 4G/5G.";
+    }
+    footer.contentConfiguration = c;
+    return footer;
+}
+
+- (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
+    [collectionView deselectItemAtIndexPath:indexPath animated:YES];
+    UICollectionViewCell* cell = [collectionView cellForItemAtIndexPath:indexPath];
+    if (indexPath.section == 1) {
+        [self bureauShowTailscale];
+    } else if (indexPath.item < (NSInteger)_bureauHostRows.count) {
+        [self bureauOpenHost:_bureauHostRows[indexPath.item] view:cell];
+    } else {
+        [self addHostClicked];
+    }
+}
+
+- (UIContextMenuConfiguration *)collectionView:(UICollectionView *)collectionView contextMenuConfigurationForItemAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
+    if (indexPath.section != 0 || indexPath.item >= (NSInteger)_bureauHostRows.count) {
+        return nil;
+    }
+    TemporaryHost* host = _bureauHostRows[indexPath.item];
+    __weak typeof(self) weakSelf = self;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        return [weakSelf bureauMenuForHost:host];
+    }];
+}
+
+- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)collectionView {
+    return 2; // PCs (+ add), remote access
+}
+
+- (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
+    return section == 0 ? _bureauHostRows.count + 1 : 1;
+}
+#else
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
     UICollectionViewCell* cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"AppCell" forIndexPath:indexPath];
     
@@ -2588,6 +3286,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         return 0;
     }
 }
+#endif
 
 - (void)didReceiveMemoryWarning
 {

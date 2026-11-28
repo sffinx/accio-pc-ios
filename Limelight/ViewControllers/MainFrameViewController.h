@@ -47,6 +47,8 @@
 + (void)bureauToggleDiagnosticMode;
 // Image mode change: closes the PC session and starts a new one (new resolution)
 + (void)bureauRestartSessionForNewResolution;
+// Remote access (Tailscale) window, also opened from the settings sheet
+- (void)bureauShowTailscale;
 #endif
 
 @end

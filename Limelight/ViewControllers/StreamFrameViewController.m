@@ -268,6 +268,14 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     return result;
 }
 
+// Liquid Glass on iOS 26+, dark material before
+static UIVisualEffect *BureauGlass(void) {
+    if (@available(iOS 26.0, *)) {
+        return [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+    }
+    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark];
+}
+
 // All keys and text leave in typing order (a concurrent queue could swap two fast keys)
 static dispatch_queue_t BureauInputQueue(void) {
     static dispatch_queue_t queue;
@@ -452,7 +460,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 #if TARGET_OS_TV
     [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
 #else
-    [_tipLabel setText:@"Astuce : la poignée en haut ouvre la barre, la croix rouge déconnecte"];
+    [_tipLabel setText:@"Le bouton rond ouvre le menu · 3 doigts : clavier · 2 doigts : défiler ou zoomer"];
     _tipLabel.font = [UIFont systemFontOfSize:14];
     _tipLabel.numberOfLines = 0;
 #endif
@@ -1411,6 +1419,22 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     return button;
 }
 
+- (void)bureauFabWake {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(bureauFabSleep) object:nil];
+    [UIView animateWithDuration:0.15 animations:^{
+        self->_bureauFab.alpha = 1;
+        self->_bureauKeyRowButton.alpha = 1;
+    }];
+    [self performSelector:@selector(bureauFabSleep) withObject:nil afterDelay:4];
+}
+
+- (void)bureauFabSleep {
+    [UIView animateWithDuration:0.4 animations:^{
+        self->_bureauFab.alpha = 0.4;
+        self->_bureauKeyRowButton.alpha = 0.6;
+    }];
+}
+
 - (void)setupBureauToolbar {
     // Like Chrome Remote Desktop (remoting/ios/app/host_view_controller.mm): one small round
     // button in a bottom corner, which rides above the keyboard; everything else is in its menu,
@@ -1435,6 +1459,17 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     if (@available(iOS 16.0, *)) {
         _bureauFab.preferredMenuElementOrder = UIContextMenuConfigurationElementOrderFixed;
     }
+    if (@available(iOS 26.0, *)) {
+        UIButtonConfiguration *glass = [UIButtonConfiguration glassButtonConfiguration];
+        glass.image = [UIImage systemImageNamed:@"ellipsis" withConfiguration:fabConfig];
+        glass.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        glass.baseForegroundColor = UIColor.whiteColor;
+        _bureauFab.configuration = glass;
+        _bureauFab.backgroundColor = nil;
+        _bureauFab.layer.borderWidth = 0;
+    }
+    // Fades after a few seconds without use, so it hides less of the PC; back at the first touch
+    [_bureauFab addTarget:self action:@selector(bureauFabWake) forControlEvents:UIControlEventTouchDown];
     [self.view addSubview:_bureauFab];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     _bureauFabLeft = [_bureauFab.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12];
@@ -1446,6 +1481,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
         [_bureauFab.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12],
     ]];
     [self bureauPlaceFab];
+    [self bureauFabWake];
 
     [self setupBureauKeyInput];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauToggleKeyboard)
@@ -1992,7 +2028,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
     // One thin row above the keyboard: close, keys the iPhone keyboard lacks, paste, and the
     // switch to typing with correction. It scrolls sideways on a narrow screen.
-    UIVisualEffectView *row = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    UIVisualEffectView *row = [[UIVisualEffectView alloc] initWithEffect:BureauGlass()];
     row.frame = CGRectMake(0, 0, MAX(self.view.bounds.size.width, 320), 40);
     row.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 
@@ -2084,6 +2120,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 }
 
 - (void)bureauUpdateKeyRowButton {
+    if (_bureauKeyInput.isFirstResponder) {
+        [self bureauFabWake];
+    }
     BOOL folded = [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_KEYROW_FOLDED_KEY];
     _bureauKeyRowButton.hidden = !(folded && _bureauKeyInput.isFirstResponder && !_bureauFab.hidden);
     if (!_bureauKeyRowButton.hidden) {
@@ -2316,7 +2355,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 // Short message at the top, gone by itself
 - (void)bureauShowToast:(NSString *)text {
-    UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:BureauGlass()];
     box.layer.cornerRadius = 14;
     box.clipsToBounds = YES;
     box.userInteractionEnabled = NO;
