@@ -1449,6 +1449,39 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     return top;
 }
 
+// Small "working" box drawn straight on the window: an alert could not be presented while the
+// stream screen was closing (no message, and the app never went back to the home screen)
++ (UIView *)bureauShowBusy:(NSString *)text {
+    UIWindow *window = [UIApplication sharedApplication].delegate.window;
+    UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark]];
+    box.layer.cornerRadius = 16;
+    box.clipsToBounds = YES;
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    spinner.color = UIColor.whiteColor;
+    [spinner startAnimating];
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[spinner, label]];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.spacing = 10;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [box.contentView addSubview:stack];
+    [window addSubview:box];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:18],
+        [stack.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-18],
+        [stack.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:14],
+        [stack.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-14],
+        [box.centerXAnchor constraintEqualToAnchor:window.centerXAnchor],
+        [box.centerYAnchor constraintEqualToAnchor:window.centerYAnchor],
+    ]];
+    return box;
+}
+
 // Asks the last PC to close its session (Sunshine /cancel). The in-app Tailscale relay when the
 // PC has one (it works everywhere; a home address on 4G/5G only costs time), otherwise its other
 // addresses. Up to 25 s while Tailscale starts; 8 s per try instead of the usual 60.
