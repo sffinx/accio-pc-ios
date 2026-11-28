@@ -17,6 +17,7 @@
 #import "RelativeTouchHandler.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauPalette.h"
+#import "../Utility/BureauMotion.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -454,6 +455,11 @@ static dispatch_queue_t BureauInputQueue(void) {
 }
 #endif
 
+#if !TARGET_OS_TV
+@interface StreamFrameViewController () <BureauHearthTransitionTarget>
+@end
+#endif
+
 @implementation StreamFrameViewController {
     ControllerSupport *_controllerSupport;
     StreamManager *_streamMan;
@@ -521,6 +527,7 @@ static dispatch_queue_t BureauInputQueue(void) {
     NSTimer *_bureauDiagTimer;      // live figures every 5 s while the diagnostic mode is on
     NSTimeInterval _bureauStreamStart; // uptime when this screen was created (connection timings)
     BureauHearthView *_bureauHearth;   // hearth while connecting, nil once the picture is there
+    UIView *_bureauToast;              // message on screen, replaced by the next one
     BOOL _bureauFirstFrameSeen;
 #endif
 }
@@ -741,20 +748,22 @@ static dispatch_queue_t BureauInputQueue(void) {
     }
     _stageLabel.numberOfLines = 0;
     UILayoutGuide *safeArea = self.view.safeAreaLayoutGuide;
-    // Hearth (96 pt, at most 28 % of a short safe area) just above the centre and the text under
-    // it: hearth + text are centred, a longer text only grows downwards, the hearth never moves
+    // Hearth (96 pt, at most 28 % of a short screen) just above the centre and the text under it:
+    // hearth + text are centred, a longer text only grows downwards, the hearth never moves. Placed
+    // on the view itself, not on its safe area: the bars that come and go while the session opens
+    // never move it (the opening flies a picture of this very layout).
     NSLayoutConstraint *hearthSize = [_bureauHearth.widthAnchor constraintEqualToConstant:96];
     hearthSize.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
         hearthSize,
-        [_bureauHearth.widthAnchor constraintLessThanOrEqualToAnchor:safeArea.heightAnchor multiplier:0.28],
+        [_bureauHearth.widthAnchor constraintLessThanOrEqualToAnchor:self.view.heightAnchor multiplier:0.28],
         [_bureauHearth.heightAnchor constraintEqualToAnchor:_bureauHearth.widthAnchor],
-        [_bureauHearth.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
-        [_bureauHearth.centerYAnchor constraintEqualToAnchor:safeArea.centerYAnchor constant:-18],
+        [_bureauHearth.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_bureauHearth.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor constant:-18],
         [_spinner.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
         [_spinner.bottomAnchor constraintEqualToAnchor:_stageLabel.topAnchor constant:-14],
         [_stageLabel.topAnchor constraintEqualToAnchor:_bureauHearth.bottomAnchor constant:16],
-        [_stageLabel.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
+        [_stageLabel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [_stageLabel.widthAnchor constraintLessThanOrEqualToAnchor:safeArea.widthAnchor constant:-48],
         [_tipLabel.centerXAnchor constraintEqualToAnchor:safeArea.centerXAnchor],
         [_tipLabel.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor constant:-24],
@@ -1066,8 +1075,19 @@ static dispatch_queue_t BureauInputQueue(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         // Leave the spinner spinning until it's obscured by
         // the first frame of video.
+#if TARGET_OS_TV
         self->_stageLabel.hidden = YES;
         self->_tipLabel.hidden = YES;
+#else
+        // Accio PC: the text fades, the hearth stays until the picture arrives
+        BureauFade(0.25, ^{
+            self->_stageLabel.alpha = 0;
+            self->_tipLabel.alpha = 0;
+        }, ^(BOOL finished) {
+            self->_stageLabel.hidden = YES;
+            self->_tipLabel.hidden = YES;
+        });
+#endif
 #if !TARGET_OS_TV
         [self bureauSyncCursorSoon];
         [MainFrameViewController bureauUpdateQuitShortcut:YES];
@@ -1175,6 +1195,7 @@ static dispatch_queue_t BureauInputQueue(void) {
         
 #if !TARGET_OS_TV
         [self->_bureauHearth bureauExtinguish];
+        BureauHaptic(BureauHapticError);
 #endif
         UIAlertController* conTermAlert = [UIAlertController alertControllerWithTitle:title
                                                                               message:message
@@ -1225,6 +1246,7 @@ static dispatch_queue_t BureauInputQueue(void) {
         NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
 #else
         [self->_bureauHearth bureauExtinguish];
+        BureauHaptic(BureauHapticError);
         NSString* message = [NSString stringWithFormat:@"Étape « %@ » en échec (code %d).", BureauStageName(stageName), errorCode];
 #endif
         if (portTestFlags != 0) {
@@ -1256,6 +1278,7 @@ static dispatch_queue_t BureauInputQueue(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
 #if !TARGET_OS_TV
         [self->_bureauHearth bureauExtinguish];
+        BureauHaptic(BureauHapticError);
 #endif
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
@@ -1361,13 +1384,42 @@ static dispatch_queue_t BureauInputQueue(void) {
     });
 }
 
+#if !TARGET_OS_TV
+#pragma mark Opening transition (BureauHearthTransitionTarget)
+
+- (CGRect)bureauHearthFrameInView:(UIView *)view {
+    if (_bureauHearth == nil || _bureauHearth.superview == nil) {
+        return CGRectNull;
+    }
+    [self.view layoutIfNeeded];
+    return [_bureauHearth convertRect:_bureauHearth.bounds toView:view];
+}
+
+// Hidden: the round button and the tip are not part of the picture that flies from the row.
+// Shown again: they fade in once the screen is in place.
+- (void)bureauSetControlsHidden:(BOOL)hidden {
+    if (hidden) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(bureauFabSleep) object:nil];
+        [_bureauFab.layer removeAllAnimations];
+        [_tipLabel.layer removeAllAnimations];
+        _bureauFab.alpha = 0;
+        _tipLabel.alpha = 0;
+        return;
+    }
+    BureauFade(0.3, ^{
+        self->_tipLabel.alpha = 1;
+    }, nil);
+    [self bureauFabWake];
+}
+#endif
+
 - (void) videoContentShown {
 #if !TARGET_OS_TV
     // The fire flares up and fades over the first picture of the PC
     if (_bureauHearth != nil) {
         [_bureauHearth bureauIgnite];
         _bureauHearth = nil;
-        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft] impactOccurred];
+        BureauHaptic(BureauHapticLand);
     }
 #endif
     if (!_bureauFirstFrameSeen) {
@@ -2004,6 +2056,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     }
     if (pan.state != UIGestureRecognizerStateChanged) {
         if (_bureauWheelMode == 2 && _scrollView.zoomScale < 1.1) {
+            if (_scrollView.zoomScale > 1.001f) {
+                BureauHaptic(BureauHapticSelection); // snaps back to 100 %
+            }
             [_scrollView setZoomScale:1.0 animated:YES];
             [_scrollView setContentOffset:CGPointZero animated:YES];
         }
@@ -2160,6 +2215,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 - (UIAction *)bureauShortcut:(NSString *)title symbol:(NSString *)symbol key:(short)vk modifiers:(char)modifiers {
     __weak typeof(self) weakSelf = self;
     return [self bureauAction:title symbol:symbol handler:^{
+        BureauHaptic(BureauHapticKey);
         [weakSelf bureauSendKey:vk modifiers:modifiers];
     }];
 }
@@ -2167,6 +2223,19 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 - (NSArray<UIMenuElement *> *)bureauMenuElements {
     __weak typeof(self) weakSelf = self;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
+    // Copy, paste, cut, undo: a row of icons on top (iOS 17+), like the system edit menu
+    NSArray<UIMenuElement *> *edit = @[
+        [self bureauShortcut:@"Copier" symbol:@"doc.on.doc" key:'C' modifiers:MODIFIER_CTRL],
+        [self bureauShortcut:@"Coller" symbol:@"doc.on.clipboard" key:'V' modifiers:MODIFIER_CTRL],
+        [self bureauShortcut:@"Couper" symbol:@"scissors" key:'X' modifiers:MODIFIER_CTRL],
+        [self bureauShortcut:@"Annuler" symbol:@"arrow.uturn.backward" key:'Z' modifiers:MODIFIER_CTRL],
+    ];
+    UIMenu *palette = nil;
+    if (@available(iOS 17.0, *)) {
+        palette = [UIMenu menuWithTitle:@"" image:nil identifier:nil
+                                options:(UIMenuOptionsDisplayInline | UIMenuOptionsDisplayAsPalette) children:edit];
+    }
 
     BOOL keyboardOpen = _bureauKeyInput.isFirstResponder;
     UIMenu *typing = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
@@ -2182,11 +2251,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                    handler:^{ [weakSelf bureauSetKeyRowFolded:![defaults boolForKey:BUREAU_KEYROW_FOLDED_KEY]]; }],
     ]];
 
-    UIMenu *shortcuts = [UIMenu menuWithTitle:@"Raccourcis" image:[UIImage systemImageNamed:@"command"] identifier:nil options:0 children:@[
-        [self bureauShortcut:@"Copier" symbol:@"doc.on.doc" key:'C' modifiers:MODIFIER_CTRL],
-        [self bureauShortcut:@"Coller" symbol:@"doc.on.clipboard" key:'V' modifiers:MODIFIER_CTRL],
-        [self bureauShortcut:@"Couper" symbol:@"scissors" key:'X' modifiers:MODIFIER_CTRL],
-        [self bureauShortcut:@"Annuler" symbol:@"arrow.uturn.backward" key:'Z' modifiers:MODIFIER_CTRL],
+    // Before iOS 17 the four of the palette stay at the top of the shortcuts
+    NSMutableArray<UIMenuElement *> *shortcutItems = [NSMutableArray array];
+    if (palette == nil) {
+        [shortcutItems addObjectsFromArray:edit];
+    }
+    [shortcutItems addObjectsFromArray:@[
         [self bureauShortcut:@"Tout sélectionner" symbol:@"checklist" key:'A' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Rechercher" symbol:@"magnifyingglass" key:'F' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Changer de fenêtre (Alt+Tab)" symbol:@"rectangle.on.rectangle" key:BUREAU_VK_TAB modifiers:MODIFIER_ALT],
@@ -2196,61 +2266,82 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [self bureauShortcut:@"Capture d'écran" symbol:@"camera.viewfinder" key:'S' modifiers:(MODIFIER_META | MODIFIER_SHIFT)],
         [self bureauShortcut:@"Menu Démarrer" symbol:@"square.grid.2x2" key:BUREAU_VK_LWIN modifiers:0],
     ]];
+    UIMenu *shortcuts = [UIMenu menuWithTitle:@"Raccourcis" image:[UIImage systemImageNamed:@"command"] identifier:nil options:0 children:shortcutItems];
 
     NSMutableArray<UIMenuElement *> *viewItems = [NSMutableArray array];
     if (_scrollView.zoomScale > 1.01f) {
         [viewItems addObject:[self bureauAction:@"Zoom 100 %" symbol:@"arrow.down.right.and.arrow.up.left" handler:^{ [weakSelf bureauResetZoom]; }]];
     }
+    // Settings of the session: a fixed title, a check mark when on, one tick when changed
     BOOL muted = [defaults boolForKey:BUREAU_MUTED_KEY];
-    [viewItems addObject:[self bureauAction:(muted ? @"Remettre le son" : @"Couper le son de l'iPhone")
-                                     symbol:(muted ? @"speaker.wave.2" : @"speaker.slash")
-                                    handler:^{ [weakSelf bureauToggleMute]; }]];
-    BOOL locked = [self bureauOrientationLock] != 0;
-    [viewItems addObject:[self bureauAction:(locked ? @"Déverrouiller l'orientation" : @"Verrouiller l'orientation")
-                                     symbol:(locked ? @"lock.rotation.open" : @"lock.rotation")
-                                    handler:^{ [weakSelf bureauToggleOrientationLock]; }]];
-    [viewItems addObject:[self bureauAction:@"Données consommées" symbol:@"chart.bar" handler:^{ [weakSelf bureauShowDataUsage]; }]];
+    UIAction *mute = [self bureauAction:@"Couper le son de l'iPhone" symbol:@"speaker.slash" handler:^{
+        BureauHaptic(BureauHapticSelection);
+        [weakSelf bureauToggleMute];
+    }];
+    mute.state = muted ? UIMenuElementStateOn : UIMenuElementStateOff;
+    [viewItems addObject:mute];
+    UIAction *lock = [self bureauAction:@"Verrouiller l'orientation" symbol:@"lock.rotation" handler:^{
+        BureauHaptic(BureauHapticSelection);
+        [weakSelf bureauToggleOrientationLock];
+    }];
+    lock.state = [self bureauOrientationLock] != 0 ? UIMenuElementStateOn : UIMenuElementStateOff;
+    [viewItems addObject:lock];
     // Data mode: switched on or off at any time, on any network (mobile data or a weak
     // Wi-Fi); the session reconnects by itself with the new quality
-    UIAction *dataMode;
-    if ([MainFrameViewController bureauSessionInDataMode]) {
-        dataMode = [self bureauAction:@"Mode données : activé" symbol:@"antenna.radiowaves.left.and.right"
-                              handler:^{ [weakSelf bureauAskDisableDataMode]; }];
-        dataMode.subtitle = [MainFrameViewController bureauDataModeChoice] > 0 ? @"Choisi à la main" : @"Automatique en 4G/5G";
-    } else {
-        dataMode = [self bureauAction:@"Mode données : désactivé" symbol:@"antenna.radiowaves.left.and.right.slash"
-                              handler:^{ [weakSelf bureauEnableDataMode]; }];
-        dataMode.subtitle = @"60 i/s, peu de données : 4G/5G ou connexion faible";
-    }
+    BOOL dataOn = [MainFrameViewController bureauSessionInDataMode];
+    UIAction *dataMode = [self bureauAction:@"Mode données" symbol:@"antenna.radiowaves.left.and.right" handler:^{
+        BureauHaptic(BureauHapticSelection);
+        if (dataOn) {
+            [weakSelf bureauAskDisableDataMode];
+        } else {
+            [weakSelf bureauEnableDataMode];
+        }
+    }];
+    dataMode.state = dataOn ? UIMenuElementStateOn : UIMenuElementStateOff;
+    dataMode.subtitle = !dataOn ? @"60 i/s, moins de données"
+        : ([MainFrameViewController bureauDataModeChoice] > 0 ? @"Activé à la main" : @"Automatique en 4G/5G");
     [viewItems addObject:dataMode];
     // Image: visible edges (default) or whole screen (under the Dynamic Island and the corners)
     BOOL fullScreen = [DataManager bureauImageIsFullScreen];
-    UIAction *image = [self bureauAction:(fullScreen ? @"Image : écran entier" : @"Image : bords visibles")
-                                  symbol:(fullScreen ? @"arrow.up.left.and.arrow.down.right" : @"rectangle.inset.filled")
-                                 handler:^{ [weakSelf bureauSwitchImageMode]; }];
-    image.subtitle = fullScreen ? @"Toucher : tout le PC visible (bandes sur les côtés)" : @"Toucher : remplir l'écran (bords cachés)";
-    [viewItems addObject:image];
+    UIAction *edges = [self bureauAction:@"Bords visibles" symbol:@"rectangle.inset.filled" handler:^{
+        if (fullScreen) {
+            BureauHaptic(BureauHapticSelection);
+            [weakSelf bureauSwitchImageMode];
+        }
+    }];
+    edges.state = fullScreen ? UIMenuElementStateOff : UIMenuElementStateOn;
+    UIAction *whole = [self bureauAction:@"Écran entier" symbol:@"arrow.up.left.and.arrow.down.right" handler:^{
+        if (!fullScreen) {
+            BureauHaptic(BureauHapticSelection);
+            [weakSelf bureauSwitchImageMode];
+        }
+    }];
+    whole.state = fullScreen ? UIMenuElementStateOn : UIMenuElementStateOff;
+    [viewItems addObject:[UIMenu menuWithTitle:@"Image" image:[UIImage systemImageNamed:@"rectangle.dashed"] identifier:nil
+                                       options:UIMenuOptionsSingleSelection children:@[edges, whole]]];
+    [viewItems addObject:[self bureauAction:@"Données consommées" symbol:@"chart.bar" handler:^{ [weakSelf bureauShowDataUsage]; }]];
     if (BureauDiagEnabled()) {
         [viewItems addObject:[self bureauAction:@"Envoyer un diagnostic" symbol:@"stethoscope" handler:^{ [weakSelf bureauSendDiagnostic]; }]];
     }
     BOOL left = [defaults boolForKey:@"MoonlightBureauFabLeft"];
-    [viewItems addObject:[self bureauAction:(left ? @"Mettre ce bouton à droite" : @"Mettre ce bouton à gauche")
-                                     symbol:(left ? @"arrow.right.to.line" : @"arrow.left.to.line")
-                                    handler:^{
+    UIAction *side = [self bureauAction:@"Bouton à gauche" symbol:@"arrow.left.to.line" handler:^{
         [[NSUserDefaults standardUserDefaults] setBool:!left forKey:@"MoonlightBureauFabLeft"];
+        BureauHaptic(BureauHapticSelection);
         StreamFrameViewController *strongSelf = weakSelf;
         [strongSelf bureauPlaceFab];
-        [UIView animateWithDuration:0.25 animations:^{
+        BureauSpring(BureauMotionStandard, ^{
             [strongSelf.view layoutIfNeeded];
-        }];
-    }]];
+        }, nil);
+    }];
+    side.state = left ? UIMenuElementStateOn : UIMenuElementStateOff;
+    [viewItems addObject:side];
     UIMenu *view = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:viewItems];
 
     UIAction *disconnect = [self bureauAction:@"Se déconnecter" symbol:@"xmark.circle" handler:^{ [weakSelf bureauDisconnect]; }];
     disconnect.attributes = UIMenuElementAttributesDestructive;
     UIMenu *end = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[disconnect]];
 
-    return @[typing, shortcuts, view, end];
+    return palette != nil ? @[palette, typing, shortcuts, view, end] : @[typing, shortcuts, view, end];
 }
 
 #pragma mark Direct keyboard
@@ -2364,8 +2455,17 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [self bureauFabWake];
     }
     BOOL folded = [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_KEYROW_FOLDED_KEY];
-    _bureauKeyRowButton.hidden = !(folded && _bureauKeyInput.isFirstResponder && !_bureauFab.hidden);
-    if (!_bureauKeyRowButton.hidden) {
+    BOOL show = folded && _bureauKeyInput.isFirstResponder && !_bureauFab.hidden;
+    if (show && _bureauKeyRowButton.hidden) {
+        _bureauKeyRowButton.alpha = 0;
+        _bureauKeyRowButton.hidden = NO;
+        BureauFade(BureauMotionQuick, ^{
+            self->_bureauKeyRowButton.alpha = 1;
+        }, nil);
+    } else if (!show) {
+        _bureauKeyRowButton.hidden = YES;
+    }
+    if (show) {
         [self.view bringSubviewToFront:_bureauKeyRowButton];
     }
 }
@@ -2392,7 +2492,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 - (void)bureauShowKeyboard {
     if (!_bureauComposer.hidden) {
         _bureauComposer.hidden = YES;
-        _bureauFab.hidden = NO;
+        [self bureauRevealFab];
     }
     [_bureauKeyInput becomeFirstResponder];
     [self bureauUpdateKeyRowButton];
@@ -2427,11 +2527,13 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         self->_bureauDragRing.alpha = 1;
         self->_bureauDragRing.transform = CGAffineTransformIdentity;
     }];
-    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [haptic impactOccurred];
+    BureauHaptic(BureauHapticTap);
 }
 
 - (void)bureauDragEnded {
+    if (_bureauDragRing != nil && _bureauDragRing.alpha > 0) {
+        BureauHaptic(BureauHapticKey); // the button of the PC is released
+    }
     [UIView animateWithDuration:0.2 animations:^{
         self->_bureauDragRing.alpha = 0;
     }];
@@ -2460,13 +2562,22 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 }
 
 - (void)bureauHidePrivacyBlur {
-    [_bureauPrivacyBlur removeFromSuperview];
+    UIView *blur = _bureauPrivacyBlur;
     _bureauPrivacyBlur = nil;
+    if (blur == nil) {
+        return;
+    }
+    BureauFade(0.25, ^{
+        blur.alpha = 0;
+    }, ^(BOOL finished) {
+        [blur removeFromSuperview];
+    });
 }
 
 #pragma mark Actions
 
 - (void)bureauResetZoom {
+    BureauHaptic(BureauHapticSelection);
     [_scrollView setZoomScale:1.0 animated:YES];
 }
 
@@ -2488,6 +2599,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 }
 
 - (void)bureauKeyButton:(UIButton *)sender {
+    BureauHaptic(BureauHapticKey);
     short vk = sender.tag & 0xFF;
     char modifiers = (char)((sender.tag >> 8) & 0xFF);
     [self bureauSendKey:vk modifiers:modifiers];
@@ -2506,6 +2618,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                                                                         message:@"Copie d'abord un texte sur l'iPhone."
                                                                  preferredStyle:UIAlertControllerStyleAlert];
         [empty addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        BureauHaptic(BureauHapticWarning);
         [self presentViewController:empty animated:YES completion:nil];
         return;
     }
@@ -2513,6 +2626,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     while ([text hasSuffix:@"\n"]) {
         text = [text substringToIndex:text.length - 1];
     }
+    BureauHaptic(BureauHapticKey);
     [self bureauPasteText:text];
 }
 
@@ -2577,16 +2691,18 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         dispatch_async(dispatch_get_main_queue(), ^{
             if (text == nil) {
                 BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de copier.");
+                BureauHaptic(BureauHapticError);
                 UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Copie indisponible"
                                                                                message:@"Le PC n'a pas répondu : le service de copier-coller n'y est pas lancé."
                                                                         preferredStyle:UIAlertControllerStyleAlert];
                 [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
                 [self presentViewController:alert animated:YES completion:nil];
             } else if (text.length == 0) {
+                BureauHaptic(BureauHapticWarning);
                 [self bureauShowToast:(copySelection ? @"Rien de sélectionné sur le PC" : @"Le presse-papiers du PC est vide")];
             } else {
                 UIPasteboard.generalPasteboard.string = text;
-                [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+                BureauHaptic(BureauHapticSuccess);
                 [self bureauShowToast:[NSString stringWithFormat:@"Copié sur l'iPhone (%lu caractères)", (unsigned long)text.length]];
             }
         });
@@ -2608,6 +2724,16 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     label.textAlignment = NSTextAlignmentCenter;
     label.translatesAutoresizingMaskIntoConstraints = NO;
     [box.contentView addSubview:label];
+    // One message at a time: the previous one gives way
+    UIView *previous = _bureauToast;
+    if (previous != nil) {
+        BureauFade(0.15, ^{
+            previous.alpha = 0;
+        }, ^(BOOL finished) {
+            [previous removeFromSuperview];
+        });
+    }
+    _bureauToast = box;
     [self.view addSubview:box];
     [NSLayoutConstraint activateConstraints:@[
         [label.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:14],
@@ -2618,16 +2744,35 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [box.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
         [box.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-40],
     ]];
+    BOOL still = UIAccessibilityIsReduceMotionEnabled();
     box.alpha = 0;
-    [UIView animateWithDuration:0.2 animations:^{
+    if (!still) {
+        box.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.96, 0.96), CGAffineTransformMakeTranslation(0, -8));
+    }
+    BureauSpring(BureauMotionStandard, ^{
         box.alpha = 1;
-    } completion:^(BOOL finished) {
-        [UIView animateWithDuration:0.3 delay:2.2 options:0 animations:^{
-            box.alpha = 0;
-        } completion:^(BOOL done) {
-            [box removeFromSuperview];
+        box.transform = CGAffineTransformIdentity;
+    }, nil);
+    __weak UIView *weakBox = box;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIView *leaving = weakBox;
+        if (leaving == nil || leaving.superview == nil) {
+            return;
+        }
+        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            leaving.alpha = 0;
+            if (!still) {
+                leaving.transform = CGAffineTransformMakeTranslation(0, -6);
+            }
+        } completion:^(BOOL finished) {
+            [leaving removeFromSuperview];
+            StreamFrameViewController *strongSelf = weakSelf;
+            if (strongSelf != nil && strongSelf->_bureauToast == leaving) {
+                strongSelf->_bureauToast = nil;
+            }
         }];
-    }];
+    });
 }
 
 #pragma mark Diagnostic
@@ -2799,6 +2944,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [alert addAction:[UIAlertAction actionWithTitle:@"Reconnecter" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self bureauReconnect];
     }]];
+    BureauHaptic(BureauHapticWarning);
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -2824,27 +2970,56 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 - (void)bureauShowComposer {
     _bureauFab.hidden = YES;
+    if (_bureauComposer.hidden) {
+        _bureauComposer.alpha = 0;
+    }
     _bureauComposer.hidden = NO;
     [self.view bringSubviewToFront:_bureauComposer];
     [_bureauTextView becomeFirstResponder];
     [self.view layoutIfNeeded];
     [self bureauFitComposerHeight];
     [self.view setNeedsLayout];
+    // It rises with the keyboard and fades in on the way
+    BureauFade(BureauMotionQuick, ^{
+        self->_bureauComposer.alpha = 1;
+    }, nil);
 }
 
 - (void)bureauHideComposer {
     [_bureauTextView resignFirstResponder];
     [_streamView becomeFirstResponder];
-    _bureauComposer.hidden = YES;
-    _bureauFab.hidden = NO;
+    [self bureauComposerGone];
     [self.view setNeedsLayout];
+}
+
+// The composer leaves with the keyboard, fading on the way down; the round button comes back
+- (void)bureauComposerGone {
+    if (_bureauComposer.hidden) {
+        return;
+    }
+    [self bureauRevealFab];
+    BureauFade(BureauMotionQuick, ^{
+        self->_bureauComposer.alpha = 0;
+    }, ^(BOOL finished) {
+        // Not if it was opened again meanwhile
+        if (self->_bureauComposer.alpha < 0.01 && !self->_bureauTextView.isFirstResponder) {
+            self->_bureauComposer.hidden = YES;
+        }
+    });
+}
+
+- (void)bureauRevealFab {
+    if (_bureauFab.hidden) {
+        _bureauFab.alpha = 0;
+        _bureauFab.hidden = NO;
+    }
+    [self bureauFabWake];
 }
 
 // Keyboard closed by any means (swipe, other app...): hide the composer too
 - (void)textViewDidEndEditing:(UITextView *)textView {
     if (textView == _bureauTextView && !_bureauTextView.isFirstResponder) {
-        _bureauComposer.hidden = YES;
-        _bureauFab.hidden = NO;
+        [self bureauComposerGone];
     }
 }
 
@@ -2871,12 +3046,14 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 - (void)bureauSendText {
     [self bureauTakeComposedText:^(NSString *text) {
         if (text.length > 0) {
+            BureauHaptic(BureauHapticKey);
             [self bureauSendTextToPC:text];
         }
     }];
 }
 
 - (void)bureauSendWithEnter {
+    BureauHaptic(BureauHapticKey);
     [self bureauTakeComposedText:^(NSString *text) {
         if (text.length > 0) {
             [self bureauSendTextToPC:text];
@@ -2886,6 +3063,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 }
 
 - (void)bureauSendBackspace {
+    BureauHaptic(BureauHapticKey);
     [self bureauSendKey:BUREAU_VK_BACK modifiers:0];
 }
 

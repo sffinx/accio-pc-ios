@@ -43,10 +43,12 @@
 #include <sys/utsname.h>
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauPalette.h"
+#import "../Utility/BureauMotion.h"
 #import "HttpResponse.h"
 #import "HttpRequest.h"
 
 static __weak MainFrameViewController *BureauMainFrame;
+static NSString *BureauClosingHostUUID; // PC whose session is being closed: its row says so
 static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauSessionDataMode, BureauPathWifi, BureauPathCell;
 // 0 = automatic (on with mobile data), 1 = on by choice (any network, e.g. weak Wi-Fi),
 // -1 = off by choice (forgotten back on an ordinary Wi-Fi)
@@ -259,6 +261,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
         self->_s = [[[DataManager alloc] init] getSettings];
         [self bureauBuild];
         [self.tableView reloadData];
+        BureauHaptic(BureauHapticSuccess);
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -343,6 +346,184 @@ static UIVisualEffect *BureauGlassEffect(void) {
 @end
 #endif
 
+#if !TARGET_OS_TV
+#pragma mark - Accio PC: session transition
+
+// The session opens from the hearth of its PC's row, like an app from its icon on the home
+// screen, and closes back into it. One spring without bounce both ways, the list itself never
+// moves. With Reduce Motion, a fade.
+@interface BureauHearthAnimator : NSObject <UIViewControllerAnimatedTransitioning>
+@property (nonatomic) BOOL opening;
+@property (nonatomic, copy) CGRect (^iconRect)(void); // row icon in window coordinates, CGRectNull if not on screen
+@end
+
+@implementation BureauHearthAnimator
+
+- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context {
+    return [context isAnimated] ? 0.5 : 0;
+}
+
+- (CGRect)bureauIconIn:(UIView *)container {
+    CGRect icon = self.iconRect != nil ? self.iconRect() : CGRectNull;
+    if (CGRectIsNull(icon) || icon.size.width < 1 || icon.size.height < 1) {
+        return CGRectNull;
+    }
+    return [container convertRect:icon fromView:nil];
+}
+
+- (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
+    UIViewController *fromVC = [context viewControllerForKey:UITransitionContextFromViewControllerKey];
+    UIViewController *toVC = [context viewControllerForKey:UITransitionContextToViewControllerKey];
+    UIView *fromView = [context viewForKey:UITransitionContextFromViewKey] ?: fromVC.view;
+    UIView *toView = [context viewForKey:UITransitionContextToViewKey] ?: toVC.view;
+    toView.frame = [context finalFrameForViewController:toVC];
+    if (self.opening) {
+        [self bureauOpen:context from:fromView to:toView target:toVC];
+    } else {
+        [self bureauClose:context from:fromView to:toView];
+    }
+}
+
+- (void)bureauOpen:(id<UIViewControllerContextTransitioning>)context from:(UIView *)fromView to:(UIView *)toView target:(UIViewController *)toVC {
+    UIView *container = context.containerView;
+    NSTimeInterval duration = [self transitionDuration:context];
+    id<BureauHearthTransitionTarget> target = [toVC conformsToProtocol:@protocol(BureauHearthTransitionTarget)] ? (id<BureauHearthTransitionTarget>)toVC : nil;
+    // The session screen is laid out behind the list, without its controls, and photographed
+    if (fromView.superview == container) {
+        [container insertSubview:toView belowSubview:fromView];
+    } else {
+        [container insertSubview:toView atIndex:0];
+    }
+    [target bureauSetControlsHidden:YES];
+    [toView layoutIfNeeded];
+    CGRect hearth = target != nil ? [target bureauHearthFrameInView:container] : CGRectNull;
+    UIView *picture = nil;
+    if (duration > 0 && !UIAccessibilityIsReduceMotionEnabled() && !CGRectIsNull(hearth) && hearth.size.width > 1) {
+        picture = [toView snapshotViewAfterScreenUpdates:YES];
+    }
+    void (^finish)(void) = ^{
+        [container bringSubviewToFront:toView];
+        toView.alpha = 1;
+        BOOL done = ![context transitionWasCancelled];
+        [context completeTransition:done];
+        [target bureauSetControlsHidden:NO];
+    };
+    if (picture == nil) {
+        // Reduce Motion, or nothing to fly: the session fades in over the list
+        [container bringSubviewToFront:toView];
+        toView.alpha = 0;
+        [UIView animateWithDuration:(duration > 0 ? 0.3 : 0) animations:^{
+            toView.alpha = 1;
+        } completion:^(BOOL finished) {
+            finish();
+        }];
+        return;
+    }
+    CGRect full = toView.frame;
+    // Start: the session's hearth lies on the row's icon; without a visible row, a smaller
+    // hearth at its own place
+    CGRect icon = [self bureauIconIn:container];
+    CGRect start = !CGRectIsNull(icon) ? icon : CGRectInset(hearth, hearth.size.width * 0.18, hearth.size.height * 0.18);
+    CGFloat k = start.size.width / hearth.size.width;
+    CGPoint c = CGPointMake(CGRectGetMidX(full), CGRectGetMidY(full));
+    CGPoint h = CGPointMake(CGRectGetMidX(hearth), CGRectGetMidY(hearth));
+    CGPoint s = CGPointMake(CGRectGetMidX(start), CGRectGetMidY(start));
+    CGPoint startCenter = CGPointMake(s.x - k * (h.x - c.x), s.y - k * (h.y - c.y));
+    // A window that grows from the icon to the whole screen, the session inside it
+    UIView *window = [[UIView alloc] initWithFrame:start];
+    window.clipsToBounds = YES;
+    window.autoresizesSubviews = NO;
+    window.layer.cornerCurve = kCACornerCurveContinuous;
+    window.layer.cornerRadius = start.size.width * 0.225;
+    window.alpha = 0;
+    window.userInteractionEnabled = NO;
+    [container addSubview:window];
+    picture.bounds = CGRectMake(0, 0, full.size.width, full.size.height);
+    picture.transform = CGAffineTransformMakeScale(k, k);
+    picture.center = CGPointMake(startCenter.x - start.origin.x, startCenter.y - start.origin.y);
+    [window addSubview:picture];
+    [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        window.alpha = 1;
+    } completion:nil];
+    [UIView animateWithDuration:duration delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
+        window.frame = full;
+        window.layer.cornerRadius = 0;
+        picture.transform = CGAffineTransformIdentity;
+        picture.center = CGPointMake(c.x - full.origin.x, c.y - full.origin.y);
+    } completion:^(BOOL finished) {
+        [window removeFromSuperview];
+        finish();
+    }];
+}
+
+- (void)bureauClose:(id<UIViewControllerContextTransitioning>)context from:(UIView *)fromView to:(UIView *)toView {
+    UIView *container = context.containerView;
+    NSTimeInterval duration = [self transitionDuration:context];
+    if (fromView.superview == container) {
+        [container insertSubview:toView belowSubview:fromView];
+    } else {
+        [container insertSubview:toView atIndex:0];
+    }
+    [toView layoutIfNeeded];
+    UIView *picture = nil;
+    if (duration > 0 && !UIAccessibilityIsReduceMotionEnabled() && fromView.window != nil) {
+        picture = [fromView snapshotViewAfterScreenUpdates:NO];
+    }
+    if (picture == nil) {
+        [UIView animateWithDuration:(duration > 0 ? 0.3 : 0) animations:^{
+            fromView.alpha = 0;
+        } completion:^(BOOL finished) {
+            BOOL done = ![context transitionWasCancelled];
+            if (!done) {
+                fromView.alpha = 1;
+            }
+            [context completeTransition:done];
+        }];
+        return;
+    }
+    CGRect full = fromView.frame;
+    picture.frame = full;
+    picture.userInteractionEnabled = NO;
+    picture.layer.cornerCurve = kCACornerCurveContinuous;
+    picture.layer.masksToBounds = YES;
+    [container addSubview:picture];
+    fromView.hidden = YES;
+    // Into the fire: the screen shrinks into its PC's icon and dissolves on the way; without a
+    // visible row, it recedes and fades
+    CGRect icon = [self bureauIconIn:container];
+    CGPoint end;
+    CGFloat k;
+    CGFloat radius;
+    if (!CGRectIsNull(icon)) {
+        end = CGPointMake(CGRectGetMidX(icon), CGRectGetMidY(icon));
+        k = MAX(icon.size.width, icon.size.height) / MAX(full.size.width, full.size.height);
+        radius = MIN(icon.size.width * 0.225 / k, MIN(full.size.width, full.size.height) / 2);
+    } else {
+        end = CGPointMake(CGRectGetMidX(full), CGRectGetMidY(full));
+        k = 0.85;
+        radius = 40 / k;
+    }
+    [UIView animateWithDuration:duration delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
+        picture.center = end;
+        picture.transform = CGAffineTransformMakeScale(k, k);
+        picture.layer.cornerRadius = radius;
+    } completion:^(BOOL finished) {
+        [picture removeFromSuperview];
+        fromView.hidden = NO;
+        BOOL done = ![context transitionWasCancelled];
+        [context completeTransition:done];
+    }];
+    [UIView animateWithDuration:duration * 0.55 delay:duration * 0.3 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        picture.alpha = 0;
+    } completion:nil];
+}
+
+@end
+
+@interface MainFrameViewController () <UINavigationControllerDelegate>
+@end
+#endif
+
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
     TemporaryHost* _selectedHost;
@@ -369,6 +550,9 @@ static UIVisualEffect *BureauGlassEffect(void) {
     NSDictionary* _bureauTailscale;
     BOOL _bureauTailscaleLoginShown;
     BOOL _bureauTailscaleWasForwarding;
+    NSMutableDictionary<NSString*, NSString*>* _bureauRowSignatures; // what each visible row shows
+    NSString* _bureauSessionHostUUID;   // PC of the open session: its row takes the screen back
+    CGRect _bureauOpenFromRect;         // its row's icon when the session starts (window coordinates)
 #endif
 #if !TARGET_OS_TV
     CAGradientLayer* _bureauBackground;
@@ -409,6 +593,9 @@ static NSMutableSet* hostList;
     
     [self hideLoadingFrame: ^{
         [self showHostSelectionView];
+#if !TARGET_OS_TV
+        BureauHaptic(BureauHapticError);
+#endif
         [[self activeViewController] presentViewController:failedDialog animated:YES completion:nil];
     }];
 }
@@ -428,6 +615,9 @@ static NSMutableSet* hostList;
     dispatch_async(dispatch_get_main_queue(), ^{
         // Store the cert from pairing with the host
         self->_selectedHost.serverCert = serverCert;
+#if !TARGET_OS_TV
+        BureauHaptic(BureauHapticSuccess);
+#endif
         
         [self->_pairAlert dismissViewControllerAnimated:YES completion:nil];
         self->_pairAlert = nil;
@@ -527,6 +717,9 @@ static NSMutableSet* hostList;
                 [applistAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                 [self hideLoadingFrame: ^{
                     [self showHostSelectionView];
+#if !TARGET_OS_TV
+                    BureauHaptic(BureauHapticError);
+#endif
                     [[self activeViewController] presentViewController:applistAlert animated:YES completion:nil];
                 }];
                 host.state = StateOffline;
@@ -656,9 +849,13 @@ static NSMutableSet* hostList;
     // Update the box art cache now so we don't have to do it
     // on the main thread
     [self updateBoxArtCacheForApp:app];
-    
+
     dispatch_async(dispatch_get_main_queue(), ^{
+#if TARGET_OS_TV
         [self.collectionView reloadData];
+#else
+        [self bureauReloadList];
+#endif
     });
 }
 
@@ -765,6 +962,9 @@ static NSMutableSet* hostList;
                     [self hideLoadingFrame: ^{
                         [self showHostSelectionView];
                         if (view != nil) {
+#if !TARGET_OS_TV
+                            BureauHaptic(BureauHapticError);
+#endif
                             [[self activeViewController] presentViewController:applistAlert animated:YES completion:nil];
                         }
                     }];
@@ -1287,6 +1487,11 @@ static NSMutableSet* hostList;
     if ([segue.destinationViewController isKindOfClass:[StreamFrameViewController class]]) {
         StreamFrameViewController* streamFrame = segue.destinationViewController;
         streamFrame.streamConfig = _streamConfig;
+#if !TARGET_OS_TV
+        // Where the session grows from: the hearth of this PC's row, as it is now
+        _bureauSessionHostUUID = _selectedHost.uuid;
+        _bureauOpenFromRect = [self bureauIconRectForHostUUID:_selectedHost.uuid];
+#endif
     }
 }
 
@@ -1330,6 +1535,8 @@ static NSMutableSet* hostList;
     [super viewDidLoad];
 #if !TARGET_OS_TV
     BureauMainFrame = self;
+    _bureauOpenFromRect = CGRectNull;
+    self.navigationController.delegate = self;
 #endif
         
 #if !TARGET_OS_TV
@@ -1829,7 +2036,25 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         [box.centerXAnchor constraintEqualToAnchor:window.centerXAnchor],
         [box.centerYAnchor constraintEqualToAnchor:window.centerYAnchor],
     ]];
+    box.alpha = 0;
+    box.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    [UIView animateWithDuration:0.35 delay:0.25 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
+        box.alpha = 1;
+        box.transform = CGAffineTransformIdentity;
+    } completion:nil];
     return box;
+}
+
++ (void)bureauHideBusy:(UIView *)box {
+    if (box == nil) {
+        return;
+    }
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        box.alpha = 0;
+        box.transform = CGAffineTransformMakeScale(0.96, 0.96);
+    } completion:^(BOOL finished) {
+        [box removeFromSuperview];
+    }];
 }
 
 // Asks the last PC to close its session (Sunshine /cancel). The in-app Tailscale relay when the
@@ -1891,15 +2116,35 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     });
 }
 
-// "Se déconnecter" in the session: the stream has stopped; the PC session is closed too, and the
-// app stays on the PC's app list (launch "Desktop" again to come back)
+// "Se déconnecter" in the session, "Déconnecter le PC" in the list: the PC session is closed. The
+// PC's row shows "Déconnexion…", then its new state once the PC has answered; the working box is
+// drawn only without the list.
 + (void)bureauCloseSessionOnPC {
-    UIView *busy = [self bureauShowBusy:@"Déconnexion…"];
+    NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+    MainFrameViewController *list = BureauMainFrame;
+    BureauClosingHostUUID = (list != nil) ? uuid : nil;
+    [list bureauReloadList];
+    UIView *busy = (list == nil || uuid == nil) ? [self bureauShowBusy:@"Déconnexion…"] : nil;
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
-        [busy removeFromSuperview];
+        BureauClosingHostUUID = nil;
+        [self bureauHideBusy:busy];
         if (answered) {
+            if (closed && uuid != nil) {
+                // The PC said so: the row shows it at once, the next search confirms it
+                @synchronized (hostList) {
+                    for (TemporaryHost *h in hostList) {
+                        if ([h.uuid isEqualToString:uuid]) {
+                            h.currentGame = @"0";
+                        }
+                    }
+                }
+            }
+            BureauHaptic(BureauHapticSuccess);
+            [BureauMainFrame bureauReloadList];
             return;
         }
+        [BureauMainFrame bureauReloadList];
+        BureauHaptic(BureauHapticError);
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC injoignable"
             message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être restée ouverte. Elle se fermera à la prochaine connexion ou avec l'appui long sur l'icône de l'appli."
             preferredStyle:UIAlertControllerStyleAlert];
@@ -1920,9 +2165,9 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     UIView *busy = [self bureauShowBusy:@"Déconnexion du PC…"];
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
         running = NO;
-        [busy removeFromSuperview];
+        [MainFrameViewController bureauHideBusy:busy];
         if (closed) {
-            [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+            BureauHaptic(BureauHapticSuccess);
             UIApplication *app = UIApplication.sharedApplication;
             SEL suspend = NSSelectorFromString(@"suspend");
             if ([app respondsToSelector:suspend]) {
@@ -1930,6 +2175,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             }
             return;
         }
+        BureauHaptic(BureauHapticError);
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC non déconnecté"
             message:(answered ? @"Le PC a refusé la demande : sa session est peut-être déjà fermée."
                               : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès à distance est connecté.")
@@ -1989,15 +2235,120 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     });
 }
 
-// What the rows show; when it changes, only the visible rows are redrawn (an open menu or a
-// swipe in progress is not interrupted by a full reload)
+// What the rows show; when it changes, only the rows that changed are redrawn, each one fading
+// into its new state (an open menu or a swipe in progress is not interrupted by a full reload)
+- (BOOL)bureauHostIsClosing:(TemporaryHost *)h {
+    return BureauClosingHostUUID != nil && [h.uuid isEqualToString:BureauClosingHostUUID];
+}
+
+- (NSString *)bureauRowSignature:(TemporaryHost *)h {
+    return [NSString stringWithFormat:@"%@|%@|%d|%d|%@|%d", h.uuid ?: @"", h.name ?: @"", h.state, h.pairState,
+            h.currentGame ?: @"", [self bureauHostIsClosing:h]];
+}
+
+- (NSString *)bureauRemoteSignature {
+    return [NSString stringWithFormat:@"ts:%@|%@", _bureauTailscale[@"state"] ?: @"", _bureauTailscale[@"forwarding"] ?: @""];
+}
+
 - (NSString *)bureauListSignature {
     NSMutableString *sig = [NSMutableString string];
     for (TemporaryHost *h in _bureauHostRows) {
-        [sig appendFormat:@"%@|%@|%d|%d|%@;", h.uuid ?: @"", h.name ?: @"", h.state, h.pairState, h.currentGame ?: @""];
+        [sig appendFormat:@"%@;", [self bureauRowSignature:h]];
     }
-    [sig appendFormat:@"ts:%@|%@", _bureauTailscale[@"state"] ?: @"", _bureauTailscale[@"forwarding"] ?: @""];
+    [sig appendString:[self bureauRemoteSignature]];
     return sig;
+}
+
+- (NSString *)bureauSignatureAt:(NSIndexPath *)path {
+    if (path.section == 1) {
+        return [self bureauRemoteSignature];
+    }
+    if (path.item < (NSInteger)_bureauHostRows.count) {
+        return [self bureauRowSignature:_bureauHostRows[path.item]];
+    }
+    return @"add";
+}
+
+- (NSString *)bureauRowKey:(NSIndexPath *)path {
+    return [NSString stringWithFormat:@"%ld.%ld", (long)path.section, (long)path.item];
+}
+
+- (void)bureauConfigureCell:(UICollectionViewListCell *)cell at:(NSIndexPath *)indexPath {
+    if (indexPath.section == 1) {
+        [self bureauConfigureRemoteRow:cell];
+    } else if (indexPath.item < (NSInteger)_bureauHostRows.count) {
+        [self bureauConfigureHostRow:cell host:_bureauHostRows[indexPath.item]];
+    } else {
+        [self bureauConfigureAddRow:cell];
+    }
+    if (_bureauRowSignatures == nil) {
+        _bureauRowSignatures = [NSMutableDictionary dictionary];
+    }
+    _bureauRowSignatures[[self bureauRowKey:indexPath]] = [self bureauSignatureAt:indexPath];
+}
+
+// Visible rows whose content changed fade into their new state (state, flame, accessories)
+- (void)bureauRefreshVisibleRows {
+    for (NSIndexPath *path in self.collectionView.indexPathsForVisibleItems) {
+        if ([_bureauRowSignatures[[self bureauRowKey:path]] isEqualToString:[self bureauSignatureAt:path]]) {
+            continue;
+        }
+        UICollectionViewListCell *cell = (UICollectionViewListCell *)[self.collectionView cellForItemAtIndexPath:path];
+        if (![cell isKindOfClass:[UICollectionViewListCell class]]) {
+            continue;
+        }
+        [UIView transitionWithView:cell
+                          duration:0.3
+                           options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                        animations:^{
+            [self bureauConfigureCell:cell at:path];
+        } completion:nil];
+    }
+}
+
+// PCs that appear or leave slide in and out like in any iOS list, when the others keep their
+// order; NO when it cannot be done safely (then a plain reload)
+- (BOOL)bureauAnimateRowsFrom:(NSArray *)old to:(NSArray *)hosts {
+    if (_bureauListSignature == nil || self.collectionView.window == nil || self.collectionView.numberOfSections < 1
+        || [self.collectionView numberOfItemsInSection:0] != (NSInteger)old.count + 1) {
+        return NO;
+    }
+    NSMutableArray<NSIndexPath *> *deleted = [NSMutableArray array];
+    NSMutableArray<NSIndexPath *> *inserted = [NSMutableArray array];
+    NSMutableArray *keptOld = [NSMutableArray array];
+    NSMutableArray *keptNew = [NSMutableArray array];
+    for (NSUInteger i = 0; i < old.count; i++) {
+        if ([hosts indexOfObjectIdenticalTo:old[i]] == NSNotFound) {
+            [deleted addObject:[NSIndexPath indexPathForItem:i inSection:0]];
+        } else {
+            [keptOld addObject:old[i]];
+        }
+    }
+    for (NSUInteger i = 0; i < hosts.count; i++) {
+        if ([old indexOfObjectIdenticalTo:hosts[i]] == NSNotFound) {
+            [inserted addObject:[NSIndexPath indexPathForItem:i inSection:0]];
+        } else {
+            [keptNew addObject:hosts[i]];
+        }
+    }
+    if (keptOld.count != keptNew.count) {
+        return NO;
+    }
+    for (NSUInteger i = 0; i < keptOld.count; i++) {
+        if (keptOld[i] != keptNew[i]) {
+            return NO;
+        }
+    }
+    // Kept rows are not redrawn by the update: forgotten here, they fade into their state after it
+    [_bureauRowSignatures removeAllObjects];
+    [self.collectionView performBatchUpdates:^{
+        self->_bureauHostRows = hosts;
+        [self.collectionView deleteItemsAtIndexPaths:deleted];
+        [self.collectionView insertItemsAtIndexPaths:inserted];
+    } completion:^(BOOL finished) {
+        [self bureauRefreshVisibleRows];
+    }];
+    return YES;
 }
 
 - (void)bureauReloadList {
@@ -2005,19 +2356,89 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     @synchronized (hostList) {
         hosts = [[hostList allObjects] sortedArrayUsingSelector:@selector(compareName:)];
     }
-    BOOL sameRows = hosts.count == _bureauHostRows.count;
+    NSArray *old = _bureauHostRows ?: @[];
+    BOOL sameRows = hosts.count == old.count;
     for (NSUInteger i = 0; sameRows && i < hosts.count; i++) {
-        sameRows = hosts[i] == _bureauHostRows[i];
+        sameRows = hosts[i] == old[i];
     }
-    _bureauHostRows = hosts;
+    if (!sameRows) {
+        if (![self bureauAnimateRowsFrom:old to:hosts]) {
+            _bureauHostRows = hosts;
+            [_bureauRowSignatures removeAllObjects];
+            [self.collectionView reloadData];
+        }
+        _bureauListSignature = [self bureauListSignature];
+        return;
+    }
     NSString *sig = [self bureauListSignature];
-    if (!sameRows || _bureauListSignature == nil) {
+    if (_bureauListSignature == nil) {
         _bureauListSignature = sig;
         [self.collectionView reloadData];
     } else if (![sig isEqualToString:_bureauListSignature]) {
         _bureauListSignature = sig;
-        [self.collectionView reconfigureItemsAtIndexPaths:self.collectionView.indexPathsForVisibleItems];
+        [self bureauRefreshVisibleRows];
     }
+}
+
+// Hearth icon of a PC's row in window coordinates; CGRectNull when the row is not fully visible
+- (CGRect)bureauIconRectForHostUUID:(NSString *)uuid {
+    if (uuid == nil || self.collectionView.window == nil) {
+        return CGRectNull;
+    }
+    NSUInteger index = NSNotFound;
+    for (NSUInteger i = 0; i < _bureauHostRows.count; i++) {
+        if ([_bureauHostRows[i].uuid isEqualToString:uuid]) {
+            index = i;
+            break;
+        }
+    }
+    if (index == NSNotFound) {
+        return CGRectNull;
+    }
+    UICollectionViewCell *cell = [self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:index inSection:0]];
+    if (cell == nil) {
+        return CGRectNull;
+    }
+    UIView *content = cell.contentView;
+    CGRect icon = CGRectMake(content.layoutMargins.left + 2, CGRectGetMidY(content.bounds) - 18, 36, 36);
+    if ([content isKindOfClass:[UIListContentView class]]) {
+        UILayoutGuide *guide = ((UIListContentView *)content).imageLayoutGuide;
+        if (guide != nil && guide.layoutFrame.size.width > 1) {
+            icon = guide.layoutFrame;
+        }
+    }
+    CGRect inWindow = [content convertRect:icon toView:nil];
+    CGRect visible = [self.collectionView convertRect:UIEdgeInsetsInsetRect(self.collectionView.bounds, self.collectionView.adjustedContentInset) toView:nil];
+    return CGRectContainsRect(visible, inWindow) ? inWindow : CGRectNull;
+}
+
+// Session screen: opens from its PC's row, closes back into it
+- (id<UIViewControllerAnimatedTransitioning>)navigationController:(UINavigationController *)navigationController
+                                  animationControllerForOperation:(UINavigationControllerOperation)operation
+                                               fromViewController:(UIViewController *)fromVC
+                                                 toViewController:(UIViewController *)toVC {
+    if (operation == UINavigationControllerOperationPush && fromVC == self && [toVC isKindOfClass:[StreamFrameViewController class]]) {
+        BureauHearthAnimator *animator = [[BureauHearthAnimator alloc] init];
+        animator.opening = YES;
+        CGRect icon = _bureauOpenFromRect;
+        animator.iconRect = ^CGRect{
+            return icon;
+        };
+        _bureauOpenFromRect = CGRectNull;
+        return animator;
+    }
+    if (operation == UINavigationControllerOperationPop && toVC == self && [fromVC isKindOfClass:[StreamFrameViewController class]]) {
+        BureauHearthAnimator *animator = [[BureauHearthAnimator alloc] init];
+        animator.opening = NO;
+        NSString *uuid = _bureauSessionHostUUID;
+        __weak typeof(self) weakSelf = self;
+        animator.iconRect = ^CGRect{
+            MainFrameViewController *strongSelf = weakSelf;
+            return strongSelf != nil ? [strongSelf bureauIconRectForHostUUID:uuid] : CGRectNull;
+        };
+        return animator;
+    }
+    return nil;
 }
 
 - (BOOL)bureauSessionOpen:(TemporaryHost *)host {
@@ -2031,7 +2452,11 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     // (searching), grey pilot light (not paired), green pilot light (online), fire (session open)
     NSString *status;
     BureauFlameState flame;
-    if (host.state == StateOnline && host.pairState != PairStatePaired) {
+    BOOL closing = [self bureauHostIsClosing:host];
+    if (closing) {
+        status = @"Déconnexion…";
+        flame = BureauFlameOnline;
+    } else if (host.state == StateOnline && host.pairState != PairStatePaired) {
         status = @"Non appairé";
         flame = BureauFlameUnpaired;
     } else if (host.state == StateOnline && [self bureauSessionOpen:host]) {
@@ -2059,7 +2484,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", host.name, status];
 
     NSMutableArray *accessories = [NSMutableArray array];
-    if (host.state == StateUnknown) {
+    if (host.state == StateUnknown || closing) {
         UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
         [spinner startAnimating];
         [accessories addObject:[[UICellAccessoryCustomView alloc] initWithCustomView:spinner placement:UICellAccessoryPlacementTrailing]];
@@ -2129,6 +2554,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         [self hostClicked:host view:anchor];
         return;
     }
+    BureauHaptic(BureauHapticTap);
     // A session opened with other picture settings: the PC keeps its old virtual screen on a
     // resume, so the session is closed and a new one starts with the current settings
     TemporarySettings *now = [[[DataManager alloc] init] getSettings];
@@ -2168,6 +2594,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 }
 
 - (void)bureauOfflineAlert:(TemporaryHost *)host {
+    BureauHaptic(BureauHapticWarning);
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ est hors ligne", host.name]
         message:nil
         preferredStyle:UIAlertControllerStyleAlert];
@@ -2176,6 +2603,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 [WakeOnLanManager wakeHost:host];
             });
+            BureauHaptic(BureauHapticTap);
         }]];
     }
     [alert addAction:[UIAlertAction actionWithTitle:@"Diagnostic complet" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -2225,6 +2653,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 [WakeOnLanManager wakeHost:host];
             });
+            BureauHaptic(BureauHapticTap);
         }]];
     }
     UIMenu *help = [UIMenu menuWithTitle:@"Dépannage" image:[UIImage systemImageNamed:@"stethoscope"] identifier:nil options:0 children:@[
@@ -2313,7 +2742,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         unsigned int result = LiTestClientConnectivity(CONN_TEST_SERVER, 443, ML_PORT_FLAG_ALL);
         dispatch_async(dispatch_get_main_queue(), ^{
-            [busy removeFromSuperview];
+            [MainFrameViewController bureauHideBusy:busy];
             NSString *message;
             if (result == 0) {
                 message = @"Ce réseau ne bloque pas la connexion au PC.";
@@ -2324,6 +2753,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
                 LiStringifyPortFlags(result, "\n", blocked, sizeof(blocked));
                 message = [NSString stringWithFormat:@"Ce réseau bloque certains ports. La connexion directe peut échouer ici ; l'accès à distance (Tailscale) contourne ce blocage.\n\nPorts bloqués :\n%s", blocked];
             }
+            BureauHaptic(result == 0 ? BureauHapticSuccess : BureauHapticWarning);
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Test du réseau" message:message preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:alert animated:YES completion:nil];
@@ -2347,7 +2777,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 + (void)bureauRestartSessionForNewResolution {
     UIView *busy = [self bureauShowBusy:@"Changement d'image…"];
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
-        [busy removeFromSuperview];
+        [MainFrameViewController bureauHideBusy:busy];
         BureauDiagEvent(@"relaunch", @{@"ok": @(answered)});
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRelaunch" object:nil];
     }];
@@ -2669,7 +3099,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         BOOL sent = [reply isEqualToString:@"OK"];
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            [busy removeFromSuperview];
+            [MainFrameViewController bureauHideBusy:busy];
             BureauDiagEvent(@"report", @{@"why": reason ?: @"", @"sent": @(sent), @"issues": @(issues.count)});
             if (silent) {
                 return;
@@ -2882,6 +3312,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     
 #if !TARGET_OS_TV
     self.view.window.tintColor = BureauAccent();
+    self.navigationController.delegate = self;
     // Moonlight Bureau: plain system bar, same look whether the list is scrolled or not (no title
     // folding away), and without the storyboard's night-blue bar tint (the "blue band")
     UINavigationBar* navBar = self.navigationController.navigationBar;
@@ -3285,13 +3716,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 #if !TARGET_OS_TV
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
     UICollectionViewListCell* cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"BureauRow" forIndexPath:indexPath];
-    if (indexPath.section == 1) {
-        [self bureauConfigureRemoteRow:cell];
-    } else if (indexPath.item < (NSInteger)_bureauHostRows.count) {
-        [self bureauConfigureHostRow:cell host:_bureauHostRows[indexPath.item]];
-    } else {
-        [self bureauConfigureAddRow:cell];
-    }
+    [self bureauConfigureCell:cell at:indexPath];
     return cell;
 }
 

@@ -7,6 +7,9 @@
 //
 
 #import "LoadingFrameViewController.h"
+#if !TARGET_OS_TV
+#import "../Utility/BureauPalette.h"
+#endif
 
 @implementation LoadingFrameViewController {
     BOOL presented;
@@ -24,6 +27,23 @@
     [super viewDidLayoutSubviews];
     self.loadingSpinner.center = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
 }
+
+#if !TARGET_OS_TV
+// Accio PC: a veil of the hearth colour, shown only if the wait lasts (no flash for a quick
+// answer) and fading in; it still blocks touches at once
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.view.backgroundColor = [BureauHearth() colorWithAlphaComponent:0.45];
+    self.view.alpha = 0;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [UIView animateWithDuration:0.25 delay:0.3 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+        self.view.alpha = 1;
+    } completion:nil];
+}
+#endif
 
 - (UIViewController*) activeViewController {
     UIViewController *topController = [UIApplication sharedApplication].keyWindow.rootViewController;
