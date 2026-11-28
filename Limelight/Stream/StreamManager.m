@@ -147,6 +147,32 @@
     return TRUE;
 }
 
+// Moonlight Bureau diagnostic: figures of the last second (frame rate, received, lost, latency)
+- (NSDictionary*) bureauDiagStats {
+    video_stats_t stats;
+    if (!_connection || ![_connection getVideoStats:&stats]) {
+        return nil;
+    }
+    float interval = stats.endTime - stats.startTime;
+    if (interval <= 0) {
+        return nil;
+    }
+    NSMutableDictionary* d = [NSMutableDictionary dictionary];
+    d[@"fps"] = @(round(stats.totalFrames / interval * 10) / 10);
+    d[@"rx_fps"] = @(round(stats.receivedFrames / interval * 10) / 10);
+    d[@"drop_pct"] = @(stats.totalFrames > 0 ? round(1000.0 * stats.networkDroppedFrames / stats.totalFrames) / 10 : 0);
+    uint32_t rtt, variance;
+    if (LiGetEstimatedRttInfo(&rtt, &variance)) {
+        d[@"rtt"] = @(rtt);
+        d[@"rtt_var"] = @(variance);
+    }
+    if (stats.framesWithHostProcessingLatency != 0) {
+        d[@"host_ms"] = @(round((float)stats.totalHostProcessingLatency / stats.framesWithHostProcessingLatency) / 10);
+    }
+    d[@"codec"] = [_connection getActiveCodecName] ?: @"";
+    return d;
+}
+
 - (NSString*) getStatsOverlayText {
     video_stats_t stats;
     

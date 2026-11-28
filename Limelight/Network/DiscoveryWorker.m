@@ -12,6 +12,7 @@
 #import "ServerInfoResponse.h"
 #import "HttpRequest.h"
 #import "DataManager.h"
+#import "../Utility/BureauDiag.h"
 
 @implementation DiscoveryWorker {
     TemporaryHost* _host;
@@ -113,8 +114,16 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
                 return;
             }
             
+            NSTimeInterval started = [NSProcessInfo processInfo].systemUptime;
             ServerInfoResponse* serverInfoResp = [self requestInfoAtAddress:address cert:_host.serverCert];
             receivedResponse = [self checkResponse:serverInfoResp];
+            if (BureauDiagEnabled()) {
+                double ms = ([NSProcessInfo processInfo].systemUptime - started) * 1000;
+                BureauDiagStat(receivedResponse ? @"disc_ok_ms" : @"disc_fail_ms", ms);
+                if (receivedResponse && ms > 3000) {
+                    BureauDiagAnomaly(@"disc_slow", [NSString stringWithFormat:@"Recherche du PC lente : %.0f ms pour une réponse.", ms]);
+                }
+            }
             if (receivedResponse) {
                 _host.activeAddress = address;
                 [serverInfoResp populateHost:_host];

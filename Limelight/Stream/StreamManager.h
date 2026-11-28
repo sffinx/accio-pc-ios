@@ -17,4 +17,7 @@
 
 - (NSString*) getStatsOverlayText;
 
+// Moonlight Bureau diagnostic
+- (NSDictionary*) bureauDiagStats;
+
 @end

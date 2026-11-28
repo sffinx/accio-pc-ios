@@ -7,6 +7,7 @@
 //
 
 #import "VideoDecoderRenderer.h"
+#import "../Utility/BureauDiag.h"
 #import "StreamView.h"
 
 #include <libavcodec/avcodec.h>
@@ -542,6 +543,10 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     }
     if (bureauResetPending || bureauFlushNeeded) {
         Log(LOG_I, @"Moonlight Bureau: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
+        BureauDiagEvent(@"vreset", @{@"bg": @(bureauResetPending), @"flush": @(bureauFlushNeeded)});
+        if (bureauFlushNeeded && !bureauResetPending) {
+            BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause hors arrière-plan (couche vidéo recréée).");
+        }
         bureauResetPending = NO;
         [self reinitializeDisplayLayer];
         free(data);
@@ -552,6 +557,7 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     // Check for previous decoder errors before doing anything
     if (displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) {
         Log(LOG_E, @"Display layer rendering failed: %@", displayLayer.error);
+        BureauDiagAnomaly(@"decoder_failed", [NSString stringWithFormat:@"Décodage vidéo en échec : %@", displayLayer.error.localizedDescription ?: @"?"]);
         
         // Recreate the display layer. We are already on the main thread,
         // so this is safe to do right here.

@@ -41,6 +41,10 @@
 + (void)bureauQuitSessionFromShortcut;
 // "Se déconnecter" in a session: closes the PC session, the app stays on the app list
 + (void)bureauCloseSessionOnPC;
+
+// Diagnostic: full report (tests + checks + journal) sent to the PC and shareable
++ (void)bureauRunDiagnosticForHost:(TemporaryHost *)host extra:(NSDictionary *)extra;
++ (void)bureauToggleDiagnosticMode;
 #endif
 
 @end

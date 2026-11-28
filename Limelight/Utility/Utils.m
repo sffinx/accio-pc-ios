@@ -155,3 +155,237 @@ NSString *const deviceName = @"roth";
 }
 
 @end
+
+#pragma mark - Moonlight Bureau diagnostics (BureauDiag.h)
+
+#import "BureauDiag.h"
+#include <fcntl.h>
+#include <netdb.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <errno.h>
+
+static NSString *const BUREAU_DIAG_KEY = @"MoonlightBureauDiagnostic";
+static const NSUInteger BUREAU_DIAG_MAX_EVENTS = 600;
+static BOOL bureauDiagOn;
+static NSTimeInterval bureauDiagStart;
+static NSMutableArray *bureauDiagEvents;
+static NSMutableDictionary *bureauDiagAnomalies;
+static NSMutableDictionary *bureauDiagStats;
+
+static dispatch_queue_t BureauDiagQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("moonlight.bureau.diag", DISPATCH_QUEUE_SERIAL);
+        bureauDiagEvents = [NSMutableArray array];
+        bureauDiagAnomalies = [NSMutableDictionary dictionary];
+        bureauDiagStats = [NSMutableDictionary dictionary];
+    });
+    return queue;
+}
+
+static long long BureauDiagNow(void) {
+    return (long long)(([NSProcessInfo processInfo].systemUptime - bureauDiagStart) * 1000);
+}
+
+BOOL BureauDiagEnabled(void) {
+    return bureauDiagOn;
+}
+
+void BureauDiagReset(void) {
+    dispatch_sync(BureauDiagQueue(), ^{
+        [bureauDiagEvents removeAllObjects];
+        [bureauDiagAnomalies removeAllObjects];
+        [bureauDiagStats removeAllObjects];
+    });
+}
+
+void BureauDiagSetEnabled(BOOL enabled) {
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:BUREAU_DIAG_KEY];
+    BureauDiagReset();
+    bureauDiagOn = enabled;
+    BureauDiagEvent(@"diag", @{@"on": @(enabled)});
+}
+
+void BureauDiagEvent(NSString *code, NSDictionary *data) {
+    if (!bureauDiagOn) {
+        return;
+    }
+    long long t = BureauDiagNow();
+    dispatch_async(BureauDiagQueue(), ^{
+        [bureauDiagEvents addObject:(data.count > 0 ? @[@(t), code, data] : @[@(t), code])];
+        if (bureauDiagEvents.count > BUREAU_DIAG_MAX_EVENTS) {
+            [bureauDiagEvents removeObjectsInRange:NSMakeRange(0, bureauDiagEvents.count - BUREAU_DIAG_MAX_EVENTS)];
+        }
+    });
+}
+
+void BureauDiagAnomaly(NSString *code, NSString *detail) {
+    if (!bureauDiagOn) {
+        return;
+    }
+    long long t = BureauDiagNow();
+    BureauDiagEvent(@"!", @{@"c": code});
+    dispatch_async(BureauDiagQueue(), ^{
+        NSDictionary *old = bureauDiagAnomalies[code];
+        bureauDiagAnomalies[code] = @{@"n": @([old[@"n"] integerValue] + 1), @"d": detail ?: @"", @"t": @(t)};
+    });
+}
+
+void BureauDiagStat(NSString *code, double value) {
+    if (!bureauDiagOn || isnan(value)) {
+        return;
+    }
+    dispatch_async(BureauDiagQueue(), ^{
+        NSArray *old = bureauDiagStats[code];
+        double n = old ? [old[0] doubleValue] : 0;
+        double mn = old ? MIN([old[1] doubleValue], value) : value;
+        double mx = old ? MAX([old[2] doubleValue], value) : value;
+        double avg = old ? ([old[3] doubleValue] * n + value) / (n + 1) : value;
+        bureauDiagStats[code] = @[@(n + 1), @(round(mn * 10) / 10), @(round(mx * 10) / 10), @(round(avg * 10) / 10), @(round(value * 10) / 10)];
+    });
+}
+
+NSDictionary *BureauDiagSnapshot(void) {
+    __block NSDictionary *snapshot;
+    dispatch_sync(BureauDiagQueue(), ^{
+        snapshot = @{@"ev": [bureauDiagEvents copy], @"an": [bureauDiagAnomalies copy], @"st": [bureauDiagStats copy]};
+    });
+    return snapshot;
+}
+
+void BureauDiagInstall(void) {
+    bureauDiagStart = [NSProcessInfo processInfo].systemUptime;
+    BureauDiagQueue();
+    bureauDiagOn = [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_DIAG_KEY];
+    BureauDiagEvent(@"launch", nil);
+#if !TARGET_OS_TV
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    NSDictionary *names = @{
+        UIApplicationDidBecomeActiveNotification: @"active",
+        UIApplicationWillResignActiveNotification: @"inactive",
+        UIApplicationDidEnterBackgroundNotification: @"bg",
+        UIApplicationWillEnterForegroundNotification: @"fg",
+        UIKeyboardDidShowNotification: @"kb_show",
+        UIKeyboardDidHideNotification: @"kb_hide",
+    };
+    for (NSString *name in names) {
+        NSString *code = names[name];
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            BureauDiagEvent(code, nil);
+        }];
+    }
+    [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BureauDiagAnomaly(@"memory", @"iOS a signalé un manque de mémoire.");
+    }];
+    [center addObserverForName:NSProcessInfoThermalStateDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        NSProcessInfoThermalState state = [NSProcessInfo processInfo].thermalState;
+        BureauDiagEvent(@"heat", @{@"s": @(state)});
+        if (state >= NSProcessInfoThermalStateSerious) {
+            BureauDiagAnomaly(@"heat", @"Téléphone très chaud : iOS peut réduire les performances (images perdues, saccades).");
+        }
+    }];
+    [center addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BureauDiagEvent(@"lowpower", @{@"on": @([NSProcessInfo processInfo].lowPowerModeEnabled)});
+    }];
+    [center addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BureauDiagEvent(@"orient", @{@"o": @([UIDevice currentDevice].orientation)});
+    }];
+
+    // Main-thread freezes: every 0.5 s a background timer asks the main thread to answer
+    static dispatch_source_t watch;
+    watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(watch, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC / 2, NSEC_PER_SEC / 20);
+    dispatch_source_set_event_handler(watch, ^{
+        if (!bureauDiagOn) {
+            return;
+        }
+        NSTimeInterval sent = [NSProcessInfo processInfo].systemUptime;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground) {
+                return;
+            }
+            double lag = ([NSProcessInfo processInfo].systemUptime - sent) * 1000;
+            if (lag > 100) {
+                BureauDiagStat(@"main_lag_ms", lag);
+            }
+            if (lag > 500) {
+                BureauDiagAnomaly(@"freeze", [NSString stringWithFormat:@"Interface bloquée %.0f ms (le fil principal ne répondait plus).", lag]);
+            }
+        });
+    });
+    dispatch_resume(watch);
+#endif
+}
+
+NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *payload, double timeoutSeconds) {
+    struct addrinfo hints = {0};
+    struct addrinfo *res = NULL;
+    hints.ai_socktype = SOCK_STREAM;
+    char portString[8];
+    snprintf(portString, sizeof(portString), "%u", port);
+    if (address.length == 0 || getaddrinfo(address.UTF8String, portString, &hints, &res) != 0 || res == NULL) {
+        return nil;
+    }
+    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (fd < 0) {
+        freeaddrinfo(res);
+        return nil;
+    }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    int flags = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    int rc = connect(fd, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+    if (rc != 0 && errno != EINPROGRESS) {
+        close(fd);
+        return nil;
+    }
+    if (rc != 0) {
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(fd, &writable);
+        struct timeval wait = { 3, 0 };
+        int err = 0;
+        socklen_t len = sizeof(err);
+        if (select(fd + 1, NULL, &writable, NULL, &wait) <= 0 ||
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err != 0) {
+            close(fd);
+            return nil;
+        }
+    }
+    fcntl(fd, F_SETFL, flags);
+    struct timeval timeout = { (long)timeoutSeconds, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    const uint8_t *bytes = payload.bytes;
+    size_t sent = 0;
+    while (sent < payload.length) {
+        ssize_t n = send(fd, bytes + sent, payload.length - sent, 0);
+        if (n <= 0) {
+            close(fd);
+            return nil;
+        }
+        sent += (size_t)n;
+    }
+    char line[128];
+    size_t used = 0;
+    BOOL complete = NO;
+    while (used < sizeof(line) - 1) {
+        ssize_t n = recv(fd, line + used, 1, 0);
+        if (n <= 0) {
+            break;
+        }
+        if (line[used] == '\n') {
+            complete = YES;
+            break;
+        }
+        used++;
+    }
+    close(fd);
+    line[used] = 0;
+    return complete ? [NSString stringWithUTF8String:line] : nil;
+}

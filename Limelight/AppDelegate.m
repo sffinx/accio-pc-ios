@@ -10,6 +10,7 @@
 #if !TARGET_OS_TV
 #import "Stream/TailscaleBridge.h"
 #import "MainFrameViewController.h"
+#import "Utility/BureauDiag.h"
 #endif
 
 @implementation AppDelegate
@@ -28,6 +29,7 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
 #if !TARGET_OS_TV
+    BureauDiagInstall();
     // Moonlight Bureau: Tailscale inside the app. The node "iphone-moonlight-bureau" relays the
     // ports of the PC's phone instance (Sunshine Tel, 48984-49010) from 127.0.0.1 to the PC
     // "pc-maison". Its login is kept in Application Support/tailscale.

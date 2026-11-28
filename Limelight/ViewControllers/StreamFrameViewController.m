@@ -15,6 +15,7 @@
 #import "Connection.h"
 #import "Utils.h"
 #import "RelativeTouchHandler.h"
+#import "../Utility/BureauDiag.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -342,6 +343,7 @@ static dispatch_queue_t BureauInputQueue(void) {
     UIView *_bureauDragRing;
     UIView *_bureauKeyRow;          // thin key row above the keyboard (nil accessory when folded)
     UIButton *_bureauKeyRowButton;  // small button above the menu button, unfolds the row
+    NSTimer *_bureauDiagTimer;      // live figures every 5 s while the diagnostic mode is on
 #endif
 }
 
@@ -656,6 +658,8 @@ static dispatch_queue_t BureauInputQueue(void) {
 #if !TARGET_OS_TV
         [_bureauDataTimer invalidate];
         _bureauDataTimer = nil;
+        [_bureauDiagTimer invalidate];
+        _bureauDiagTimer = nil;
         [self bureauStopWheelFling];
         [self bureauFlushDataUsage];
 #endif
@@ -870,6 +874,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 #if !TARGET_OS_TV
         [self bureauSyncCursorSoon];
         [MainFrameViewController bureauUpdateQuitShortcut:YES];
+        [self bureauDiagSessionStarted];
         if ([MainFrameViewController bureauSessionInDataMode]) {
             [self bureauShowToast:@"Mode données : image à 60 i/s, consommation réduite"];
         }
@@ -891,6 +896,10 @@ static dispatch_queue_t BureauInputQueue(void) {
 
 - (void)connectionTerminated:(int)errorCode {
     Log(LOG_I, @"Connection terminated: %d", errorCode);
+    BureauDiagEvent(@"stream_end", @{@"err": @(errorCode)});
+    if (errorCode != 0) {
+        BureauDiagAnomaly(@"stream_cut", [NSString stringWithFormat:@"Connexion coupée par une erreur (code %d).", errorCode]);
+    }
     
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
@@ -998,6 +1007,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 
 - (void) stageFailed:(const char*)stageName withError:(int)errorCode portTestFlags:(int)portTestFlags {
     Log(LOG_I, @"Stage %s failed: %d", stageName, errorCode);
+    BureauDiagAnomaly(@"stage_fail", [NSString stringWithFormat:@"Étape de connexion « %s » échouée (code %d, ports %d).", stageName, errorCode, portTestFlags]);
     
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portTestFlags);
 
@@ -1030,6 +1040,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 
 - (void) launchFailed:(NSString*)message {
     Log(LOG_I, @"Launch failed: %@", message);
+    BureauDiagAnomaly(@"launch_fail", [NSString stringWithFormat:@"Lancement refusé : %@", message]);
     
     dispatch_async(dispatch_get_main_queue(), ^{
         // Allow the display to go to sleep now
@@ -1072,6 +1083,10 @@ static dispatch_queue_t BureauInputQueue(void) {
 
 - (void)connectionStatusUpdate:(int)status {
     Log(LOG_W, @"Connection status update: %d", status);
+    BureauDiagEvent(@"conn", @{@"s": @(status)});
+    if (status == CONN_STATUS_POOR) {
+        BureauDiagAnomaly(@"conn_poor", @"Moonlight signale une connexion de mauvaise qualité.");
+    }
 
     // The stats overlay takes precedence over these warnings
     if (_statsUpdateTimer != nil) {
@@ -1932,6 +1947,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         dataMode.subtitle = @"60 i/s, peu de données : 4G/5G ou connexion faible";
     }
     [viewItems addObject:dataMode];
+    if (BureauDiagEnabled()) {
+        [viewItems addObject:[self bureauAction:@"Envoyer un diagnostic" symbol:@"stethoscope" handler:^{ [weakSelf bureauSendDiagnostic]; }]];
+    }
     BOOL left = [defaults boolForKey:@"MoonlightBureauFabLeft"];
     [viewItems addObject:[self bureauAction:(left ? @"Mettre ce bouton à droite" : @"Mettre ce bouton à gauche")
                                      symbol:(left ? @"arrow.right.to.line" : @"arrow.left.to.line")
@@ -2230,6 +2248,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             return;
         }
         Log(LOG_W, @"Moonlight Bureau: PC clipboard helper unreachable on %@:%u", address, port);
+        BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de coller.");
         dispatch_async(dispatch_get_main_queue(), ^{
             [self bureauOfferTypedPaste:text];
         });
@@ -2271,6 +2290,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (text == nil) {
+                BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de copier.");
                 UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Copie indisponible"
                                                                                message:@"Le PC n'a pas répondu : le service de copier-coller n'y est pas lancé."
                                                                         preferredStyle:UIAlertControllerStyleAlert];
@@ -2324,11 +2344,76 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     }];
 }
 
+#pragma mark Diagnostic
+
+// Start of a session: what was asked, what the screen shows, and a check that the picture
+// fills the view (the black bars of builds 44-54 were a resolution mismatch)
+- (void)bureauDiagSessionStarted {
+    if (!BureauDiagEnabled()) {
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        CGSize area = [self->_streamView getVideoAreaSize];
+        CGSize view = self->_streamView.bounds.size;
+        BureauDiagEvent(@"stream", @{@"w": @(self.streamConfig.width), @"h": @(self.streamConfig.height),
+                                     @"fps": @(self.streamConfig.frameRate), @"kbps": @(self.streamConfig.bitRate),
+                                     @"data": @([MainFrameViewController bureauSessionInDataMode]),
+                                     @"view": @[@(view.width), @(view.height)], @"area": @[@(round(area.width)), @(round(area.height))]});
+        if (area.width > 1 && (fabs(area.width - view.width) > 4 && fabs(area.height - view.height) > 4)) {
+            BureauDiagAnomaly(@"bars", @"L'image ne touche aucun bord de l'écran (taille ou zoom incohérents).");
+        } else if (area.width > 1 && (fabs(area.width - view.width) > 4 || fabs(area.height - view.height) > 4)) {
+            BureauDiagAnomaly(@"bars", [NSString stringWithFormat:@"Bandes noires : flux %d×%d, vue %.0f×%.0f pt (formats différents).",
+                                        self.streamConfig.width, self.streamConfig.height, view.width, view.height]);
+        }
+    });
+    [_bureauDiagTimer invalidate];
+    _bureauDiagTimer = [NSTimer scheduledTimerWithTimeInterval:5 target:self selector:@selector(bureauDiagTick) userInfo:nil repeats:YES];
+}
+
+// Every 5 s: frame rate, losses, latency, with automatic thresholds
+- (void)bureauDiagTick {
+    if (!BureauDiagEnabled()) {
+        return;
+    }
+    NSDictionary *live = [_streamMan bureauDiagStats];
+    if (live == nil) {
+        return;
+    }
+    for (NSString *key in @[@"fps", @"rx_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms"]) {
+        if (live[key] != nil) {
+            BureauDiagStat(key, [live[key] doubleValue]);
+        }
+    }
+    if ([live[@"drop_pct"] doubleValue] > 3) {
+        BureauDiagAnomaly(@"net_drop", [NSString stringWithFormat:@"Images perdues par le réseau : %@ %%.", live[@"drop_pct"]]);
+    }
+    if ([live[@"rtt"] doubleValue] > 150) {
+        BureauDiagAnomaly(@"rtt_high", [NSString stringWithFormat:@"Latence réseau élevée : %@ ms.", live[@"rtt"]]);
+    }
+    if ([live[@"fps"] doubleValue] > 0 && [live[@"fps"] doubleValue] < 20) {
+        BureauDiagAnomaly(@"low_fps", [NSString stringWithFormat:@"Peu d'images reçues : %@ i/s.", live[@"fps"]]);
+    }
+}
+
+// Session menu: report with the live figures of this session
+- (void)bureauSendDiagnostic {
+    NSMutableDictionary *extra = [NSMutableDictionary dictionaryWithDictionary:[_streamMan bureauDiagStats] ?: @{}];
+    extra[@"w"] = @(self.streamConfig.width);
+    extra[@"h"] = @(self.streamConfig.height);
+    extra[@"req_fps"] = @(self.streamConfig.frameRate);
+    extra[@"kbps"] = @(self.streamConfig.bitRate);
+    extra[@"data"] = @([MainFrameViewController bureauSessionInDataMode]);
+    extra[@"zoom"] = @(round(_scrollView.zoomScale * 100) / 100);
+    extra[@"kb"] = @(_bureauKeyInput.isFirstResponder);
+    [MainFrameViewController bureauRunDiagnosticForHost:nil extra:extra];
+}
+
 #pragma mark Data mode
 
 // Changing frame rate or bitrate needs a new connection: the PC session stays open and the
 // app reconnects to it at once (same path as coming back from the background)
 - (void)bureauReconnect {
+    BureauDiagEvent(@"reconnect", nil);
     [MainFrameViewController bureauRequestResume];
     [self returnToMainFrame];
 }

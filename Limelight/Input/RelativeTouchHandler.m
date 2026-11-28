@@ -7,6 +7,7 @@
 //
 
 #import "RelativeTouchHandler.h"
+#import "../Utility/BureauDiag.h"
 
 #include <Limelight.h>
 
@@ -215,6 +216,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
             CFTimeInterval now = CACurrentMediaTime();
             CFTimeInterval dt = MAX(now - lastMoveTime, 1.0 / 240.0);
             if (hypot(dx, dy) > CURSOR_MAX_EVENT_POINTS) {
+                BureauDiagAnomaly(@"touch_spike", [NSString stringWithFormat:@"Saut de doigt ignoré (%.0f pt en un événement).", hypot(dx, dy)]);
                 lastMoveTime = now;
                 return;
             }
@@ -259,6 +261,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
 #if !TARGET_OS_TV
     if (singleLocked && [[event allTouches] count] > [touches count]) {
+        BureauDiagEvent(@"touch_2nd", nil);
         return;
     }
     if ([[event allTouches] count] == [touches count]) {

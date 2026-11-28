@@ -39,10 +39,12 @@
 #import <VideoToolbox/VideoToolbox.h>
 #if !TARGET_OS_TV
 #import <Network/Network.h>
+#include <os/proc.h>
+#import "../Utility/BureauDiag.h"
 #import "HttpResponse.h"
 #import "HttpRequest.h"
 
-static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauSessionDataMode;
+static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauSessionDataMode, BureauPathWifi, BureauPathCell;
 // 0 = automatic (on with mobile data), 1 = on by choice (any network, e.g. weak Wi-Fi),
 // -1 = off by choice (forgotten back on an ordinary Wi-Fi)
 static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice";
@@ -550,6 +552,15 @@ static NSMutableSet* hostList;
         }
 #endif
     }
+#if !TARGET_OS_TV
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Diagnostic complet" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil];
+    }]];
+    [longClickAlert addAction:[UIAlertAction actionWithTitle:(BureauDiagEnabled() ? @"Couper le mode diagnostic" : @"Activer le mode diagnostic")
+                                                       style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
+        [MainFrameViewController bureauToggleDiagnosticMode];
+    }]];
+#endif
     [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Tester le réseau" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         [self showLoadingFrame:^{
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -698,6 +709,8 @@ static NSMutableSet* hostList;
         _streamConfig.bitRate = MIN(_streamConfig.bitRate, [MainFrameViewController bureauDataModeBitrate]);
         Log(LOG_I, @"Moonlight Bureau: data mode, %d FPS, %d kb/s", _streamConfig.frameRate, _streamConfig.bitRate);
     }
+    BureauDiagEvent(@"prepare", @{@"app": app.name ?: @"", @"w": @(_streamConfig.width), @"h": @(_streamConfig.height),
+                                  @"fps": @(_streamConfig.frameRate), @"kbps": @(_streamConfig.bitRate), @"data": @(BureauSessionDataMode)});
 #endif
     _streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
     _streamConfig.playAudioOnPC = streamSettings.playAudioOnPC;
@@ -1201,6 +1214,10 @@ static NSMutableSet* hostList;
     if (![ts isKindOfClass:[NSDictionary class]]) {
         return;
     }
+    if (![ts[@"state"] isEqual:_bureauTailscale[@"state"]] || ![ts[@"forwarding"] isEqual:_bureauTailscale[@"forwarding"]] ||
+        ![ts[@"target"] isEqual:_bureauTailscale[@"target"]]) {
+        BureauDiagEvent(@"ts", @{@"s": ts[@"state"] ?: @"", @"f": ts[@"forwarding"] ?: @NO, @"pc": ts[@"targetName"] ?: @""});
+    }
     _bureauTailscale = ts;
     BOOL forwarding = [ts[@"forwarding"] boolValue];
     NSString *state = ts[@"state"];
@@ -1373,6 +1390,10 @@ static NSMutableSet* hostList;
         nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
             BOOL expensive = nw_path_is_expensive(path);
             BOOL constrained = nw_path_is_constrained(path);
+            BureauPathWifi = nw_path_uses_interface_type(path, nw_interface_type_wifi);
+            BureauPathCell = nw_path_uses_interface_type(path, nw_interface_type_cellular);
+            BureauDiagEvent(@"net", @{@"ok": @(nw_path_get_status(path) == nw_path_status_satisfied), @"exp": @(expensive),
+                                      @"con": @(constrained), @"wifi": @(BureauPathWifi), @"cell": @(BureauPathCell)});
             BOOL wasMobile = BureauPathExpensive || BureauPathConstrained;
             BOOL known = BureauPathKnown;
             BureauPathExpensive = expensive;
@@ -1587,6 +1608,268 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
         [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
     }];
+}
+
+#pragma mark Moonlight Bureau: diagnostic report
+
+// Public addresses are partly hidden (a.b.x.x); local, Tailscale and relay addresses are kept
+static NSString *BureauMaskAddress(NSString *address) {
+    NSString *ip = [Utils addressPortStringToAddress:address] ?: address;
+    if ([ip hasPrefix:@"127."] || [ip hasPrefix:@"100."] || [ip hasPrefix:@"192.168."] || [ip hasPrefix:@"10."] ||
+        [ip hasPrefix:@"172."] || [ip containsString:@":"]) {
+        return address;
+    }
+    NSArray *parts = [ip componentsSeparatedByString:@"."];
+    if (parts.count != 4) {
+        return @"masqué";
+    }
+    return [NSString stringWithFormat:@"%@.%@.x.x:%u", parts[0], parts[1], [Utils addressPortStringToPort:address]];
+}
+
+static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *severity, NSString *detail) {
+    [issues addObject:@{@"c": code, @"s": severity, @"d": detail}];
+}
+
+// Long press on a PC > "Diagnostic complet", or the session menu (extra = live stream figures).
+// Runs active tests, adds automatic checks and the diagnostic journal, sends the compact JSON to
+// the PC (logs\diagnostic-tel\ through the clipboard helper) and offers to share it.
++ (void)bureauRunDiagnosticForHost:(TemporaryHost *)chosen extra:(NSDictionary *)extra {
+    TemporaryHost *host = chosen;
+    if (host == nil) {
+        NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+        for (TemporaryHost *h in [[[DataManager alloc] init] getHosts]) {
+            if ((uuid != nil && [h.uuid isEqualToString:uuid]) || (uuid == nil && h.pairState == PairStatePaired)) {
+                host = h;
+                break;
+            }
+        }
+    }
+    UIView *busy = [self bureauShowBusy:@"Diagnostic en cours…"];
+
+    // Main-thread facts first (UIKit)
+    NSMutableDictionary *report = [NSMutableDictionary dictionary];
+    NSMutableArray *issues = [NSMutableArray array];
+    report[@"v"] = @1;
+    NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
+    iso.timeZone = [NSTimeZone localTimeZone];
+    report[@"t"] = [iso stringFromDate:[NSDate date]];
+    NSDictionary *info = [NSBundle mainBundle].infoDictionary;
+    report[@"app"] = @{@"v": info[@"CFBundleShortVersionString"] ?: @"", @"b": info[@"CFBundleVersion"] ?: @""};
+
+    struct utsname systemInfo;
+    uname(&systemInfo);
+    UIScreen *screen = [UIScreen mainScreen];
+    UIWindow *window = [UIApplication sharedApplication].delegate.window;
+    UIEdgeInsets safe = window.safeAreaInsets;
+    [UIDevice currentDevice].batteryMonitoringEnabled = YES;
+    CGSize full = [DataManager bureauFullScreenSize];
+    report[@"dev"] = @{
+        @"m": [NSString stringWithUTF8String:systemInfo.machine] ?: @"",
+        @"ios": [UIDevice currentDevice].systemVersion ?: @"",
+        @"px": @[@((int)full.width), @((int)full.height)],
+        @"sc": @(screen.scale),
+        @"hz": @(screen.maximumFramesPerSecond),
+        @"safe": @[@(safe.top), @(safe.left), @(safe.bottom), @(safe.right)],
+        @"win": @[@(window.bounds.size.width), @(window.bounds.size.height)],
+        @"lowpow": @([NSProcessInfo processInfo].lowPowerModeEnabled),
+        @"heat": @([NSProcessInfo processInfo].thermalState),
+        @"batt": @((int)([UIDevice currentDevice].batteryLevel * 100)),
+        @"mem_mb": @((long long)(os_proc_available_memory() / (1024 * 1024))),
+    };
+    report[@"net"] = @{@"mob": @([self bureauOnMobileData]), @"exp": @(BureauPathExpensive), @"con": @(BureauPathConstrained),
+                       @"wifi": @(BureauPathWifi), @"cell": @(BureauPathCell)};
+
+    TemporarySettings *settings = [[[DataManager alloc] init] getSettings];
+    int fps = [settings.framerate intValue];
+    report[@"set"] = @{@"w": settings.width ?: @0, @"h": settings.height ?: @0, @"fps": settings.framerate ?: @0,
+                       @"kbps": settings.bitrate ?: @0, @"codec": @(settings.preferredCodec), @"pacing": @(settings.useFramePacing),
+                       @"abs_touch": @(settings.absoluteTouchMode), @"data_choice": @([self bureauDataModeChoice]),
+                       @"data_wanted": @([self bureauDataModeWanted])};
+    if ([settings.width intValue] != (int)full.width || [settings.height intValue] != (int)full.height) {
+        BureauAddIssue(issues, @"res", @"i", [NSString stringWithFormat:@"Définition réglée %@×%@, écran %d×%d : l'image ne remplit pas tout l'écran.", settings.width, settings.height, (int)full.width, (int)full.height]);
+    }
+    if (fps > screen.maximumFramesPerSecond) {
+        BureauAddIssue(issues, @"fps", @"i", [NSString stringWithFormat:@"%d i/s demandées, l'écran n'en affiche que %ld.", fps, (long)screen.maximumFramesPerSecond]);
+    }
+    if ([NSProcessInfo processInfo].lowPowerModeEnabled) {
+        BureauAddIssue(issues, @"lowpow", @"w", @"Mode économie d'énergie actif : iOS limite l'écran à 60 i/s et peut ralentir le décodage.");
+    }
+    if ([NSProcessInfo processInfo].thermalState >= NSProcessInfoThermalStateSerious) {
+        BureauAddIssue(issues, @"heat", @"w", @"Téléphone très chaud : performances réduites par iOS.");
+    }
+    if ([self bureauOnMobileData] && [self bureauDataModeChoice] < 0) {
+        BureauAddIssue(issues, @"data_off", @"i", @"Données mobiles avec le mode données coupé : consommation élevée possible.");
+    }
+
+    // Tailscale (without the login link or the account address)
+    char *raw = MBTailscaleStatus();
+    NSMutableDictionary *ts = [NSMutableDictionary dictionary];
+    if (raw != NULL) {
+        NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:raw length:strlen(raw)] options:0 error:nil];
+        free(raw);
+        if ([parsed isKindOfClass:[NSDictionary class]]) {
+            [ts addEntriesFromDictionary:parsed];
+        }
+    }
+    [ts removeObjectForKey:@"authURL"];
+    [ts removeObjectForKey:@"account"];
+    report[@"ts"] = ts;
+    NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
+    if ([tsState isEqualToString:@"NeedsLogin"]) {
+        BureauAddIssue(issues, @"ts_login", @"e", @"Accès à distance : connexion au compte Tailscale demandée.");
+    } else if ([tsState isEqualToString:@"Running"] && ![ts[@"forwarding"] boolValue]) {
+        BureauAddIssue(issues, @"ts_no_pc", @"e", @"Tailscale connecté, mais aucun PC joignable (PC éteint, Tailscale ou Sunshine arrêté sur le PC).");
+    }
+    if ([ts[@"error"] isKindOfClass:[NSString class]] && [ts[@"error"] length] > 0) {
+        BureauAddIssue(issues, @"ts_err", @"w", [NSString stringWithFormat:@"Tailscale : %@", ts[@"error"]]);
+    }
+
+    NSMutableArray *addresses = [NSMutableArray array];
+    for (NSString *a in @[host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @"", host.ipv6Address ?: @""]) {
+        if (a.length > 0 && ![addresses containsObject:a]) {
+            if ([a hasPrefix:@"127.0.0.1:"]) {
+                [addresses insertObject:a atIndex:0];
+            } else {
+                [addresses addObject:a];
+            }
+        }
+    }
+    NSMutableArray *masked = [NSMutableArray array];
+    for (NSString *a in addresses) {
+        [masked addObject:BureauMaskAddress(a)];
+    }
+    report[@"host"] = @{@"name": host.name ?: @"", @"paired": @(host.pairState == PairStatePaired), @"state": @(host.state),
+                        @"addr": masked, @"apps": @(host.appList.count)};
+    if (host == nil) {
+        BureauAddIssue(issues, @"no_host", @"e", @"Aucun PC enregistré dans l'appli.");
+    } else if (host.pairState != PairStatePaired) {
+        BureauAddIssue(issues, @"unpaired", @"e", @"Ce PC n'est pas appairé avec ce téléphone.");
+    }
+    BOOL hasRelay = [addresses.firstObject hasPrefix:@"127.0.0.1:"];
+    if (!hasRelay && [ts[@"forwarding"] boolValue]) {
+        BureauAddIssue(issues, @"no_relay", @"w", @"Le PC n'a pas l'adresse du relais Tailscale : il ne sera pas joignable hors de chez toi.");
+    }
+    report[@"live"] = extra ?: [NSNull null];
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Each address: 3 serverinfo requests (latency and answer)
+        NSMutableArray *si = [NSMutableArray array];
+        BOOL anyOk = NO;
+        double best = 1e9;
+        for (NSString *address in addresses) {
+            NSMutableArray *times = [NSMutableArray array];
+            BOOL ok = NO;
+            NSInteger status = 0;
+            NSString *game = @"";
+            for (int i = 0; i < 3; i++) {
+                NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
+                HttpManager *hMan = [[HttpManager alloc] initWithAddress:address httpsPort:0 serverCert:host.serverCert];
+                ServerInfoResponse *resp = [[ServerInfoResponse alloc] init];
+                [hMan executeRequestSynchronously:[HttpRequest requestForResponse:resp withUrlRequest:[hMan newServerInfoRequest:true]
+                                                                    fallbackError:401 fallbackRequest:[hMan newHttpServerInfoRequest]]];
+                double ms = round(([NSProcessInfo processInfo].systemUptime - start) * 1000);
+                [times addObject:@(ms)];
+                status = resp.statusCode;
+                if ([resp isStatusOk]) {
+                    ok = YES;
+                    best = MIN(best, ms);
+                    game = [resp getStringTag:@"currentgame"] ?: @"";
+                } else {
+                    break; // an unreachable address costs its timeout once, not three times
+                }
+            }
+            anyOk = anyOk || ok;
+            [si addObject:@{@"a": BureauMaskAddress(address), @"ok": @(ok), @"st": @(status), @"ms": times, @"game": game}];
+        }
+        NSMutableDictionary *tests = [NSMutableDictionary dictionaryWithObject:si forKey:@"si"];
+        if (host != nil && !anyOk) {
+            BureauAddIssue(issues, @"si_fail", @"e", @"Le PC ne répond sur aucune adresse (Sunshine arrêté, PC éteint ou réseau bloqué).");
+        } else if (anyOk && best > 1500) {
+            BureauAddIssue(issues, @"si_slow", @"w", [NSString stringWithFormat:@"Le PC répond lentement (%.0f ms au mieux).", best]);
+        }
+
+        // PC helper (copy-paste, reports)
+        NSString *helperAddress = addresses.count > 0 ? [Utils addressPortStringToAddress:addresses.firstObject] : nil;
+        unsigned short helperPort = addresses.count > 0 ? (unsigned short)([Utils addressPortStringToPort:addresses.firstObject] - 2) : 0;
+        NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
+        NSString *seq = BureauHelperRequest(helperAddress, helperPort, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3);
+        tests[@"helper"] = @{@"ok": @(seq != nil), @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))};
+        if (seq == nil) {
+            BureauAddIssue(issues, @"helper", @"w", @"Service copier-coller du PC injoignable : collage d'un coup, copie vers l'iPhone et envoi de ce rapport impossibles.");
+        }
+        report[@"tests"] = tests;
+
+        // Journal (when the diagnostic mode is on) and its anomalies
+        NSDictionary *snapshot = BureauDiagSnapshot();
+        report[@"diag"] = @{@"on": @(BureauDiagEnabled()), @"an": snapshot[@"an"], @"st": snapshot[@"st"], @"ev": snapshot[@"ev"]};
+        NSDictionary *anomalies = snapshot[@"an"];
+        for (NSString *code in anomalies) {
+            BureauAddIssue(issues, [@"an_" stringByAppendingString:code], @"w",
+                           [NSString stringWithFormat:@"%@ (%@ fois)", anomalies[code][@"d"], anomalies[code][@"n"]]);
+        }
+        if (!BureauDiagEnabled()) {
+            BureauAddIssue(issues, @"diag_off", @"i", @"Mode diagnostic coupé : pas de journal des événements passés.");
+        }
+        [issues sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            NSArray *order = @[@"e", @"w", @"i"];
+            return [@([order indexOfObject:a[@"s"]]) compare:@([order indexOfObject:b[@"s"]])];
+        }];
+        report[@"issues"] = issues;
+
+        NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil] ?: [NSData data];
+        NSMutableData *payload = [[[NSString stringWithFormat:@"MBDIAG1 %lu\n", (unsigned long)json.length] dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+        [payload appendData:json];
+        NSString *reply = seq != nil ? BureauHelperRequest(helperAddress, helperPort, payload, 10) : nil;
+        BOOL sent = [reply isEqualToString:@"OK"];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [busy removeFromSuperview];
+            NSUInteger errors = 0, warnings = 0;
+            NSMutableString *lines = [NSMutableString string];
+            for (NSDictionary *issue in issues) {
+                if ([issue[@"s"] isEqualToString:@"e"]) {
+                    errors++;
+                } else if ([issue[@"s"] isEqualToString:@"w"]) {
+                    warnings++;
+                }
+                if (lines.length < 600 && ![issue[@"s"] isEqualToString:@"i"]) {
+                    [lines appendFormat:@"\n• %@", issue[@"d"]];
+                }
+            }
+            NSString *summary = (errors + warnings == 0) ? @"Aucun problème détecté." :
+                [NSString stringWithFormat:@"%lu erreur(s), %lu alerte(s) :%@", (unsigned long)errors, (unsigned long)warnings, lines];
+            NSString *where = sent ? @"\n\nRapport envoyé au PC." : @"\n\nRapport non envoyé au PC : partage-le si besoin.";
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Diagnostic"
+                                                                           message:[summary stringByAppendingString:where]
+                                                                    preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Partager le rapport" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                NSDateFormatter *stamp = [[NSDateFormatter alloc] init];
+                stamp.dateFormat = @"yyyyMMdd-HHmmss";
+                NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
+                               [NSString stringWithFormat:@"diagnostic-moonlight-bureau-%@.json", [stamp stringFromDate:[NSDate date]]]];
+                [json writeToURL:file atomically:YES];
+                UIViewController *top = [self bureauTopViewController];
+                UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
+                share.popoverPresentationController.sourceView = top.view;
+                share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1, 1);
+                [top presentViewController:share animated:YES completion:nil];
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+        });
+    });
+}
+
+// Long press on a PC: switch the journal on or off, with what it records
++ (void)bureauToggleDiagnosticMode {
+    BOOL on = !BureauDiagEnabled();
+    BureauDiagSetEnabled(on);
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:(on ? @"Mode diagnostic activé" : @"Mode diagnostic coupé")
+        message:(on ? @"L'appli note les événements utiles au dépannage : connexion, réseau, image, gestes, blocages. Jamais le texte tapé ni le presse-papiers. Tout reste sur le téléphone jusqu'à l'envoi d'un rapport (appui long sur le PC > Diagnostic complet)."
+                    : @"Le journal est effacé et plus rien n'est noté.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark Moonlight Bureau: direct launch and resume
@@ -2025,6 +2308,16 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     hostScrollView.alwaysBounceHorizontal = NO;
     hostScrollView.alwaysBounceVertical = NO;
     hostScrollView.showsVerticalScrollIndicator = NO;
+    // Automatic check: every card inside the scrollable area (the rotation bug of build 52)
+    CGRect content = CGRectMake(0, 0, hostScrollView.contentSize.width, hostScrollView.contentSize.height);
+    for (UIView *card in cards) {
+        if (!CGRectContainsRect(CGRectInset(content, -1, -1), card.frame)) {
+            BureauDiagAnomaly(@"ui_cards", [NSString stringWithFormat:@"Carte de PC hors de la zone visible (carte %@, zone %@).",
+                                            NSStringFromCGRect(card.frame), NSStringFromCGRect(content)]);
+            break;
+        }
+    }
+    BureauDiagEvent(@"cards", @{@"n": @(cards.count), @"w": @(area.width), @"h": @(area.height)});
 }
 
 // App tiles: as many columns as fit (3 in portrait), poster ratio 3:4, even margins
