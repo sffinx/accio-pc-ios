@@ -46,6 +46,11 @@ var (
 	account    string
 	forwarding bool
 	loggedOut  bool
+	// Path to the PC: direct (peer to peer) or through a Tailscale relay (DERP), bytes exchanged
+	pathDirect bool
+	pathRelay  string
+	pathRx     int64
+	pathTx     int64
 	lastError  string
 	logLines   []string
 )
@@ -96,6 +101,10 @@ func MBTailscaleStatus() *C.char {
 		"targetName": targetName,
 		"account":    account,
 		"forwarding": forwarding,
+		"direct":     pathDirect,
+		"relay":      pathRelay,
+		"rx":         pathRx,
+		"tx":         pathTx,
 		"error":      lastError,
 		"log":        logLines,
 	})
@@ -325,6 +334,16 @@ func run(dir string, hostname string, _ int, _ int) {
 		}
 
 		mu.Lock()
+		pathDirect, pathRelay, pathRx, pathTx = false, "", 0, 0
+		for _, p := range st.Peer {
+			for _, a := range p.TailscaleIPs {
+				if targetIP != "" && a.String() == targetIP {
+					pathDirect = p.CurAddr != ""
+					pathRelay = p.Relay
+					pathRx, pathTx = p.RxBytes, p.TxBytes
+				}
+			}
+		}
 		ready := st.BackendState == "Running" && targetIP != ""
 		justReady := ready && !forwarding
 		forwarding = ready

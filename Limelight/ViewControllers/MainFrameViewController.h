@@ -44,6 +44,7 @@
 
 // Diagnostic: full report (tests + checks + journal) sent to the PC and shareable
 + (void)bureauRunDiagnosticForHost:(TemporaryHost *)host extra:(NSDictionary *)extra;
++ (void)bureauRunDiagnosticForHost:(TemporaryHost *)host extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason;
 + (void)bureauToggleDiagnosticMode;
 // Image mode change: closes the PC session and starts a new one (new resolution)
 + (void)bureauRestartSessionForNewResolution;

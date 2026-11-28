@@ -1538,6 +1538,9 @@ static NSMutableSet* hostList;
     if (![ts isKindOfClass:[NSDictionary class]]) {
         return;
     }
+    if (ts[@"direct"] != nil && ![ts[@"direct"] isEqual:_bureauTailscale[@"direct"]]) {
+        BureauDiagEvent(@"ts_path", @{@"direct": ts[@"direct"], @"relay": ts[@"relay"] ?: @""});
+    }
     if (![ts[@"state"] isEqual:_bureauTailscale[@"state"]] || ![ts[@"forwarding"] isEqual:_bureauTailscale[@"forwarding"]] ||
         ![ts[@"target"] isEqual:_bureauTailscale[@"target"]]) {
         BureauDiagEvent(@"ts", @{@"s": ts[@"state"] ?: @"", @"f": ts[@"forwarding"] ?: @NO, @"pc": ts[@"targetName"] ?: @""});
@@ -1732,6 +1735,7 @@ static NSMutableSet* hostList;
             }
         });
         nw_path_monitor_start(monitor);
+        [MainFrameViewController bureauWatchAnomalies];
     });
 }
 
@@ -2363,6 +2367,17 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
                                            NSStringFromCGRect(f), cv.bounds.size.width, safe.left, safe.right]);
         }
     }
+    UINavigationBar *bar = self.navigationController.navigationBar;
+    if (!self.navigationController.navigationBarHidden && bar.window != nil && cv.contentOffset.y <= -cv.adjustedContentInset.top + 1) {
+        CGFloat barBottom = CGRectGetMaxY([bar convertRect:bar.bounds toView:self.view.window]);
+        for (UICollectionViewCell *cell in cv.visibleCells) {
+            CGRect f = [cell convertRect:cell.bounds toView:self.view.window];
+            if (f.origin.y < barBottom - 1) {
+                BureauDiagAnomaly(@"ui_overlap", [NSString stringWithFormat:@"Ligne sous la barre du haut : ligne à y=%.0f, barre jusqu'à y=%.0f.", f.origin.y, barBottom]);
+                break;
+            }
+        }
+    }
     BureauDiagEvent(@"list", @{@"n": @(cv.visibleCells.count), @"pcs": @(_bureauHostRows.count), @"w": @(round(cv.bounds.size.width)), @"f": frames});
 }
 
@@ -2418,6 +2433,31 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 // Runs active tests, adds automatic checks and the diagnostic journal, sends the compact JSON to
 // the PC (logs\diagnostic-tel\ through the clipboard helper) and offers to share it.
 + (void)bureauRunDiagnosticForHost:(TemporaryHost *)chosen extra:(NSDictionary *)extra {
+    [self bureauRunDiagnosticForHost:chosen extra:extra silent:NO reason:@"manuel"];
+}
+
+// Diagnostic mode on: an anomaly sends a report by itself, 8 s later (the events that follow
+// are included), at most one every 2 minutes, without any window
++ (void)bureauWatchAnomalies {
+    static BOOL pending = NO;
+    static NSDate *last = nil;
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"MoonlightBureauDiagAnomaly" object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+        if (!BureauDiagEnabled() || pending || (last != nil && [last timeIntervalSinceNow] > -120)) {
+            return;
+        }
+        pending = YES;
+        NSString *code = note.userInfo[@"c"] ?: @"?";
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            pending = NO;
+            last = [NSDate date];
+            [self bureauRunDiagnosticForHost:nil extra:[StreamFrameViewController bureauCurrentLiveFigures]
+                                      silent:YES reason:[@"auto:" stringByAppendingString:code]];
+        });
+    }];
+}
+
++ (void)bureauRunDiagnosticForHost:(TemporaryHost *)chosen extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason {
     TemporaryHost *host = chosen;
     if (host == nil) {
         NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
@@ -2428,12 +2468,21 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             }
         }
     }
-    UIView *busy = [self bureauShowBusy:@"Diagnostic en cours…"];
+    UIView *busy = silent ? nil : [self bureauShowBusy:@"Diagnostic en cours…"];
 
     // Main-thread facts first (UIKit)
     NSMutableDictionary *report = [NSMutableDictionary dictionary];
     NSMutableArray *issues = [NSMutableArray array];
     report[@"v"] = @1;
+    report[@"why"] = reason ?: @"";
+    NSISO8601DateFormatter *isoMs = [[NSISO8601DateFormatter alloc] init];
+    isoMs.formatOptions |= NSISO8601DateFormatWithFractionalSeconds;
+    isoMs.timeZone = [NSTimeZone localTimeZone];
+    report[@"t0"] = [isoMs stringFromDate:BureauDiagLaunchDate() ?: [NSDate date]];
+    NSDictionary *previous = BureauDiagPrevious();
+    if (previous != nil) {
+        report[@"prev"] = previous;
+    }
     NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
     iso.timeZone = [NSTimeZone localTimeZone];
     report[@"t"] = [iso stringFromDate:[NSDate date]];
@@ -2479,6 +2528,9 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     if (fps > screen.maximumFramesPerSecond) {
         BureauAddIssue(issues, @"fps", @"i", [NSString stringWithFormat:@"%d i/s demandées, l'écran n'en affiche que %ld.", fps, (long)screen.maximumFramesPerSecond]);
     }
+    if ([previous[@"crashed"] boolValue]) {
+        BureauAddIssue(issues, @"crash_prev", @"e", @"Fermeture brutale à la dernière utilisation : voir prev (journal de cette utilisation).");
+    }
     if ([NSProcessInfo processInfo].lowPowerModeEnabled) {
         BureauAddIssue(issues, @"lowpow", @"w", @"Mode économie d'énergie actif : iOS limite l'écran à 60 i/s et peut ralentir le décodage.");
     }
@@ -2507,6 +2559,9 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         BureauAddIssue(issues, @"ts_login", @"e", @"Accès à distance : connexion au compte Tailscale demandée.");
     } else if ([tsState isEqualToString:@"Running"] && ![ts[@"forwarding"] boolValue]) {
         BureauAddIssue(issues, @"ts_no_pc", @"e", @"Tailscale connecté, mais aucun PC joignable (PC éteint, Tailscale ou Sunshine arrêté sur le PC).");
+    }
+    if ([ts[@"forwarding"] boolValue] && ts[@"direct"] != nil && ![ts[@"direct"] boolValue] && [ts[@"tx"] longLongValue] > 0) {
+        BureauAddIssue(issues, @"ts_relay", @"w", [NSString stringWithFormat:@"Liaison Tailscale par relais (%@), pas en direct : débit limité.", ts[@"relay"] ?: @"?"]);
     }
     if ([ts[@"error"] isKindOfClass:[NSString class]] && [ts[@"error"] length] > 0) {
         BureauAddIssue(issues, @"ts_err", @"w", [NSString stringWithFormat:@"Tailscale : %@", ts[@"error"]]);
@@ -2613,6 +2668,10 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 
         dispatch_async(dispatch_get_main_queue(), ^{
             [busy removeFromSuperview];
+            BureauDiagEvent(@"report", @{@"why": reason ?: @"", @"sent": @(sent), @"issues": @(issues.count)});
+            if (silent) {
+                return;
+            }
             NSUInteger errors = 0, warnings = 0;
             NSMutableString *lines = [NSMutableString string];
             for (NSDictionary *issue in issues) {

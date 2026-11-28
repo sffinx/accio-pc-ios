@@ -29,6 +29,15 @@ void BureauDiagStat(NSString *code, double value);
 NSDictionary *BureauDiagSnapshot(void);
 void BureauDiagReset(void);
 
+// Wall-clock time of the launch: event times (ms) are relative to it, so the PC can line them
+// up with its own logs
+NSDate *BureauDiagLaunchDate(void);
+// Journal of the previous run, kept on disk ({crashed, snap}); crashed = the app ended while in
+// front (crash or forced stop). nil if there is none.
+NSDictionary *BureauDiagPrevious(void);
+// Writes the current journal to disk (done by itself every 30 s and when leaving the screen)
+void BureauDiagPersist(void);
+
 // One request line to the PC helper (Presse-Papiers-Tel.ps1), first reply line back; nil if the
 // PC did not answer. Background thread only.
 NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *payload, double timeoutSeconds);

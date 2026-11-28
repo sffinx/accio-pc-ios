@@ -173,6 +173,34 @@ static NSTimeInterval bureauDiagStart;
 static NSMutableArray *bureauDiagEvents;
 static NSMutableDictionary *bureauDiagAnomalies;
 static NSMutableDictionary *bureauDiagStats;
+static NSDate *bureauDiagLaunchDate;
+static NSDictionary *bureauDiagPrevious;
+static BOOL bureauDiagKeyboardShown;
+
+static NSString *BureauDiagDir(void) {
+    NSURL *support = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString *dir = [support.path stringByAppendingPathComponent:@"bureau-diag"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+// Present while the app is in front: still there at the next launch = the app ended abruptly
+static void BureauDiagSetRunningFlag(BOOL running) {
+    NSString *flag = [BureauDiagDir() stringByAppendingPathComponent:@"en-cours"];
+    if (running) {
+        [[NSFileManager defaultManager] createFileAtPath:flag contents:nil attributes:nil];
+    } else {
+        [[NSFileManager defaultManager] removeItemAtPath:flag error:nil];
+    }
+}
+
+NSDate *BureauDiagLaunchDate(void) {
+    return bureauDiagLaunchDate;
+}
+
+NSDictionary *BureauDiagPrevious(void) {
+    return bureauDiagPrevious;
+}
 
 static dispatch_queue_t BureauDiagQueue(void) {
     static dispatch_queue_t queue;
@@ -236,6 +264,9 @@ void BureauDiagAnomaly(NSString *code, NSString *detail) {
         NSDictionary *old = bureauDiagAnomalies[code];
         bureauDiagAnomalies[code] = @{@"n": @([old[@"n"] integerValue] + 1), @"d": detail ?: @"", @"t": @(t)};
     });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDiagAnomaly" object:nil userInfo:@{@"c": code}];
+    });
 }
 
 void BureauDiagStat(NSString *code, double value) {
@@ -252,6 +283,19 @@ void BureauDiagStat(NSString *code, double value) {
     });
 }
 
+void BureauDiagPersist(void) {
+    if (!bureauDiagOn) {
+        return;
+    }
+    NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
+    iso.formatOptions |= NSISO8601DateFormatWithFractionalSeconds;
+    NSMutableDictionary *snap = [BureauDiagSnapshot() mutableCopy];
+    snap[@"t0"] = [iso stringFromDate:bureauDiagLaunchDate ?: [NSDate date]];
+    snap[@"saved"] = [iso stringFromDate:[NSDate date]];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:snap options:0 error:nil];
+    [data writeToFile:[BureauDiagDir() stringByAppendingPathComponent:@"precedent.json"] atomically:YES];
+}
+
 NSDictionary *BureauDiagSnapshot(void) {
     __block NSDictionary *snapshot;
     dispatch_sync(BureauDiagQueue(), ^{
@@ -262,9 +306,22 @@ NSDictionary *BureauDiagSnapshot(void) {
 
 void BureauDiagInstall(void) {
     bureauDiagStart = [NSProcessInfo processInfo].systemUptime;
+    bureauDiagLaunchDate = [NSDate date];
     BureauDiagQueue();
     bureauDiagOn = [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_DIAG_KEY];
+    // Previous run: its journal, and whether it ended abruptly while in front
+    NSString *dir = BureauDiagDir();
+    BOOL crashed = [[NSFileManager defaultManager] fileExistsAtPath:[dir stringByAppendingPathComponent:@"en-cours"]];
+    NSData *previous = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"precedent.json"]];
+    NSDictionary *snap = previous != nil ? [NSJSONSerialization JSONObjectWithData:previous options:0 error:nil] : nil;
+    if (crashed || [snap isKindOfClass:[NSDictionary class]]) {
+        bureauDiagPrevious = @{@"crashed": @(crashed), @"snap": [snap isKindOfClass:[NSDictionary class]] ? snap : [NSNull null]};
+    }
+    BureauDiagSetRunningFlag(YES);
     BureauDiagEvent(@"launch", nil);
+    if (crashed) {
+        BureauDiagAnomaly(@"crash_prev", @"L'appli s'est fermée brutalement à la dernière utilisation (plantage ou arrêt forcé). Son journal est joint au rapport.");
+    }
 #if !TARGET_OS_TV
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     NSDictionary *names = @{
@@ -272,8 +329,6 @@ void BureauDiagInstall(void) {
         UIApplicationWillResignActiveNotification: @"inactive",
         UIApplicationDidEnterBackgroundNotification: @"bg",
         UIApplicationWillEnterForegroundNotification: @"fg",
-        UIKeyboardDidShowNotification: @"kb_show",
-        UIKeyboardDidHideNotification: @"kb_hide",
     };
     for (NSString *name in names) {
         NSString *code = names[name];
@@ -281,6 +336,30 @@ void BureauDiagInstall(void) {
             BureauDiagEvent(code, nil);
         }];
     }
+    [center addObserverForName:UIKeyboardDidShowNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (!bureauDiagKeyboardShown) {
+            bureauDiagKeyboardShown = YES;
+            BureauDiagEvent(@"kb_show", nil);
+        }
+    }];
+    [center addObserverForName:UIKeyboardDidHideNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (bureauDiagKeyboardShown) {
+            bureauDiagKeyboardShown = NO;
+            BureauDiagEvent(@"kb_hide", nil);
+        }
+    }];
+    // Running flag and journal on disk follow the app in and out of the screen
+    [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BureauDiagSetRunningFlag(NO);
+        BureauDiagPersist();
+    }];
+    [center addObserverForName:UIApplicationWillTerminateNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BureauDiagSetRunningFlag(NO);
+        BureauDiagPersist();
+    }];
+    [center addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BureauDiagSetRunningFlag(YES);
+    }];
     [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         BureauDiagAnomaly(@"memory", @"iOS a signalé un manque de mémoire.");
     }];
@@ -302,9 +381,13 @@ void BureauDiagInstall(void) {
     static dispatch_source_t watch;
     watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
     dispatch_source_set_timer(watch, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC / 2, NSEC_PER_SEC / 20);
+    static int ticks = 0;
     dispatch_source_set_event_handler(watch, ^{
         if (!bureauDiagOn) {
             return;
+        }
+        if (++ticks % 60 == 0) {
+            BureauDiagPersist();
         }
         NSTimeInterval sent = [NSProcessInfo processInfo].systemUptime;
         dispatch_async(dispatch_get_main_queue(), ^{

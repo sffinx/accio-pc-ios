@@ -268,6 +268,9 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     return result;
 }
 
+// The stream screen on display, for the reports sent by themselves (live figures)
+static __weak StreamFrameViewController *BureauActiveStream;
+
 // Liquid Glass on iOS 26+, dark material before
 static UIVisualEffect *BureauGlass(void) {
     if (@available(iOS 26.0, *)) {
@@ -352,6 +355,8 @@ static dispatch_queue_t BureauInputQueue(void) {
     UIView *_bureauKeyRow;          // thin key row above the keyboard (nil accessory when folded)
     UIButton *_bureauKeyRowButton;  // small button above the menu button, unfolds the row
     NSTimer *_bureauDiagTimer;      // live figures every 5 s while the diagnostic mode is on
+    NSTimeInterval _bureauStreamStart; // uptime when this screen was created (connection timings)
+    BOOL _bureauFirstFrameSeen;
 #endif
 }
 
@@ -392,6 +397,10 @@ static dispatch_queue_t BureauInputQueue(void) {
     [UIApplication sharedApplication].idleTimerDisabled = YES;
     
     _settings = [[[DataManager alloc] init] getSettings];
+#if !TARGET_OS_TV
+    _bureauStreamStart = [NSProcessInfo processInfo].systemUptime;
+    BureauActiveStream = self;
+#endif
     
     _stageLabel = [[UILabel alloc] init];
     [_stageLabel setUserInteractionEnabled:NO];
@@ -874,6 +883,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 
 - (void) connectionStarted {
     Log(LOG_I, @"Connection started");
+    BureauDiagEvent(@"connected", @{@"ms": @([self bureauSinceStart])});
     dispatch_async(dispatch_get_main_queue(), ^{
         // Leave the spinner spinning until it's obscured by
         // the first frame of video.
@@ -999,6 +1009,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 
 - (void) stageStarting:(const char*)stageName {
     Log(LOG_I, @"Starting %s", stageName);
+    BureauDiagEvent(@"stage", @{@"n": [NSString stringWithUTF8String:stageName] ?: @"", @"ms": @([self bureauSinceStart])});
     dispatch_async(dispatch_get_main_queue(), ^{
 #if TARGET_OS_TV
         NSString* lowerCase = [NSString stringWithFormat:@"%s in progress...", stageName];
@@ -1011,6 +1022,11 @@ static dispatch_queue_t BureauInputQueue(void) {
 }
 
 - (void) stageComplete:(const char*)stageName {
+    BureauDiagEvent(@"stage_ok", @{@"n": [NSString stringWithUTF8String:stageName] ?: @"", @"ms": @([self bureauSinceStart])});
+}
+
+- (long long)bureauSinceStart {
+    return _bureauStreamStart > 0 ? (long long)(([NSProcessInfo processInfo].systemUptime - _bureauStreamStart) * 1000) : -1;
 }
 
 - (void) stageFailed:(const char*)stageName withError:(int)errorCode portTestFlags:(int)portTestFlags {
@@ -1156,6 +1172,15 @@ static dispatch_queue_t BureauInputQueue(void) {
 }
 
 - (void) videoContentShown {
+    if (!_bureauFirstFrameSeen) {
+        _bureauFirstFrameSeen = YES;
+        long long ms = [self bureauSinceStart];
+        BureauDiagEvent(@"first_frame", @{@"ms": @(ms)});
+        BureauDiagStat(@"first_frame_ms", ms);
+        if (ms > 8000) {
+            BureauDiagAnomaly(@"slow_start", [NSString stringWithFormat:@"Première image après %.1f s.", ms / 1000.0]);
+        }
+    }
     [_spinner stopAnimating];
     [self.view setBackgroundColor:[UIColor blackColor]];
 }
@@ -2415,6 +2440,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     if (!BureauDiagEnabled()) {
         return;
     }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self bureauCheckOverlays];
+    });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         CGSize area = [self->_streamView getVideoAreaSize];
         CGSize view = self->_streamView.bounds.size;
@@ -2457,8 +2485,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     }
 }
 
-// Session menu: report with the live figures of this session
-- (void)bureauSendDiagnostic {
++ (NSDictionary *)bureauCurrentLiveFigures {
+    StreamFrameViewController *stream = BureauActiveStream;
+    return stream != nil ? [stream bureauLiveFigures] : nil;
+}
+
+- (NSDictionary *)bureauLiveFigures {
     NSMutableDictionary *extra = [NSMutableDictionary dictionaryWithDictionary:[_streamMan bureauDiagStats] ?: @{}];
     extra[@"w"] = @(self.streamConfig.width);
     extra[@"h"] = @(self.streamConfig.height);
@@ -2467,7 +2499,30 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     extra[@"data"] = @([MainFrameViewController bureauSessionInDataMode]);
     extra[@"zoom"] = @(round(_scrollView.zoomScale * 100) / 100);
     extra[@"kb"] = @(_bureauKeyInput.isFirstResponder);
-    [MainFrameViewController bureauRunDiagnosticForHost:nil extra:extra];
+    extra[@"since_ms"] = @([self bureauSinceStart]);
+    CGRect area = _scrollView.frame;
+    extra[@"area"] = @[@(round(area.origin.x)), @(round(area.origin.y)), @(round(area.size.width)), @(round(area.size.height))];
+    CGRect fab = _bureauFab.frame;
+    extra[@"fab"] = @[@(round(fab.origin.x)), @(round(fab.origin.y)), @(round(fab.size.width)), @(round(fab.size.height)), @(round(_bureauFab.alpha * 100) / 100)];
+    return extra;
+}
+
+// Automatic check: the menu button stays inside the safe area (never under the Dynamic Island,
+// the corners or the home bar)
+- (void)bureauCheckOverlays {
+    if (!BureauDiagEnabled() || _bureauFab == nil || _bureauFab.superview == nil) {
+        return;
+    }
+    CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+    if (!CGRectContainsRect(CGRectInset(safe, -1, -1), _bureauFab.frame)) {
+        BureauDiagAnomaly(@"ui_fab", [NSString stringWithFormat:@"Bouton rond hors de la zone sûre : %@ (zone %@).",
+                                      NSStringFromCGRect(_bureauFab.frame), NSStringFromCGRect(safe)]);
+    }
+}
+
+// Session menu: report with the live figures of this session
+- (void)bureauSendDiagnostic {
+    [MainFrameViewController bureauRunDiagnosticForHost:nil extra:[self bureauLiveFigures]];
 }
 
 #pragma mark Image mode

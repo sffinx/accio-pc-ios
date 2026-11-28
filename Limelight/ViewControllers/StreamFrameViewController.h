@@ -23,4 +23,9 @@
 
 -(void)updatePreferredDisplayMode:(BOOL)streamActive;
 
+#if !TARGET_OS_TV
+// Moonlight Bureau diagnostic: figures of the session on display (nil when none)
++ (NSDictionary *)bureauCurrentLiveFigures;
+#endif
+
 @end
