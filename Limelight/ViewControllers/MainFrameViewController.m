@@ -1763,8 +1763,12 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
                        @"kbps": settings.bitrate ?: @0, @"codec": @(settings.preferredCodec), @"pacing": @(settings.useFramePacing),
                        @"abs_touch": @(settings.absoluteTouchMode), @"data_choice": @([self bureauDataModeChoice]),
                        @"data_wanted": @([self bureauDataModeWanted])};
-    if ([settings.width intValue] != (int)full.width || [settings.height intValue] != (int)full.height) {
-        BureauAddIssue(issues, @"res", @"i", [NSString stringWithFormat:@"Définition réglée %@×%@, écran %d×%d : l'image ne remplit pas tout l'écran.", settings.width, settings.height, (int)full.width, (int)full.height]);
+    CGSize safeSize = [DataManager bureauSafeAreaSize];
+    BOOL fullMode = [settings.width intValue] == (int)full.width && [settings.height intValue] == (int)full.height;
+    BOOL safeMode = [settings.width intValue] == (int)safeSize.width && [settings.height intValue] == (int)safeSize.height;
+    if (!fullMode && !safeMode) {
+        BureauAddIssue(issues, @"res", @"i", [NSString stringWithFormat:@"Définition réglée à la main %@×%@ (écran entier %d×%d, bords visibles %d×%d) : bandes ou flou possibles.",
+                                              settings.width, settings.height, (int)full.width, (int)full.height, (int)safeSize.width, (int)safeSize.height]);
     }
     if (fps > screen.maximumFramesPerSecond) {
         BureauAddIssue(issues, @"fps", @"i", [NSString stringWithFormat:@"%d i/s demandées, l'écran n'en affiche que %ld.", fps, (long)screen.maximumFramesPerSecond]);
@@ -2331,7 +2335,11 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 
 - (void)updateHosts {
     Log(LOG_I, @"Updating hosts...");
-    [[hostScrollView subviews] makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    for (UIView* v in [hostScrollView.subviews copy]) {
+        if ([v isKindOfClass:[UIComputerView class]]) {
+            [v removeFromSuperview];
+        }
+    }
     UIComputerView* addComp = [[UIComputerView alloc] initForAddWithCallback:self];
     UIComputerView* compView;
     float prevEdge = -1;
@@ -2373,7 +2381,16 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 // Moonlight Bureau: PC cards in a centered grid that fits the width (2 per row on a phone
 // in portrait, more in landscape); centered vertically when they fit, scrolls otherwise.
 - (void)bureauLayoutHostCards {
-    NSArray<UIView*>* cards = hostScrollView.subviews;
+    // Only the PC cards: iOS 26+ adds its own full-size views inside every scroll view (scroll
+    // edge effect). Taken for a card, one of them made a single 785 pt column: cards 800 pt
+    // apart, far below the screen in landscape, low in portrait (builds 30-58, found by the
+    // diagnostic report of 2026-11-28 13:50)
+    NSMutableArray<UIView*>* cards = [NSMutableArray array];
+    for (UIView* v in hostScrollView.subviews) {
+        if ([v isKindOfClass:[UIComputerView class]]) {
+            [cards addObject:v];
+        }
+    }
     CGSize area = hostScrollView.bounds.size;
     if (cards.count == 0 || area.width < 1) {
         return;
@@ -2420,7 +2437,10 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 }
 
 - (UIEdgeInsets)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout insetForSectionAtIndex:(NSInteger)section {
-    return UIEdgeInsetsMake(16, 16, 16, 16);
+    // A vertical collection view does not add the side safe area by itself: tiles went under the
+    // Dynamic Island and the rounded corner in landscape
+    UIEdgeInsets safe = collectionView.safeAreaInsets;
+    return UIEdgeInsetsMake(16, 16 + safe.left, 16, 16 + safe.right);
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {

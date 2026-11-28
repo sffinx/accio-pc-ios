@@ -2366,11 +2366,13 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                                      @"fps": @(self.streamConfig.frameRate), @"kbps": @(self.streamConfig.bitRate),
                                      @"data": @([MainFrameViewController bureauSessionInDataMode]),
                                      @"view": @[@(view.width), @(view.height)], @"area": @[@(round(area.width)), @(round(area.height))]});
-        if (area.width > 1 && (fabs(area.width - view.width) > 4 && fabs(area.height - view.height) > 4)) {
-            BureauDiagAnomaly(@"bars", @"L'image ne touche aucun bord de l'écran (taille ou zoom incohérents).");
-        } else if (area.width > 1 && (fabs(area.width - view.width) > 4 || fabs(area.height - view.height) > 4)) {
-            BureauDiagAnomaly(@"bars", [NSString stringWithFormat:@"Bandes noires : flux %d×%d, vue %.0f×%.0f pt (formats différents).",
-                                        self.streamConfig.width, self.streamConfig.height, view.width, view.height]);
+        // Expected: the stream fitted in the view (the side bands of "visible edges" are normal)
+        CGFloat fit = MIN(view.width / MAX(self.streamConfig.width, 1), view.height / MAX(self.streamConfig.height, 1));
+        CGSize expected = CGSizeMake(self.streamConfig.width * fit, self.streamConfig.height * fit);
+        if (area.width > 1 && (fabs(area.width - expected.width) > 4 || fabs(area.height - expected.height) > 4)) {
+            BureauDiagAnomaly(@"picture", [NSString stringWithFormat:@"Image de %.0f×%.0f pt au lieu de %.0f×%.0f pt pour un flux %d×%d dans une vue %.0f×%.0f pt.",
+                                           area.width, area.height, expected.width, expected.height,
+                                           self.streamConfig.width, self.streamConfig.height, view.width, view.height]);
         }
     });
     [_bureauDiagTimer invalidate];
@@ -2396,9 +2398,6 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     }
     if ([live[@"rtt"] doubleValue] > 150) {
         BureauDiagAnomaly(@"rtt_high", [NSString stringWithFormat:@"Latence réseau élevée : %@ ms.", live[@"rtt"]]);
-    }
-    if ([live[@"fps"] doubleValue] > 0 && [live[@"fps"] doubleValue] < 20) {
-        BureauDiagAnomaly(@"low_fps", [NSString stringWithFormat:@"Peu d'images reçues : %@ i/s.", live[@"fps"]]);
     }
 }
 
