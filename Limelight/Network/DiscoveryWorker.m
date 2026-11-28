@@ -120,7 +120,8 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
             if (BureauDiagEnabled()) {
                 double ms = ([NSProcessInfo processInfo].systemUptime - started) * 1000;
                 BureauDiagStat(receivedResponse ? @"disc_ok_ms" : @"disc_fail_ms", ms);
-                if (receivedResponse && ms > 3000) {
+                // Not in the first 15 s: Tailscale is still starting then (expected wait)
+                if (receivedResponse && ms > 3000 && BureauDiagUptime() > 15) {
                     BureauDiagAnomaly(@"disc_slow", [NSString stringWithFormat:@"Recherche du PC lente : %.0f ms pour une réponse.", ms]);
                 }
             }

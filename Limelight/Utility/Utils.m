@@ -194,6 +194,10 @@ BOOL BureauDiagEnabled(void) {
     return bureauDiagOn;
 }
 
+double BureauDiagUptime(void) {
+    return [NSProcessInfo processInfo].systemUptime - bureauDiagStart;
+}
+
 void BureauDiagReset(void) {
     dispatch_sync(BureauDiagQueue(), ^{
         [bureauDiagEvents removeAllObjects];

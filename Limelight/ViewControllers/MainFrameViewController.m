@@ -2815,7 +2815,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [[self revealViewController] setPrimaryViewController:self];
 #endif
     
-    [self.navigationController setNavigationBarHidden:NO animated:YES];
+    // Already shown in viewWillAppear, with the transition (shown here after the list
+    // appeared, the bar slid in and pushed the list down: the "jump" back from a session)
+    [self.navigationController setNavigationBarHidden:NO animated:NO];
     
 #if !TARGET_OS_TV
     // Moonlight Bureau: plain system bar, same look whether the list is scrolled or not (no title
@@ -2882,6 +2884,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+#if !TARGET_OS_TV
+    [self.navigationController setNavigationBarHidden:NO animated:animated];
+#endif
     
     // We can get here on home press while streaming
     // since the stream view segues to us just before

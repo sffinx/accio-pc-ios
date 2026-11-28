@@ -14,6 +14,8 @@
 // Called once at launch: lifecycle, memory, heat and main-thread freeze watchers
 void BureauDiagInstall(void);
 BOOL BureauDiagEnabled(void);
+// Seconds since the app started
+double BureauDiagUptime(void);
 void BureauDiagSetEnabled(BOOL enabled);
 
 // Event: short code + small data (numbers and short strings). Ignored when off.

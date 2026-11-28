@@ -156,7 +156,10 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
     UIEdgeInsets insets = window.safeAreaInsets;
     BOOL landscape = window.bounds.size.width > window.bounds.size.height;
     CGFloat side = landscape ? MAX(insets.left, insets.right) : insets.top;
-    CGFloat bottom = landscape ? insets.bottom : (insets.bottom > 0 ? 21 : 0);
+    // Same value in both orientations (portrait reports 34 pt, landscape 20 pt on iOS 27):
+    // otherwise the size depended on how the phone was held, and the settings showed a
+    // "custom" resolution
+    CGFloat bottom = insets.bottom > 0 ? (landscape ? insets.bottom : 20) : 0;
     CGFloat width = floor((longSide - 2 * side * scale) / 2) * 2;
     CGFloat height = floor((shortSide - bottom * scale) / 2) * 2;
     return CGSizeMake(width, height);
@@ -202,6 +205,17 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
     }
     // Once (build 58): back to "visible edges". The whole screen of builds 55-57 hid the PC's
     // edges under the Dynamic Island and the rounded corners; it stays one tap away.
+    // Once (build 64): 2442x1226 of build 62-63 (portrait guess of the home indicator) becomes
+    // the real landscape value
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauVisibleEdgesV4"]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV4"];
+        TemporarySettings* cur = [self getSettings];
+        CGSize safe = [DataManager bureauSafeAreaSize];
+        if ([cur.width intValue] == (int)safe.width && [cur.height intValue] != (int)safe.height &&
+            abs([cur.height intValue] - (int)safe.height) <= 8) {
+            [self bureauSaveResolution:safe];
+        }
+    }
     // Once (build 62): "visible edges" also keeps clear of the home indicator
     if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauVisibleEdgesV3"]) {
         [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV3"];
