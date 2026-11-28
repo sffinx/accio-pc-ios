@@ -170,7 +170,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
 
     _sections = @[
         @{@"h": @"Image",
-          @"f": [NSString stringWithFormat:@"Bords visibles : tout le PC se voit, avec de fines bandes sur les côtés. Écran entier : l'image remplit l'écran, ses bords passent sous la Dynamic Island et les coins.\n\nÀ %d Mb/s : %.0f Go par heure au plus (vidéo, défilement). Un bureau immobile consomme très peu.", mbps, mbps * 0.45],
+          @"f": [NSString stringWithFormat:@"%.0f Go/h au plus à %d Mb/s.", mbps * 0.45, mbps],
           @"r": @[
               @{@"t": @"Affichage", @"k": @"menu", @"o": display, @"v": @(isFull ? 1 : (isSafe ? 0 : 2)),
                 @"set": BureauCopy(^(NSNumber *v) {
@@ -191,7 +191,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
                 @"set": BureauCopy(^(NSNumber *v) { s.useFramePacing = [v boolValue]; })},
           ]},
         @{@"h": @"Données mobiles",
-          @"f": @"Mode données : 60 images/s et 6 Mb/s au plus, la netteté du texte est gardée. En automatique, il s'active hors Wi-Fi ou en mode Données réduites d'iOS.",
+          @"f": @"60 i/s et 6 Mb/s au plus.",
           @"r": @[
               @{@"t": @"Mode données", @"k": @"menu",
                 @"o": @[@[@"Automatique", @0], @[@"Toujours", @1], @[@"Jamais", @(-1)]],
@@ -199,7 +199,6 @@ static UIVisualEffect *BureauGlassEffect(void) {
                 @"set": BureauCopy(^(NSNumber *v) { [MainFrameViewController bureauSetDataModeChoice:[v integerValue]]; })},
           ]},
         @{@"h": @"Contrôle",
-          @"f": @"Pavé tactile : le doigt déplace le curseur comme sur un ordinateur portable. Toucher direct : le curseur va là où tu touches.",
           @"r": @[
               @{@"t": @"Toucher", @"k": @"menu", @"o": @[@[@"Pavé tactile", @NO], @[@"Toucher direct", @YES]], @"v": @(s.absoluteTouchMode),
                 @"set": BureauCopy(^(NSNumber *v) { s.absoluteTouchMode = [v boolValue]; })},
@@ -207,20 +206,18 @@ static UIVisualEffect *BureauGlassEffect(void) {
                 @"set": BureauCopy(^(NSNumber *v) { s.playAudioOnPC = [v boolValue]; })},
           ]},
         @{@"h": @"Session",
-          @"f": @"Activé : balayer l'appli hors du multitâche ferme aussi la session sur le PC. Désactivé : elle reste ouverte et se reprend plus tard.",
           @"r": @[
               @{@"t": @"Fermer la session en quittant", @"k": @"switch",
                 @"v": @([[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauQuitOnKill"]),
                 @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:@"MoonlightBureauQuitOnKill"]; })},
           ]},
         @{@"h": @"Accès à distance",
-          @"f": @"Tailscale (gratuit) relie l'iPhone à ton PC partout, en Wi-Fi comme en 4G/5G, sans réglage de box.",
           @"r": @[
               @{@"t": @"Tailscale", @"k": @"value", @"val": tsText,
                 @"run": BureauCopy(^{ [BureauMainFrame bureauShowTailscale]; })},
           ]},
         @{@"h": @"Dépannage",
-          @"f": [NSString stringWithFormat:@"Le mode diagnostic note les événements utiles au dépannage, jamais le texte tapé ni le presse-papiers. Le rapport part vers le PC et peut être partagé.\n\nMoonlight Bureau %@ (build %@), basé sur Moonlight, logiciel libre (GPL-3.0).",
+          @"f": [NSString stringWithFormat:@"Moonlight Bureau %@ (%@)",
                  info[@"CFBundleShortVersionString"] ?: @"", info[@"CFBundleVersion"] ?: @""],
           @"r": @[
               @{@"t": @"Mode diagnostic", @"k": @"switch", @"v": @(BureauDiagEnabled()),
@@ -1659,13 +1656,13 @@ static NSMutableSet* hostList;
     NSString *message;
     if (ready) {
         title = @"Accès à distance activé";
-        message = [NSString stringWithFormat:@"Ton PC « %@ » est joignable partout, en Wi-Fi comme en 4G/5G.\n\nCompte Tailscale : %@", pcName, account];
+        message = [NSString stringWithFormat:@"PC : %@\nCompte : %@", pcName, account];
     } else if (connected) {
         title = @"Accès à distance";
-        message = [NSString stringWithFormat:@"Connecté au compte %@, mais aucun PC n'est joignable pour l'instant.\n\nSur le PC, vérifie que :\n• il est allumé ;\n• Tailscale y est connecté avec ce même compte ;\n• Sunshine est lancé.", account];
+        message = [NSString stringWithFormat:@"Aucun PC joignable avec le compte %@.\nSur le PC : allumé, Tailscale connecté au même compte, Sunshine lancé.", account];
     } else if ([state isEqualToString:@"NeedsLogin"]) {
         title = @"Accès à distance";
-        message = @"Pour utiliser ton PC hors de chez toi, connecte l'appli à Tailscale (gratuit).\n\nSur le PC : installe Tailscale (tailscale.com/download) et connecte-toi.\nIci : appuie sur « Se connecter » et utilise le même compte que sur le PC.";
+        message = @"Utilise le même compte Tailscale que sur le PC (tailscale.com/download).";
     } else {
         title = @"Accès à distance";
         message = @"Démarrage en cours…";
@@ -1944,7 +1941,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 // size): no hand-placed cards any more, so nothing can overlap or leave the screen.
 - (void)bureauSetupList {
     UICollectionLayoutListConfiguration *config = [[UICollectionLayoutListConfiguration alloc] initWithAppearance:UICollectionLayoutListAppearanceInsetGrouped];
-    config.footerMode = UICollectionLayoutListFooterModeSupplementary;
+    config.footerMode = UICollectionLayoutListFooterModeNone;
     __weak typeof(self) weakSelf = self;
     config.trailingSwipeActionsConfigurationProvider = ^UISwipeActionsConfiguration *(NSIndexPath *indexPath) {
         return [weakSelf bureauSwipeActionsAt:indexPath];
@@ -2028,13 +2025,13 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     NSString *status;
     UIColor *tint;
     if (host.state == StateOnline && host.pairState != PairStatePaired) {
-        status = @"Non appairé · toucher pour appairer";
+        status = @"Non appairé";
         tint = UIColor.systemOrangeColor;
     } else if (host.state == StateOnline && [self bureauSessionOpen:host]) {
-        status = @"Session ouverte · toucher pour reprendre";
+        status = @"Session ouverte";
         tint = UIColor.systemGreenColor;
     } else if (host.state == StateOnline) {
-        status = @"En ligne · toucher pour se connecter";
+        status = @"En ligne";
         tint = UIColor.systemGreenColor;
     } else if (host.state == StateOffline) {
         status = @"Hors ligne";
@@ -2081,13 +2078,13 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     UIListContentConfiguration *c = [UIListContentConfiguration subtitleCellConfiguration];
     c.text = @"Accès à distance";
     if ([ts[@"forwarding"] boolValue]) {
-        c.secondaryText = @"Actif · ton PC est joignable partout";
+        c.secondaryText = @"Actif";
         c.imageProperties.tintColor = UIColor.systemGreenColor;
     } else if ([state isEqualToString:@"NeedsLogin"]) {
-        c.secondaryText = @"Connexion requise · toucher pour se connecter";
+        c.secondaryText = @"Connexion requise";
         c.imageProperties.tintColor = UIColor.systemOrangeColor;
     } else if ([state isEqualToString:@"Running"]) {
-        c.secondaryText = @"Aucun PC joignable pour l'instant";
+        c.secondaryText = @"Aucun PC joignable";
         c.imageProperties.tintColor = UIColor.systemOrangeColor;
     } else {
         c.secondaryText = @"Démarrage…";
@@ -2166,7 +2163,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 
 - (void)bureauOfflineAlert:(TemporaryHost *)host {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ est hors ligne", host.name]
-        message:@"Vérifie que le PC est allumé, que Sunshine y tourne et que l'accès à distance est actif."
+        message:nil
         preferredStyle:UIAlertControllerStyleAlert];
     if (host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"]) {
         [alert addAction:[UIAlertAction actionWithTitle:@"Réveiller le PC" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -2657,8 +2654,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     BOOL on = !BureauDiagEnabled();
     BureauDiagSetEnabled(on);
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:(on ? @"Mode diagnostic activé" : @"Mode diagnostic coupé")
-        message:(on ? @"L'appli note les événements utiles au dépannage : connexion, réseau, image, gestes, blocages. Jamais le texte tapé ni le presse-papiers. Tout reste sur le téléphone jusqu'à l'envoi d'un rapport (appui long sur le PC > Diagnostic complet)."
-                    : @"Le journal est effacé et plus rien n'est noté.")
+        message:nil
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];

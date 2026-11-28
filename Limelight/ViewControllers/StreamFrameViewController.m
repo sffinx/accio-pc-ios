@@ -460,7 +460,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 #if TARGET_OS_TV
     [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
 #else
-    [_tipLabel setText:@"Le bouton rond ouvre le menu · 3 doigts : clavier · 2 doigts : défiler ou zoomer"];
+    [_tipLabel setText:@"Bouton rond : menu · 3 doigts : clavier"];
     _tipLabel.font = [UIFont systemFontOfSize:14];
     _tipLabel.numberOfLines = 0;
 #endif
@@ -2504,8 +2504,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     int fps = MIN([settings.framerate intValue], (int)[UIScreen mainScreen].maximumFramesPerSecond);
     double mbps = [settings.bitrate intValue] / 1000.0;
     double dataMbps = [MainFrameViewController bureauDataModeBitrate] / 1000.0;
-    NSString *message = [NSString stringWithFormat:@"L'image repasse à %d images/s et jusqu'à %.0f Mb/s : jusqu'à environ %.0f Go par heure en vidéo ou en défilement, contre %.0f Go au plus en mode données. Un bureau immobile consomme peu dans les deux cas.\n\nLa connexion redémarre quelques secondes. Le mode données revient tout seul après un passage en Wi-Fi.",
-                         fps, mbps, mbps * 0.45, ceil(dataMbps * 0.45)];
+    NSString *message = [NSString stringWithFormat:@"%d i/s, jusqu'à %.0f Go/h (%.0f en mode données).", fps, mbps * 0.45, ceil(dataMbps * 0.45)];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Désactiver le mode données ?"
                                                                    message:message
                                                             preferredStyle:UIAlertControllerStyleAlert];
@@ -2535,10 +2534,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     NSInteger choice = [MainFrameViewController bureauDataModeChoice];
     if (mobile && !dataMode && choice >= 0) {
         title = @"Données mobiles";
-        message = @"Tu n'es plus en Wi-Fi. Passer en mode données pour consommer moins ? La connexion redémarre quelques secondes.";
+        message = @"Passer en mode données ? La connexion redémarre.";
     } else if (!mobile && dataMode && choice == 0) {
         title = @"Wi-Fi retrouvé";
-        message = @"Repasser en pleine qualité ? La connexion redémarre quelques secondes.";
+        message = @"Repasser en pleine qualité ? La connexion redémarre.";
     } else {
         return;
     }
