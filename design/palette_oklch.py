@@ -58,6 +58,12 @@ tokens = {
     'd_braise':      (0.56, 0.016, H),
     'd_recherche':   (0.66, 0.075, H),
     # icône teintée (niveaux de gris)
+    # échec : le même feu qui vire au rouge (teinte 27), fumée et braise froide
+    'rouge_flamme':  (0.64, 0.20, 27),
+    'rouge_coeur':   (0.90, 0.06, 27),
+    'rouge_braise':  (0.50, 0.15, 27),
+    'fumee':         (0.62, 0.010, H),
+    'braise_froide': (0.40, 0.012, H),
     'gris_flamme':   (0.92, 0.0, 0),
     'gris_pierre':   (0.55, 0.0, 0),
 }

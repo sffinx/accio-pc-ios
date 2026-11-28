@@ -65,6 +65,15 @@ static inline UIColor *BureauListCoreDark(void)    { return BureauCore(); }
 static inline UIColor *BureauListEmberDark(void)   { return BureauSRGB(0.4277, 0.4684, 0.4425); }
 static inline UIColor *BureauListSearchDark(void)  { return BureauSRGB(0.4153, 0.6293, 0.5047); }
 
+// Failure: the same fire turning red, hue 27 with the lightness steps of the emerald tokens.
+// oklch(0.64 0.20 27) #ED4B43 5.0:1 on the hearth, (0.90 0.052 27) #FFD2CC, (0.50 0.15 27) #A83630
+static inline UIColor *BureauFailFlame(void) { return BureauSRGB(0.9293, 0.2931, 0.2641); }
+static inline UIColor *BureauFailCore(void)  { return BureauSRGB(0.9999, 0.8222, 0.7985); }
+static inline UIColor *BureauFailEmber(void) { return BureauSRGB(0.6585, 0.2137, 0.1899); }
+// Smoke oklch(0.62 0.01 158) #818884, cold ember of a fire put out oklch(0.40 0.012 158) #434A45
+static inline UIColor *BureauSmoke(void)     { return BureauSRGB(0.5075, 0.5334, 0.5168); }
+static inline UIColor *BureauColdEmber(void) { return BureauSRGB(0.2610, 0.2891, 0.2713); }
+
 #pragma mark Hearth geometry (same as design/accio-pc-icone.svg, 1024 x 1024 space)
 
 // The whole drawing is moved 20 up in the icon (optical centre): applied here too

@@ -103,4 +103,5 @@ static inline void BureauHaptic(BureauHapticKind kind) {
 @protocol BureauHearthTransitionTarget <NSObject>
 - (CGRect)bureauHearthFrameInView:(UIView *)view;   // CGRectNull once the PC picture is there
 - (void)bureauSetControlsHidden:(BOOL)hidden;       // round button and tip; faded back in
+- (void)bureauHearthLand;                           // the light of the opening flames falls into it
 @end

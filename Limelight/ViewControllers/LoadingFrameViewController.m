@@ -8,7 +8,7 @@
 
 #import "LoadingFrameViewController.h"
 #if !TARGET_OS_TV
-#import "../Utility/BureauPalette.h"
+#import "../Utility/BureauFire.h"
 #endif
 
 @implementation LoadingFrameViewController {
@@ -19,6 +19,13 @@
     [super viewDidLoad];
     // center the loading spinner
     self.loadingSpinner.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2);
+#if !TARGET_OS_TV
+    // Accio PC: the waiting flame instead of the system wheel
+    self.loadingSpinner.hidden = YES;
+    BureauFlameSpinnerView *flame = [[BureauFlameSpinnerView alloc] initWithFrame:CGRectMake(0, 0, 30, 36)];
+    flame.tag = 4242;
+    [self.view addSubview:flame];
+#endif
 }
 
 // Moonlight Bureau: centered again after a rotation (it stayed where the first layout put it,
@@ -26,6 +33,7 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.loadingSpinner.center = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
+    [self.view viewWithTag:4242].center = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
 }
 
 #if !TARGET_OS_TV

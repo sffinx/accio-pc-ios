@@ -50,6 +50,10 @@
 + (void)bureauRestartSessionForNewResolution;
 // Remote access (Tailscale) window, also opened from the settings sheet
 - (void)bureauShowTailscale;
+// Accio PC: soft tap when the closing session lands in its row (chosen disconnection)
++ (void)bureauExpectLanding;
+// Small confirmation with a check mark that draws itself
++ (void)bureauShowDone:(NSString *)text;
 #endif
 
 @end

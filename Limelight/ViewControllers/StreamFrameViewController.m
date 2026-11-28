@@ -18,6 +18,10 @@
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauPalette.h"
 #import "../Utility/BureauMotion.h"
+#import "../Utility/BureauFire.h"
+#if !TARGET_OS_TV
+@import CoreHaptics;
+#endif
 
 #include <errno.h>
 #include <fcntl.h>
@@ -270,22 +274,30 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     return result;
 }
 
-// Accio PC: the hearth of the icon while connecting. The flame flickers, flares up and fades
-// when the PC picture arrives, or dies down to an ember when the connection fails. Same geometry
-// and colours as the app icon (BureauPalette.h). Reduce Motion: no flicker, no growing or
-// shrinking, only fades.
-@interface BureauHearthView : UIView
-- (void)bureauStartFlicker;
-- (void)bureauIgnite;
-- (void)bureauExtinguish;
-@end
+#pragma mark - Accio PC: the fire (interfaces in BureauFire.h)
 
+static void BureauLayerFade(CALayer *layer, float from, float to, CFTimeInterval duration, CFTimeInterval delay, NSString *key) {
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @(from);
+    fade.toValue = @(to);
+    fade.duration = duration;
+    fade.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] + delay;
+    fade.fillMode = kCAFillModeBackwards;
+    [layer addAnimation:fade forKey:key];
+}
+
+// Hearth of the connection screen. Same drawing and colours as the app icon.
 @implementation BureauHearthView {
+    CAGradientLayer *_whirl;    // long wait: slow green vortex (the whirl of the journey)
+    CAGradientLayer *_glow;     // light of the fire on the stones
     CAShapeLayer *_arch;
     CAShapeLayer *_ember;
     CALayer *_fire;
     CAShapeLayer *_flame;
     CAShapeLayer *_core;
+    CAEmitterLayer *_sparks;    // a few embers rising from the tip
+    BOOL _alive;
+    BOOL _whirling;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -293,6 +305,28 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     if (self) {
         self.userInteractionEnabled = NO;
         self.isAccessibilityElement = NO;
+        UIColor *flame = BureauFlame();
+        UIColor *arm = [flame colorWithAlphaComponent:0.16];
+        UIColor *none = [flame colorWithAlphaComponent:0];
+        _whirl = [CAGradientLayer layer];
+        _whirl.type = kCAGradientLayerConic;
+        _whirl.colors = @[(id)none.CGColor, (id)arm.CGColor, (id)none.CGColor, (id)arm.CGColor,
+                          (id)none.CGColor, (id)arm.CGColor, (id)none.CGColor];
+        _whirl.startPoint = CGPointMake(0.5, 0.5);
+        _whirl.endPoint = CGPointMake(0.5, 0);
+        _whirl.opacity = 0;
+        CAGradientLayer *fadeOut = [CAGradientLayer layer];
+        fadeOut.type = kCAGradientLayerRadial;
+        fadeOut.colors = @[(id)UIColor.blackColor.CGColor, (id)UIColor.clearColor.CGColor];
+        fadeOut.startPoint = CGPointMake(0.5, 0.5);
+        fadeOut.endPoint = CGPointMake(1, 1);
+        _whirl.mask = fadeOut;
+        _glow = [CAGradientLayer layer];
+        _glow.type = kCAGradientLayerRadial;
+        _glow.startPoint = CGPointMake(0.5, 0.5);
+        _glow.endPoint = CGPointMake(1, 1);
+        _glow.opacity = 0.8;
+        [self bureauSetGlowColor:flame];
         _arch = [CAShapeLayer layer];
         _arch.fillColor = nil;
         _arch.strokeColor = BureauStone().CGColor;
@@ -302,9 +336,11 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
         _ember.opacity = 0;
         _fire = [CALayer layer];
         _flame = [CAShapeLayer layer];
-        _flame.fillColor = BureauFlame().CGColor;
+        _flame.fillColor = flame.CGColor;
         _core = [CAShapeLayer layer];
         _core.fillColor = BureauCore().CGColor;
+        [self.layer addSublayer:_whirl];
+        [self.layer addSublayer:_glow];
         [self.layer addSublayer:_arch];
         [self.layer addSublayer:_ember];
         [self.layer addSublayer:_fire];
@@ -314,15 +350,24 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     return self;
 }
 
+- (void)bureauSetGlowColor:(UIColor *)color {
+    _glow.colors = @[(id)[color colorWithAlphaComponent:0.24].CGColor, (id)[color colorWithAlphaComponent:0].CGColor];
+}
+
+- (CGRect)bureauSquare {
+    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
+    return CGRectMake((self.bounds.size.width - side) / 2, (self.bounds.size.height - side) / 2, side, side);
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
+    CGRect square = [self bureauSquare];
+    CGFloat side = square.size.width;
     if (side < 1) {
         return;
     }
     CGFloat k = side / 1024.0;
     CGAffineTransform scale = CGAffineTransformMakeScale(k, k);
-    CGRect square = CGRectMake((self.bounds.size.width - side) / 2, (self.bounds.size.height - side) / 2, side, side);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     UIBezierPath *arch = BureauHearthArchPath();
@@ -347,41 +392,104 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     [core applyTransform:scale];
     _core.frame = _fire.bounds;
     _core.path = core.CGPath;
+    CGPoint flameCenter = CGPointMake(square.origin.x + 512 * k, square.origin.y + (535 + BureauHearthShift) * k);
+    _glow.bounds = CGRectMake(0, 0, side * 2.6, side * 2.6);
+    _glow.position = flameCenter;
+    _whirl.bounds = CGRectMake(0, 0, side * 3.2, side * 3.2);
+    _whirl.position = flameCenter;
+    _whirl.mask.frame = _whirl.bounds;
+    if (_sparks != nil) {
+        _sparks.frame = self.bounds;
+        _sparks.emitterPosition = CGPointMake(square.origin.x + 512 * k, square.origin.y + (390 + BureauHearthShift) * k);
+        _sparks.emitterSize = CGSizeMake(side * 0.16, 1);
+    }
     [CATransaction commit];
 }
 
 - (void)bureauStartFlicker {
-    if (UIAccessibilityIsReduceMotionEnabled()) {
+    _alive = YES;
+    [self bureauAddLife];
+}
+
+// Flicker, light and embers. Added again when the view comes back on screen: Core Animation
+// drops the animations of a layer that leaves the window.
+- (void)bureauAddLife {
+    if (_whirling && !BureauFireLite()) {
+        [self bureauTurnWhirl];
+    }
+    if (!_alive) {
         return;
     }
-    CAKeyframeAnimation *height = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
-    height.values = @[@1.0, @1.06, @0.97, @1.04, @0.99, @1.0];
-    height.duration = 1.6;
-    height.repeatCount = HUGE_VALF;
-    height.calculationMode = kCAAnimationCubic;
-    height.removedOnCompletion = NO;
-    [_fire addAnimation:height forKey:@"hauteur"];
-    CAKeyframeAnimation *width = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.x"];
-    width.values = @[@1.0, @0.97, @1.02, @0.98, @1.01, @1.0];
-    width.duration = 1.3;
-    width.repeatCount = HUGE_VALF;
-    width.calculationMode = kCAAnimationCubic;
-    width.removedOnCompletion = NO;
-    [_fire addAnimation:width forKey:@"largeur"];
-    CABasicAnimation *glow = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    glow.fromValue = @1.0;
-    glow.toValue = @0.8;
-    glow.duration = 0.9;
-    glow.autoreverses = YES;
-    glow.repeatCount = HUGE_VALF;
-    glow.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    glow.removedOnCompletion = NO;
-    [_core addAnimation:glow forKey:@"lueur"];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CAKeyframeAnimation *height = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
+        height.values = @[@1.0, @1.06, @0.97, @1.04, @0.99, @1.0];
+        height.duration = 1.6;
+        height.repeatCount = HUGE_VALF;
+        height.calculationMode = kCAAnimationCubic;
+        height.removedOnCompletion = NO;
+        [_fire addAnimation:height forKey:@"hauteur"];
+        CAKeyframeAnimation *width = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.x"];
+        width.values = @[@1.0, @0.97, @1.02, @0.98, @1.01, @1.0];
+        width.duration = 1.3;
+        width.repeatCount = HUGE_VALF;
+        width.calculationMode = kCAAnimationCubic;
+        width.removedOnCompletion = NO;
+        [_fire addAnimation:width forKey:@"largeur"];
+    }
+    CABasicAnimation *heart = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    heart.fromValue = @1.0;
+    heart.toValue = @0.8;
+    heart.duration = 0.9;
+    heart.autoreverses = YES;
+    heart.repeatCount = HUGE_VALF;
+    heart.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    heart.removedOnCompletion = NO;
+    [_core addAnimation:heart forKey:@"lueur"];
+    CAKeyframeAnimation *light = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    light.values = @[@0.7, @1.0, @0.78, @0.95, @0.82, @0.7];
+    light.duration = 1.6;
+    light.repeatCount = HUGE_VALF;
+    light.calculationMode = kCAAnimationCubic;
+    light.removedOnCompletion = NO;
+    [_glow addAnimation:light forKey:@"reflet"];
+    if (!BureauFireLite()) {
+        if (_sparks == nil) {
+            _sparks = [CAEmitterLayer layer];
+            _sparks.emitterShape = kCAEmitterLayerLine;
+            _sparks.renderMode = kCAEmitterLayerAdditive;
+            CAEmitterCell *ember = BureauSparkCell(BureauFlame(), 3.0, 1.5, 24, 0.22);
+            ember.yAcceleration = -8;
+            ember.xAcceleration = 3;
+            CAEmitterCell *spark = BureauSparkCell(BureauCore(), 1.2, 1.1, 30, 0.16);
+            spark.yAcceleration = -10;
+            _sparks.emitterCells = @[ember, spark];
+            [self.layer addSublayer:_sparks];
+            [self setNeedsLayout];
+        }
+        _sparks.birthRate = 1;
+    }
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window != nil) {
+        [self bureauAddLife];
+    }
+}
+
+- (void)bureauStopLife {
+    _alive = NO;
+    _sparks.birthRate = 0;
+    [_fire removeAllAnimations];
+    [_core removeAllAnimations];
+    [_glow removeAnimationForKey:@"reflet"];
+    if (_whirling) {
+        [self bureauSetWhirl:NO];
+    }
 }
 
 - (void)bureauIgnite {
-    [_fire removeAllAnimations];
-    [_core removeAllAnimations];
+    [self bureauStopLife];
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         CABasicAnimation *flare = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
         flare.fromValue = @1.0;
@@ -399,18 +507,999 @@ static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) 
     }];
 }
 
+- (void)bureauSmokeAfter:(NSTimeInterval)delay {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BureauHearthView *strongSelf = weakSelf;
+        if (strongSelf == nil || strongSelf.window == nil) {
+            return;
+        }
+        CGRect square = [strongSelf bureauSquare];
+        CGFloat k = square.size.width / 1024.0;
+        CGPoint top = CGPointMake(CGRectGetMidX(square), square.origin.y + (790 + BureauHearthShift - 88) * k);
+        BureauSmokeWisp(strongSelf.layer, top, square.size.width * 0.55, BureauSmoke());
+    });
+}
+
+// Failure: the fire turns red, sputters twice and sinks into a red ember; a wisp of smoke
 - (void)bureauExtinguish {
-    [_fire removeAllAnimations];
-    [_core removeAllAnimations];
+    [self bureauStopLife];
+    BOOL still = UIAccessibilityIsReduceMotionEnabled();
     [CATransaction begin];
-    [CATransaction setAnimationDuration:0.6];
-    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn]];
-    if (!UIAccessibilityIsReduceMotionEnabled()) {
-        _fire.transform = CATransform3DMakeScale(0.3, 0.3, 1);
-    }
+    [CATransaction setAnimationDuration:0.2];
+    _flame.fillColor = BureauFailFlame().CGColor;
+    _core.fillColor = BureauFailCore().CGColor;
+    [self bureauSetGlowColor:BureauFailFlame()];
+    [CATransaction commit];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _ember.fillColor = BureauFailEmber().CGColor;
     _fire.opacity = 0;
     _ember.opacity = 1;
+    _glow.opacity = 0.35;
     [CATransaction commit];
+    if (!still) {
+        CAKeyframeAnimation *sputter = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+        sputter.values = @[@1.0, @0.7, @0.96, @0.52, @0.74, @0.06];
+        sputter.keyTimes = @[@0, @0.18, @0.36, @0.55, @0.72, @1];
+        sputter.duration = 0.62;
+        sputter.beginTime = [_fire convertTime:CACurrentMediaTime() fromLayer:nil] + 0.1;
+        sputter.fillMode = kCAFillModeBoth;
+        sputter.removedOnCompletion = NO;
+        [_fire addAnimation:sputter forKey:@"crachotement"];
+    }
+    BureauLayerFade(_fire, 1, 0, 0.2, still ? 0.15 : 0.55, @"extinction");
+    BureauLayerFade(_ember, 0, 1, 0.3, still ? 0.15 : 0.45, @"braise");
+    BureauLayerFade(_glow, 0.9, 0.35, 0.8, 0, @"assombrissement");
+    [self bureauSmokeAfter:(still ? 0.2 : 0.6)];
+}
+
+// Chosen end: the flame sinks into a cold ember, a wisp of smoke
+- (void)bureauCalmDown {
+    [self bureauStopLife];
+    BOOL still = UIAccessibilityIsReduceMotionEnabled();
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _ember.fillColor = BureauListEmberDark().CGColor;
+    _fire.opacity = 0;
+    _ember.opacity = 1;
+    _glow.opacity = 0.15;
+    [CATransaction commit];
+    if (!still) {
+        CABasicAnimation *sink = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        sink.fromValue = @1.0;
+        sink.toValue = @0.06;
+        sink.duration = 0.5;
+        sink.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+        sink.fillMode = kCAFillModeForwards;
+        sink.removedOnCompletion = NO;
+        [_fire addAnimation:sink forKey:@"apaisement"];
+    }
+    BureauLayerFade(_fire, 1, 0, 0.22, still ? 0 : 0.3, @"extinction");
+    BureauLayerFade(_ember, 0, 1, 0.3, 0.25, @"braise");
+    BureauLayerFade(_glow, 0.8, 0.15, 0.6, 0, @"assombrissement");
+    [self bureauSmokeAfter:0.45];
+}
+
+// The light of the opening flames falls into the hearth: a short flare
+- (void)bureauLand {
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        return;
+    }
+    CAKeyframeAnimation *flare = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    flare.values = @[@1.0, @1.3, @0.95, @1.0];
+    flare.keyTimes = @[@0, @0.35, @0.7, @1];
+    flare.duration = 0.5;
+    [_fire addAnimation:flare forKey:@"arrivee"];
+    CAKeyframeAnimation *light = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    light.values = @[@0.8, @1.0, @0.8];
+    light.duration = 0.5;
+    [_glow addAnimation:light forKey:@"arrivee"];
+}
+
+// Touched while waiting: the fire is stoked (no effect on the connection)
+- (void)bureauStoke {
+    if (!_alive) {
+        return;
+    }
+    [BureauHapticPlayer crackle];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CAKeyframeAnimation *flare = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+        flare.values = @[@1.0, @1.2, @1.0];
+        flare.duration = 0.35;
+        [_fire addAnimation:flare forKey:@"attise"];
+    }
+    if (_sparks != nil) {
+        _sparks.birthRate = 9;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            BureauHearthView *strongSelf = weakSelf;
+            if (strongSelf != nil) {
+                strongSelf->_sparks.birthRate = strongSelf->_alive ? 1 : 0;
+            }
+        });
+    }
+}
+
+- (void)bureauTurnWhirl {
+    CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+    turn.fromValue = @0;
+    turn.toValue = @(2 * M_PI);
+    turn.duration = 7;
+    turn.repeatCount = HUGE_VALF;
+    turn.removedOnCompletion = NO;
+    [_whirl addAnimation:turn forKey:@"tourbillon"];
+}
+
+- (void)bureauSetWhirl:(BOOL)on {
+    _whirling = on;
+    if (on && BureauFireLite()) {
+        return;
+    }
+    float before = _whirl.presentationLayer != nil ? _whirl.presentationLayer.opacity : _whirl.opacity;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _whirl.opacity = on ? 1 : 0;
+    [CATransaction commit];
+    BureauLayerFade(_whirl, before, on ? 1 : 0, on ? 1.2 : 0.3, 0, @"apparition");
+    if (on) {
+        [self bureauTurnWhirl];
+    }
+}
+
+- (void)bureauSetBanked {
+    [self bureauStopLife];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _fire.opacity = 0;
+    _ember.fillColor = BureauListEmberDark().CGColor;
+    _ember.opacity = 1;
+    _glow.opacity = 0.3;
+    [CATransaction commit];
+}
+@end
+
+// Small hearth of a PC row: the state of the PC, alive (lights up, goes out, breathes)
+static CGFloat BureauRowFireScale(BureauFlameState state) {
+    switch (state) {
+        case BureauFlameSession:
+            return 0.88;
+        case BureauFlameOnline:
+        case BureauFlameUnpaired:
+            return 0.62;
+        default:
+            return 0;
+    }
+}
+
+@implementation BureauRowHearthView {
+    CAShapeLayer *_arch;
+    CAShapeLayer *_ember;
+    CALayer *_fire;
+    CAShapeLayer *_flame;
+    CAShapeLayer *_core;
+    BureauFlameState _bureauState;
+    BOOL _bureauWaking;
+    BOOL _bureauClosing;
+    BOOL _bureauDormant;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.userInteractionEnabled = NO;
+        self.isAccessibilityElement = NO;
+        _arch = [CAShapeLayer layer];
+        _arch.fillColor = nil;
+        _arch.lineCap = kCALineCapRound;
+        _ember = [CAShapeLayer layer];
+        _fire = [CALayer layer];
+        _flame = [CAShapeLayer layer];
+        _core = [CAShapeLayer layer];
+        [self.layer addSublayer:_arch];
+        [self.layer addSublayer:_ember];
+        [self.layer addSublayer:_fire];
+        [_fire addSublayer:_flame];
+        [_fire addSublayer:_core];
+        _bureauState = BureauFlameOffline;
+        [self bureauApplyColors];
+        [self bureauApplyShapeAnimated:NO from:BureauFlameOffline];
+    }
+    return self;
+}
+
+- (BureauFlameState)state {
+    return _bureauState;
+}
+
+- (BOOL)bureauDark {
+    return self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+}
+
+- (UIColor *)bureauEmberColorFor:(BureauFlameState)state {
+    BOOL dark = [self bureauDark];
+    if (state == BureauFlameSearching || _bureauWaking) {
+        return dark ? BureauListSearchDark() : BureauListSearchLight();
+    }
+    return dark ? BureauListEmberDark() : BureauListEmberLight();
+}
+
+- (UIColor *)bureauFlameColorFor:(BureauFlameState)state {
+    BOOL dark = [self bureauDark];
+    if (state == BureauFlameUnpaired) {
+        return dark ? BureauListEmberDark() : BureauListEmberLight();
+    }
+    return dark ? BureauListFlameDark() : BureauListFlameLight();
+}
+
+- (void)bureauApplyColors {
+    BOOL dark = [self bureauDark];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _arch.strokeColor = (dark ? BureauListStoneDark() : BureauListStoneLight()).CGColor;
+    _ember.fillColor = [self bureauEmberColorFor:_bureauState].CGColor;
+    _flame.fillColor = [self bureauFlameColorFor:_bureauState].CGColor;
+    _core.fillColor = (dark ? BureauListCoreDark() : BureauListCoreLight()).CGColor;
+    _core.opacity = _bureauState == BureauFlameUnpaired ? 0 : 1;
+    [CATransaction commit];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self bureauApplyColors];
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
+    if (side < 1) {
+        return;
+    }
+    CGFloat k = side / 1024.0;
+    CGAffineTransform scale = CGAffineTransformMakeScale(k, k);
+    CGRect square = CGRectMake((self.bounds.size.width - side) / 2, (self.bounds.size.height - side) / 2, side, side);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    UIBezierPath *arch = BureauHearthArchPath();
+    [arch applyTransform:scale];
+    _arch.frame = square;
+    _arch.path = arch.CGPath;
+    // Thicker stones at list size, so they stay readable
+    _arch.lineWidth = (side < 60 ? 56 : 40) * k;
+    // Ember and core scale about their own centre (press, breath)
+    CGPoint emberCenter = CGPointMake(512 * k, (790 + BureauHearthShift - 54) * k);
+    UIBezierPath *ember = BureauHearthEmberPath();
+    [ember applyTransform:scale];
+    _ember.bounds = CGRectMake(0, 0, side, side);
+    _ember.anchorPoint = CGPointMake(emberCenter.x / side, emberCenter.y / side);
+    _ember.position = CGPointMake(square.origin.x + emberCenter.x, square.origin.y + emberCenter.y);
+    _ember.path = ember.CGPath;
+    CGPoint base = BureauHearthFlameBase();
+    _fire.bounds = CGRectMake(0, 0, side, side);
+    _fire.anchorPoint = CGPointMake(base.x / 1024.0, base.y / 1024.0);
+    _fire.position = CGPointMake(square.origin.x + base.x * k, square.origin.y + base.y * k);
+    UIBezierPath *flame = BureauHearthFlamePath();
+    [flame applyTransform:scale];
+    _flame.frame = _fire.bounds;
+    _flame.path = flame.CGPath;
+    CGPoint coreCenter = CGPointMake(512 * k, (606 + BureauHearthShift) * k);
+    UIBezierPath *core = BureauHearthCorePath();
+    [core applyTransform:scale];
+    _core.bounds = _fire.bounds;
+    _core.anchorPoint = CGPointMake(coreCenter.x / side, coreCenter.y / side);
+    _core.position = coreCenter;
+    _core.path = core.CGPath;
+    [CATransaction commit];
+}
+
+- (void)setState:(BureauFlameState)state animated:(BOOL)animated {
+    BureauFlameState old = _bureauState;
+    _bureauState = state;
+    [self bureauApplyColors];
+    [self bureauApplyShapeAnimated:(animated && old != state && self.window != nil) from:old];
+}
+
+- (void)bureauApplyShapeAnimated:(BOOL)animated from:(BureauFlameState)old {
+    CGFloat from = BureauRowFireScale(old);
+    CGFloat to = BureauRowFireScale(_bureauState);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _fire.transform = CATransform3DMakeScale(MAX(to, 0.02), MAX(to, 0.02), 1);
+    _fire.opacity = to > 0 ? 1 : 0;
+    _ember.opacity = to > 0 ? 0 : 1;
+    [CATransaction commit];
+    BOOL motion = animated && !UIAccessibilityIsReduceMotionEnabled();
+    if (animated && from == 0 && to > 0) {
+        // Lights up: the flame grows out of the ember
+        if (motion) {
+            CAKeyframeAnimation *grow = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+            grow.values = @[@0.05, @(to * 1.16), @(to)];
+            grow.keyTimes = @[@0, @0.62, @1];
+            grow.duration = 0.5;
+            grow.timingFunctions = @[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+                                     [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
+            [_fire addAnimation:grow forKey:@"allumage"];
+        }
+        BureauLayerFade(_fire, 0, 1, 0.18, 0, @"fondu");
+        BureauLayerFade(_ember, 1, 0, 0.3, 0.05, @"fondu");
+    } else if (animated && from > 0 && to == 0) {
+        // Goes out: the flame sinks into the ember, a wisp of smoke
+        if (motion) {
+            CABasicAnimation *sink = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+            sink.fromValue = @(from);
+            sink.toValue = @0.05;
+            sink.duration = 0.35;
+            sink.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+            [_fire addAnimation:sink forKey:@"extinction"];
+        }
+        BureauLayerFade(_fire, 1, 0, 0.35, 0, @"fondu");
+        BureauLayerFade(_ember, 0, 1, 0.3, 0.15, @"fondu");
+        [self bureauSmokeAfter:0.2 height:0.75];
+    } else if (animated && from > 0 && to > 0) {
+        // Rises (session opened) or calms down (session closed)
+        if (motion && from != to) {
+            CAKeyframeAnimation *change = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+            change.values = @[@(from), @(to + (to - from) * 0.15), @(to)];
+            change.keyTimes = @[@0, @0.65, @1];
+            change.duration = 0.45;
+            [_fire addAnimation:change forKey:@"changement"];
+        }
+        if (to < from) {
+            [self bureauSmokeAfter:0.15 height:0.55];
+        }
+        if (old == BureauFlameUnpaired && _bureauState != BureauFlameUnpaired) {
+            // Paired: the grey flame takes the colour of the fire
+            CABasicAnimation *colour = [CABasicAnimation animationWithKeyPath:@"fillColor"];
+            colour.fromValue = (id)[self bureauFlameColorFor:BureauFlameUnpaired].CGColor;
+            colour.toValue = (id)[self bureauFlameColorFor:_bureauState].CGColor;
+            colour.duration = 0.5;
+            [_flame addAnimation:colour forKey:@"couleur"];
+            BureauLayerFade(_core, 0, 1, 0.4, 0.15, @"fondu");
+        }
+    } else if (animated) {
+        // Ember to ember (offline, searching): only its colour changes
+        CABasicAnimation *colour = [CABasicAnimation animationWithKeyPath:@"fillColor"];
+        colour.fromValue = (id)[self bureauEmberColorFor:old].CGColor;
+        colour.toValue = (id)[self bureauEmberColorFor:_bureauState].CGColor;
+        colour.duration = 0.35;
+        [_ember addAnimation:colour forKey:@"couleur"];
+    }
+    [self bureauUpdateLoopsAfter:(animated ? 0.5 : 0)];
+}
+
+- (void)bureauSmokeAfter:(NSTimeInterval)delay height:(CGFloat)ratio {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BureauRowHearthView *strongSelf = weakSelf;
+        if (strongSelf == nil || strongSelf.window == nil) {
+            return;
+        }
+        CGFloat side = MIN(strongSelf.bounds.size.width, strongSelf.bounds.size.height);
+        CGFloat k = side / 1024.0;
+        CGPoint top = CGPointMake(CGRectGetMidX(strongSelf.bounds),
+                                  (strongSelf.bounds.size.height - side) / 2 + (790 + BureauHearthShift - 88) * k);
+        BureauSmokeWisp(strongSelf.layer, top, side * ratio, BureauSmoke());
+    });
+}
+
+// Looping life of a state: breathing ember (searching, empty list), ember blown on (waking),
+// pilot light breathing (closing), fire flickering (session open)
+- (void)bureauUpdateLoopsAfter:(NSTimeInterval)delay {
+    for (NSString *key in @[@"respiration", @"souffle", @"souffle-taille"]) {
+        [_ember removeAnimationForKey:key];
+    }
+    [_fire removeAnimationForKey:@"respiration"];
+    [_fire removeAnimationForKey:@"vacillement"];
+    if (self.window == nil) {
+        return;
+    }
+    BOOL still = UIAccessibilityIsReduceMotionEnabled();
+    CGFloat to = BureauRowFireScale(_bureauState);
+    CFTimeInterval start = [self.layer convertTime:CACurrentMediaTime() fromLayer:nil] + delay;
+    if (to == 0) {
+        if (_bureauWaking) {
+            CAKeyframeAnimation *blow = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+            blow.values = @[@0.6, @1.0, @0.6, @0.6];
+            blow.keyTimes = @[@0, @0.3, @0.7, @1];
+            blow.duration = 1.1;
+            blow.repeatCount = HUGE_VALF;
+            blow.beginTime = start;
+            blow.removedOnCompletion = NO;
+            [_ember addAnimation:blow forKey:@"souffle"];
+            if (!still) {
+                CAKeyframeAnimation *swell = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+                swell.values = @[@1.0, @1.25, @1.0, @1.0];
+                swell.keyTimes = @[@0, @0.3, @0.7, @1];
+                swell.duration = 1.1;
+                swell.repeatCount = HUGE_VALF;
+                swell.beginTime = start;
+                swell.removedOnCompletion = NO;
+                [_ember addAnimation:swell forKey:@"souffle-taille"];
+            }
+        } else if (_bureauState == BureauFlameSearching || _bureauDormant) {
+            CABasicAnimation *breath = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            breath.fromValue = @1.0;
+            breath.toValue = @(_bureauDormant ? 0.45 : 0.5);
+            breath.duration = _bureauDormant ? 1.3 : 0.65;
+            breath.autoreverses = YES;
+            breath.repeatCount = HUGE_VALF;
+            breath.beginTime = start;
+            breath.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            breath.removedOnCompletion = NO;
+            [_ember addAnimation:breath forKey:@"respiration"];
+        }
+    } else if (_bureauClosing) {
+        CABasicAnimation *breath = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        breath.fromValue = @1.0;
+        breath.toValue = @0.5;
+        breath.duration = 0.55;
+        breath.autoreverses = YES;
+        breath.repeatCount = HUGE_VALF;
+        breath.beginTime = start;
+        breath.removedOnCompletion = NO;
+        [_fire addAnimation:breath forKey:@"respiration"];
+    } else if (_bureauState == BureauFlameSession && !still) {
+        CAKeyframeAnimation *flicker = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
+        flicker.values = @[@(to), @(to * 1.05), @(to * 0.97), @(to * 1.03), @(to)];
+        flicker.duration = 1.6;
+        flicker.repeatCount = HUGE_VALF;
+        flicker.calculationMode = kCAAnimationCubic;
+        flicker.beginTime = start;
+        flicker.removedOnCompletion = NO;
+        [_fire addAnimation:flicker forKey:@"vacillement"];
+    }
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self bureauUpdateLoopsAfter:0];
+}
+
+- (BOOL)waking {
+    return _bureauWaking;
+}
+
+- (void)setWaking:(BOOL)waking {
+    if (_bureauWaking != waking) {
+        _bureauWaking = waking;
+        [self bureauApplyColors];
+        [self bureauUpdateLoopsAfter:0];
+    }
+}
+
+- (BOOL)closing {
+    return _bureauClosing;
+}
+
+- (void)setClosing:(BOOL)closing {
+    if (_bureauClosing != closing) {
+        _bureauClosing = closing;
+        [self bureauUpdateLoopsAfter:0];
+    }
+}
+
+- (BOOL)dormant {
+    return _bureauDormant;
+}
+
+- (void)setDormant:(BOOL)dormant {
+    if (_bureauDormant != dormant) {
+        _bureauDormant = dormant;
+        [self bureauUpdateLoopsAfter:0];
+    }
+}
+
+// Touch down on the row: the heart of the flame (or the ember) brightens at once
+- (void)setPressed:(BOOL)pressed {
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:(pressed ? 0.08 : 0.3)];
+    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+    _core.transform = pressed ? CATransform3DMakeScale(1.22, 1.22, 1) : CATransform3DIdentity;
+    _ember.transform = pressed ? CATransform3DMakeScale(1.12, 1.12, 1) : CATransform3DIdentity;
+    [CATransaction commit];
+}
+
+// The tap that opens the PC: a pinch of powder falls into the hearth and the flame leaps up
+- (void)throwPowder {
+    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
+    CGFloat to = BureauRowFireScale(_bureauState);
+    if (side < 1 || to == 0) {
+        return;
+    }
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CAKeyframeAnimation *leap = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+        leap.values = @[@(to), @(to), @(to * 1.32), @(to * 1.1), @(to)];
+        leap.keyTimes = @[@0, @0.25, @0.5, @0.8, @1];
+        leap.duration = 0.6;
+        [_fire addAnimation:leap forKey:@"poudre"];
+    }
+    if (BureauFireLite()) {
+        return;
+    }
+    BOOL dark = [self bureauDark];
+    CAEmitterLayer *powder = [CAEmitterLayer layer];
+    powder.frame = self.bounds;
+    powder.emitterShape = kCAEmitterLayerLine;
+    powder.emitterPosition = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMinY(self.bounds) + side * 0.05);
+    powder.emitterSize = CGSizeMake(side * 0.5, 1);
+    powder.renderMode = dark ? kCAEmitterLayerAdditive : kCAEmitterLayerUnordered;
+    CAEmitterCell *grain = BureauSparkCell(dark ? BureauCore() : BureauListFlameLight(), 70, 0.45, 36, side / 120.0);
+    grain.emissionLongitude = M_PI_2;
+    grain.emissionRange = M_PI / 9;
+    grain.yAcceleration = 140;
+    CAEmitterCell *glint = BureauSparkCell(dark ? BureauListFlameDark() : BureauListSearchLight(), 40, 0.35, 28, side / 150.0);
+    glint.emissionLongitude = M_PI_2;
+    glint.emissionRange = M_PI / 7;
+    glint.yAcceleration = 120;
+    powder.emitterCells = @[grain, glint];
+    [self.layer addSublayer:powder];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        powder.birthRate = 0;
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [powder removeFromSuperlayer];
+    });
+}
+
+// PC removed: the fire goes out, then the whole hearth fades before the row leaves
+- (void)putOut {
+    _bureauWaking = NO;
+    _bureauClosing = NO;
+    _bureauDormant = NO;
+    [self bureauUpdateLoopsAfter:0];
+    if (BureauRowFireScale(_bureauState) > 0) {
+        BureauLayerFade(_fire, 1, 0, 0.3, 0, @"fondu");
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _fire.opacity = 0;
+        [CATransaction commit];
+        [self bureauSmokeAfter:0.1 height:0.75];
+    }
+    [UIView animateWithDuration:0.25 delay:0.2 options:0 animations:^{
+        self.alpha = 0;
+    } completion:nil];
+}
+@end
+
+// Wall of emerald flames that rises over a view: pointed tongues with a light core, sparks torn
+// off the tips, and the dark of the hearth behind them
+@implementation BureauFlameCurtainView {
+    CALayer *_wall;
+    CAShapeLayer *_outer;
+    CAShapeLayer *_inner;
+    CAShapeLayer *_dark;
+    CAEmitterLayer *_sparks;
+    CGFloat _band;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = UIColor.clearColor;
+        self.userInteractionEnabled = YES; // nothing goes through while the flames pass
+        _wall = [CALayer layer];
+        _outer = [CAShapeLayer layer];
+        _outer.fillColor = BureauFlame().CGColor;
+        _inner = [CAShapeLayer layer];
+        _inner.fillColor = BureauCore().CGColor;
+        _dark = [CAShapeLayer layer];
+        _dark.fillColor = BureauHearth().CGColor;
+        [_wall addSublayer:_outer];
+        [_wall addSublayer:_inner];
+        [_wall addSublayer:_dark];
+        [self.layer addSublayer:_wall];
+        [self bureauBuild];
+    }
+    return self;
+}
+
+- (void)bureauBuild {
+    CGFloat width = self.bounds.size.width;
+    CGFloat height = self.bounds.size.height;
+    _band = MIN(170, MAX(110, height * 0.2));
+    CGFloat band = _band;
+    NSUInteger tongues = MAX((NSUInteger)6, (NSUInteger)lround(width / 48.0));
+    CGFloat bottom = height + band + 2;
+    NSMutableArray *outer = [NSMutableArray array];
+    NSMutableArray *inner = [NSMutableArray array];
+    for (NSUInteger v = 0; v < 3; v++) {
+        [outer addObject:(__bridge id)BureauFlameWallPath(width, band, bottom, BureauFlameHeights(tongues, band * 0.95, 0.45, v + 1)).CGPath];
+        [inner addObject:(__bridge id)BureauFlameWallPath(width, band, bottom, BureauFlameHeights(tongues, band * 0.5, 0.3, v + 4)).CGPath];
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _wall.frame = CGRectMake(0, height, width, height + band);
+    _outer.frame = _wall.bounds;
+    _inner.frame = _wall.bounds;
+    _dark.frame = _wall.bounds;
+    _outer.path = (__bridge CGPathRef)outer[0];
+    _inner.path = (__bridge CGPathRef)inner[0];
+    _dark.path = BureauFlameWallPath(width, band * 1.1, bottom, BureauFlameHeights(tongues * 2, band * 0.16, 0.2, 9)).CGPath;
+    [CATransaction commit];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        NSArray *layers = @[_outer, _inner];
+        NSArray *shapes = @[outer, inner];
+        for (NSUInteger i = 0; i < layers.count; i++) {
+            NSArray *paths = shapes[i];
+            CAKeyframeAnimation *flicker = [CAKeyframeAnimation animationWithKeyPath:@"path"];
+            flicker.values = @[paths[0], paths[1], paths[2], paths[0]];
+            flicker.duration = i == 0 ? 0.36 : 0.3;
+            flicker.repeatCount = HUGE_VALF;
+            flicker.calculationMode = kCAAnimationCubic;
+            [(CALayer *)layers[i] addAnimation:flicker forKey:@"flammes"];
+        }
+    }
+    if (!BureauFireLite()) {
+        _sparks = [CAEmitterLayer layer];
+        _sparks.frame = _wall.bounds;
+        _sparks.emitterShape = kCAEmitterLayerLine;
+        _sparks.emitterPosition = CGPointMake(width / 2, band * 0.35);
+        _sparks.emitterSize = CGSizeMake(width, 1);
+        _sparks.renderMode = kCAEmitterLayerAdditive;
+        CAEmitterCell *spark = BureauSparkCell(BureauCore(), (float)(width / 9), 0.7, 130, 0.3);
+        CAEmitterCell *ember = BureauSparkCell(BureauFlame(), (float)(width / 7), 0.55, 90, 0.42);
+        _sparks.emitterCells = @[spark, ember];
+        [_wall addSublayer:_sparks];
+    }
+}
+
+- (void)riseWithDuration:(NSTimeInterval)duration completion:(void (^)(void))completion {
+    CGFloat from = _wall.position.y;
+    CGFloat to = from - (self.bounds.size.height + _band);
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:completion];
+    [CATransaction setDisableActions:YES];
+    _wall.position = CGPointMake(_wall.position.x, to);
+    CABasicAnimation *rise = [CABasicAnimation animationWithKeyPath:@"position.y"];
+    rise.fromValue = @(from);
+    rise.toValue = @(to);
+    rise.duration = duration;
+    rise.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.32 :0.0 :0.22 :1.0];
+    [_wall addAnimation:rise forKey:@"montee"];
+    [CATransaction commit];
+}
+
+- (void)fallIntoPoint:(CGPoint)point duration:(NSTimeInterval)duration completion:(void (^)(void))completion {
+    CGFloat big = MAX(self.bounds.size.width, self.bounds.size.height) * 1.7;
+    UIColor *flame = BureauFlame();
+    CAGradientLayer *glow = [CAGradientLayer layer];
+    glow.type = kCAGradientLayerRadial;
+    glow.colors = @[(id)[flame colorWithAlphaComponent:0.55].CGColor, (id)[flame colorWithAlphaComponent:0].CGColor];
+    glow.startPoint = CGPointMake(0.5, 0.5);
+    glow.endPoint = CGPointMake(1, 1);
+    _sparks.birthRate = 0;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    glow.bounds = CGRectMake(0, 0, 80, 80);
+    glow.position = point;
+    glow.opacity = 0;
+    _wall.opacity = 0;
+    [self.layer addSublayer:glow];
+    [CATransaction commit];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:completion];
+    CABasicAnimation *gather = [CABasicAnimation animationWithKeyPath:@"bounds.size"];
+    gather.fromValue = [NSValue valueWithCGSize:CGSizeMake(big, big)];
+    gather.toValue = [NSValue valueWithCGSize:CGSizeMake(80, 80)];
+    gather.duration = duration;
+    gather.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+    [glow addAnimation:gather forKey:@"chute"];
+    CAKeyframeAnimation *light = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    light.values = @[@0.6, @0.85, @0];
+    light.keyTimes = @[@0, @0.7, @1];
+    light.duration = duration;
+    [glow addAnimation:light forKey:@"lumiere"];
+    CABasicAnimation *clear = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    clear.fromValue = @1;
+    clear.toValue = @0;
+    clear.duration = duration * 0.85;
+    clear.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+    [_wall addAnimation:clear forKey:@"dissipation"];
+    [CATransaction commit];
+}
+@end
+
+// Waiting sign of the whole app: a small flame that flickers
+@implementation BureauFlameSpinnerView {
+    CALayer *_fire;
+    CAShapeLayer *_flame;
+    CAShapeLayer *_core;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.userInteractionEnabled = NO;
+        self.isAccessibilityElement = YES;
+        self.accessibilityLabel = @"En cours";
+        self.accessibilityTraits = UIAccessibilityTraitUpdatesFrequently;
+        _fire = [CALayer layer];
+        _flame = [CAShapeLayer layer];
+        _core = [CAShapeLayer layer];
+        [self.layer addSublayer:_fire];
+        [_fire addSublayer:_flame];
+        [_fire addSublayer:_core];
+        [self bureauApplyColors];
+    }
+    return self;
+}
+
+- (CGSize)intrinsicContentSize {
+    return CGSizeMake(20, 24);
+}
+
+- (void)bureauApplyColors {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _flame.fillColor = (dark ? BureauListFlameDark() : BureauListFlameLight()).CGColor;
+    _core.fillColor = (dark ? BureauListCoreDark() : BureauListCoreLight()).CGColor;
+    [CATransaction commit];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self bureauApplyColors];
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    // The flame alone (box 388...636 x 310...720 of the icon), as tall as the view
+    CGFloat h = self.bounds.size.height;
+    if (h < 1) {
+        return;
+    }
+    CGFloat k = h / 420.0;
+    CGPoint base = BureauHearthFlameBase();
+    CGAffineTransform scale = CGAffineTransformMakeScale(k, k);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _fire.bounds = CGRectMake(0, 0, 1024 * k, 1024 * k);
+    _fire.anchorPoint = CGPointMake(base.x / 1024.0, base.y / 1024.0);
+    _fire.position = CGPointMake(CGRectGetMidX(self.bounds), h - 2 * k);
+    UIBezierPath *flame = BureauHearthFlamePath();
+    [flame applyTransform:scale];
+    _flame.frame = _fire.bounds;
+    _flame.path = flame.CGPath;
+    UIBezierPath *core = BureauHearthCorePath();
+    [core applyTransform:scale];
+    _core.frame = _fire.bounds;
+    _core.path = core.CGPath;
+    [CATransaction commit];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window == nil) {
+        return;
+    }
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CAKeyframeAnimation *height = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
+        height.values = @[@1.0, @1.14, @0.9, @1.08, @0.96, @1.0];
+        height.duration = 0.9;
+        height.repeatCount = HUGE_VALF;
+        height.calculationMode = kCAAnimationCubic;
+        height.removedOnCompletion = NO;
+        [_fire addAnimation:height forKey:@"hauteur"];
+        CAKeyframeAnimation *width = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.x"];
+        width.values = @[@1.0, @0.93, @1.05, @0.96, @1.02, @1.0];
+        width.duration = 0.75;
+        width.repeatCount = HUGE_VALF;
+        width.calculationMode = kCAAnimationCubic;
+        width.removedOnCompletion = NO;
+        [_fire addAnimation:width forKey:@"largeur"];
+    }
+    CABasicAnimation *glow = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    glow.fromValue = @1.0;
+    glow.toValue = @0.55;
+    glow.duration = 0.5;
+    glow.autoreverses = YES;
+    glow.repeatCount = HUGE_VALF;
+    glow.removedOnCompletion = NO;
+    [_core addAnimation:glow forKey:@"lueur"];
+}
+@end
+
+// Haptics of the fire with Core Haptics: a swell for the flames of the transitions, a crackle
+// when the fire is stoked. Plain impacts where Core Haptics is not available.
+@implementation BureauHapticPlayer
+
++ (CHHapticEngine *)bureauEngine {
+    static CHHapticEngine *engine;
+    static BOOL tried;
+    if (!tried) {
+        tried = YES;
+        if ([CHHapticEngine capabilitiesForHardware].supportsHaptics) {
+            engine = [[CHHapticEngine alloc] initAndReturnError:nil];
+            engine.playsHapticsOnly = YES;
+            engine.autoShutdownEnabled = YES;
+            __weak CHHapticEngine *weakEngine = engine;
+            engine.resetHandler = ^{
+                [weakEngine startAndReturnError:nil];
+            };
+        }
+    }
+    return engine;
+}
+
++ (CHHapticEventParameter *)bureauParameter:(CHHapticEventParameterID)identifier value:(float)value {
+    return [[CHHapticEventParameter alloc] initWithParameterID:identifier value:value];
+}
+
++ (void)bureauPlay:(NSArray<CHHapticEvent *> *)events curves:(NSArray<CHHapticParameterCurve *> *)curves fallback:(void (^)(void))fallback {
+    CHHapticEngine *engine = [self bureauEngine];
+    if (engine == nil || ![engine startAndReturnError:nil]) {
+        fallback();
+        return;
+    }
+    CHHapticPattern *pattern = [[CHHapticPattern alloc] initWithEvents:events parameterCurves:curves error:nil];
+    id<CHHapticPatternPlayer> player = pattern != nil ? [engine createPlayerWithPattern:pattern error:nil] : nil;
+    if (player == nil || ![player startAtTime:CHHapticTimeImmediate error:nil]) {
+        fallback();
+    }
+}
+
++ (void)whooshRising:(BOOL)rising {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self whooshRising:rising];
+        });
+        return;
+    }
+    NSTimeInterval length = rising ? 0.42 : 0.36;
+    CHHapticEvent *rush = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous
+                                                         parameters:@[[self bureauParameter:CHHapticEventParameterIDHapticIntensity value:0.7],
+                                                                      [self bureauParameter:CHHapticEventParameterIDHapticSharpness value:0.18]]
+                                                       relativeTime:0
+                                                           duration:length];
+    NSArray<CHHapticParameterCurveControlPoint *> *points = rising
+        ? @[[[CHHapticParameterCurveControlPoint alloc] initWithRelativeTime:0 value:0.15],
+            [[CHHapticParameterCurveControlPoint alloc] initWithRelativeTime:length * 0.7 value:0.65],
+            [[CHHapticParameterCurveControlPoint alloc] initWithRelativeTime:length value:1.0]]
+        : @[[[CHHapticParameterCurveControlPoint alloc] initWithRelativeTime:0 value:0.9],
+            [[CHHapticParameterCurveControlPoint alloc] initWithRelativeTime:length * 0.3 value:0.5],
+            [[CHHapticParameterCurveControlPoint alloc] initWithRelativeTime:length value:0.05]];
+    CHHapticParameterCurve *curve = [[CHHapticParameterCurve alloc] initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl
+                                                                          controlPoints:points
+                                                                           relativeTime:0];
+    NSMutableArray<CHHapticEvent *> *events = [NSMutableArray arrayWithObject:rush];
+    if (rising) {
+        [events addObject:[[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticTransient
+                                                         parameters:@[[self bureauParameter:CHHapticEventParameterIDHapticIntensity value:0.85],
+                                                                      [self bureauParameter:CHHapticEventParameterIDHapticSharpness value:0.35]]
+                                                       relativeTime:length]];
+    }
+    [self bureauPlay:events curves:@[curve] fallback:^{
+        UIImpactFeedbackGenerator *soft = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
+        [soft impactOccurredWithIntensity:0.6];
+        if (rising) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(length * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [soft impactOccurred];
+            });
+        }
+    }];
+}
+
++ (void)crackle {
+    NSArray<NSNumber *> *times = @[@0, @0.07, @0.16];
+    NSArray<NSNumber *> *strengths = @[@0.55, @0.4, @0.25];
+    NSMutableArray<CHHapticEvent *> *events = [NSMutableArray array];
+    for (NSUInteger i = 0; i < times.count; i++) {
+        [events addObject:[[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticTransient
+                                                         parameters:@[[self bureauParameter:CHHapticEventParameterIDHapticIntensity value:strengths[i].floatValue],
+                                                                      [self bureauParameter:CHHapticEventParameterIDHapticSharpness value:0.7]]
+                                                       relativeTime:times[i].doubleValue]];
+    }
+    [self bureauPlay:events curves:@[] fallback:^{
+        BureauHaptic(BureauHapticKey);
+    }];
+}
+@end
+
+// The whole window under a hearth (re-lighting in place, closing from the home screen)
+static __weak BureauHearthCover *BureauCurrentCover;
+
+@implementation BureauHearthCover {
+    BureauHearthView *_hearth;
+    UILabel *_label;
+    BOOL _bureauRelight;
+    BOOL _leaving;
+}
+
++ (BureauHearthCover *)current {
+    return BureauCurrentCover;
+}
+
++ (BureauHearthCover *)showWithText:(NSString *)text relight:(BOOL)relight {
+    UIWindow *window = UIApplication.sharedApplication.delegate.window;
+    if (window == nil) {
+        return nil;
+    }
+    BureauHearthCover *cover = BureauCurrentCover;
+    if (cover == nil) {
+        cover = [[BureauHearthCover alloc] initWithFrame:window.bounds];
+        cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        cover.alpha = 0;
+        [window addSubview:cover];
+        BureauFade(0.25, ^{
+            cover.alpha = 1;
+        }, nil);
+        BureauCurrentCover = cover;
+    }
+    cover->_bureauRelight = relight;
+    cover->_label.text = text;
+    // Never left on screen: past 20 s something went wrong and the list must show
+    [NSObject cancelPreviousPerformRequestsWithTarget:cover selector:@selector(bureauTimeout) object:nil];
+    [cover performSelector:@selector(bureauTimeout) withObject:nil afterDelay:20];
+    return cover;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = BureauHearth();
+        _hearth = [[BureauHearthView alloc] initWithFrame:CGRectZero];
+        _hearth.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:_hearth];
+        _label = [[UILabel alloc] init];
+        _label.translatesAutoresizingMaskIntoConstraints = NO;
+        _label.textColor = UIColor.whiteColor;
+        _label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        _label.textAlignment = NSTextAlignmentCenter;
+        _label.numberOfLines = 0;
+        [self addSubview:_label];
+        // Same place and size as the hearth of the connection screen: one fades into the other
+        NSLayoutConstraint *size = [_hearth.widthAnchor constraintEqualToConstant:96];
+        size.priority = UILayoutPriorityDefaultHigh;
+        [NSLayoutConstraint activateConstraints:@[
+            size,
+            [_hearth.widthAnchor constraintLessThanOrEqualToAnchor:self.heightAnchor multiplier:0.28],
+            [_hearth.heightAnchor constraintEqualToAnchor:_hearth.widthAnchor],
+            [_hearth.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            [_hearth.centerYAnchor constraintEqualToAnchor:self.centerYAnchor constant:-18],
+            [_label.topAnchor constraintEqualToAnchor:_hearth.bottomAnchor constant:16],
+            [_label.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            [_label.widthAnchor constraintLessThanOrEqualToAnchor:self.widthAnchor constant:-48],
+        ]];
+        [_hearth bureauStartFlicker];
+    }
+    return self;
+}
+
+- (BOOL)relight {
+    return _bureauRelight;
+}
+
+- (void)calmDown {
+    [_hearth bureauCalmDown];
+}
+
+- (void)extinguish {
+    [_hearth bureauExtinguish];
+}
+
+- (void)bureauTimeout {
+    [self hideAfter:0];
+}
+
+- (void)hideAfter:(NSTimeInterval)delay {
+    if (_leaving) {
+        return;
+    }
+    _leaving = YES;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(bureauTimeout) object:nil];
+    if (BureauCurrentCover == self) {
+        BureauCurrentCover = nil;
+    }
+    [UIView animateWithDuration:0.3 delay:delay options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        self.alpha = 0;
+    } completion:^(BOOL finished) {
+        [self removeFromSuperview];
+    }];
 }
 @end
 
@@ -528,6 +1617,12 @@ static dispatch_queue_t BureauInputQueue(void) {
     NSTimeInterval _bureauStreamStart; // uptime when this screen was created (connection timings)
     BureauHearthView *_bureauHearth;   // hearth while connecting, nil once the picture is there
     UIView *_bureauToast;              // message on screen, replaced by the next one
+    UIView *_bureauVeil;               // dark of the hearth over the picture until the first image
+    UIButton *_bureauCancelButton;     // long wait: give up
+    UIView *_bureauZoomPill;           // "×2,5" while zooming
+    UILabel *_bureauZoomLabel;
+    BOOL _bureauWeakFire;              // poor connection: the flame of the round button is low
+    BOOL _bureauWeakToldOnce;
     BOOL _bureauFirstFrameSeen;
 #endif
 }
@@ -543,6 +1638,11 @@ static dispatch_queue_t BureauInputQueue(void) {
 #endif
     
 #if !TARGET_OS_TV
+    // Re-lit in place: the hearth over the window gives way to this screen's own hearth
+    BureauHearthCover *cover = [BureauHearthCover current];
+    if (cover.relight) {
+        [cover hideAfter:0.05];
+    }
     [[self revealViewController] setPrimaryViewController:self];
 #endif
 }
@@ -734,6 +1834,15 @@ static dispatch_queue_t BureauInputQueue(void) {
         [self.view addSubview:_streamView];
     }
     
+#if !TARGET_OS_TV
+    // Accio PC: the dark of the hearth over the picture until the first image, then opened by the
+    // fire from the hearth outwards (bureauRevealPicture)
+    _bureauVeil = [[UIView alloc] initWithFrame:self.view.bounds];
+    _bureauVeil.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _bureauVeil.backgroundColor = BureauHearth();
+    _bureauVeil.userInteractionEnabled = NO;
+    [self.view addSubview:_bureauVeil];
+#endif
     [self.view addSubview:_stageLabel];
     [self.view addSubview:_spinner];
     [self.view addSubview:_tipLabel];
@@ -771,6 +1880,13 @@ static dispatch_queue_t BureauInputQueue(void) {
     ]];
     _tipLabel.textColor = [UIColor colorWithWhite:1 alpha:0.6];
     [_bureauHearth bureauStartFlicker];
+    // Touching the fire stokes it; a long wait makes it whirl and shows a way out
+    _bureauHearth.userInteractionEnabled = YES;
+    [_bureauHearth addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bureauStokeFire)]];
+    __weak typeof(self) weakStream = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakStream bureauLongWait];
+    });
     [self setupBureauToolbar];
 #endif
 }
@@ -834,6 +1950,9 @@ static dispatch_queue_t BureauInputQueue(void) {
 }
 
 - (void)scrollViewDidZoom:(UIScrollView *)scrollView {
+    if (scrollView == _scrollView && scrollView.isZooming) {
+        [self bureauShowZoomLevel];
+    }
     if (scrollView == _scrollView && _bureauZoomAnchored) {
         [self bureauCenterOnCursor];
     }
@@ -1083,6 +2202,7 @@ static dispatch_queue_t BureauInputQueue(void) {
         BureauFade(0.25, ^{
             self->_stageLabel.alpha = 0;
             self->_tipLabel.alpha = 0;
+            self->_bureauCancelButton.alpha = 0;
         }, ^(BOOL finished) {
             self->_stageLabel.hidden = YES;
             self->_tipLabel.hidden = YES;
@@ -1194,7 +2314,11 @@ static dispatch_queue_t BureauInputQueue(void) {
         }
         
 #if !TARGET_OS_TV
-        [self->_bureauHearth bureauExtinguish];
+        if (self->_bureauHearth != nil) {
+            [self->_bureauHearth bureauExtinguish];
+        } else {
+            [self bureauShowLostConnection];
+        }
         BureauHaptic(BureauHapticError);
 #endif
         UIAlertController* conTermAlert = [UIAlertController alertControllerWithTitle:title
@@ -1204,7 +2328,11 @@ static dispatch_queue_t BureauInputQueue(void) {
         [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+#if TARGET_OS_TV
         [self presentViewController:conTermAlert animated:YES completion:nil];
+#else
+        [self bureauPresentAfterFire:conTermAlert];
+#endif
     });
 
     [_streamMan stopStream];
@@ -1265,9 +2393,13 @@ static dispatch_queue_t BureauInputQueue(void) {
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+#if TARGET_OS_TV
         [self presentViewController:alert animated:YES completion:nil];
+#else
+        [self bureauPresentAfterFire:alert];
+#endif
     });
-    
+
     [_streamMan stopStream];
 }
 
@@ -1290,7 +2422,11 @@ static dispatch_queue_t BureauInputQueue(void) {
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
+#if TARGET_OS_TV
         [self presentViewController:alert animated:YES completion:nil];
+#else
+        [self bureauPresentAfterFire:alert];
+#endif
     });
 }
 
@@ -1331,6 +2467,13 @@ static dispatch_queue_t BureauInputQueue(void) {
     }
     
     dispatch_async(dispatch_get_main_queue(), ^{
+#if !TARGET_OS_TV
+        // Accio PC: nothing written over the PC; the flame of the round button lowers meanwhile
+        [self bureauSetWeakFire:(status == CONN_STATUS_POOR)];
+        if (YES) {
+            return;
+        }
+#endif
         switch (status) {
             case CONN_STATUS_OKAY:
                 [self updateOverlayText:nil];
@@ -1411,6 +2554,231 @@ static dispatch_queue_t BureauInputQueue(void) {
     }, nil);
     [self bureauFabWake];
 }
+
+// Accio PC: the light of the opening flames has fallen into the hearth
+- (void)bureauHearthLand {
+    [_bureauHearth bureauLand];
+}
+
+// Touching the hearth while waiting stokes the fire (nothing else)
+- (void)bureauStokeFire {
+    [_bureauHearth bureauStoke];
+}
+
+// Long wait (8 s without the picture): the fire slowly whirls and a way out appears
+- (void)bureauLongWait {
+    if (_bureauHearth == nil || _bureauFirstFrameSeen || _bureauCancelButton != nil || self.view.window == nil) {
+        return;
+    }
+    [_bureauHearth bureauSetWhirl:YES];
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cancel setTitle:@"Annuler" forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    [cancel setTitleColor:[UIColor colorWithWhite:1 alpha:0.8] forState:UIControlStateNormal];
+    cancel.translatesAutoresizingMaskIntoConstraints = NO;
+    [cancel addTarget:self action:@selector(bureauCancelConnection) forControlEvents:UIControlEventTouchUpInside];
+    cancel.alpha = 0;
+    [self.view addSubview:cancel];
+    [NSLayoutConstraint activateConstraints:@[
+        [cancel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [cancel.topAnchor constraintEqualToAnchor:_stageLabel.bottomAnchor constant:22],
+        [cancel.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+    ]];
+    _bureauCancelButton = cancel;
+    BureauFade(0.4, ^{
+        cancel.alpha = 1;
+    }, nil);
+}
+
+- (void)bureauCancelConnection {
+    BureauHaptic(BureauHapticTap);
+    [self bureauDropCancel];
+    [MainFrameViewController bureauCancelResume];
+    [self returnToMainFrame];
+}
+
+- (void)bureauDropCancel {
+    UIButton *cancel = _bureauCancelButton;
+    _bureauCancelButton = nil;
+    if (cancel != nil) {
+        BureauFade(0.2, ^{
+            cancel.alpha = 0;
+        }, ^(BOOL finished) {
+            [cancel removeFromSuperview];
+        });
+    }
+}
+
+// First picture: the dark of the hearth opens from the fire outwards, edged with emerald
+// flames, then a light veil of soot clears from the edges of the screen
+- (void)bureauRevealPicture {
+    UIView *veil = _bureauVeil;
+    _bureauVeil = nil;
+    if (veil == nil) {
+        return;
+    }
+    if (UIAccessibilityIsReduceMotionEnabled() || veil.window == nil) {
+        BureauFade(0.3, ^{
+            veil.alpha = 0;
+        }, ^(BOOL finished) {
+            [veil removeFromSuperview];
+        });
+        return;
+    }
+    CGRect bounds = veil.bounds;
+    CGPoint center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds) - 18);
+    CGFloat far = hypot(MAX(center.x, bounds.size.width - center.x), MAX(center.y, bounds.size.height - center.y)) * 1.25 + 40;
+    UIBezierPath *closed = [UIBezierPath bezierPathWithRect:bounds];
+    BureauAppendFlameRing(closed, center, 10, 13, 0);
+    UIBezierPath *open = [UIBezierPath bezierPathWithRect:bounds];
+    BureauAppendFlameRing(open, center, far, 13, 1.4);
+    UIBezierPath *ringFrom = [UIBezierPath bezierPath];
+    BureauAppendFlameRing(ringFrom, center, 10, 13, 0);
+    UIBezierPath *ringTo = [UIBezierPath bezierPath];
+    BureauAppendFlameRing(ringTo, center, far, 13, 1.4);
+    CAShapeLayer *hole = [CAShapeLayer layer];
+    hole.frame = bounds;
+    hole.fillRule = kCAFillRuleEvenOdd;
+    hole.path = open.CGPath;
+    veil.layer.mask = hole;
+    CAShapeLayer *halo = [CAShapeLayer layer];
+    halo.frame = bounds;
+    halo.fillColor = nil;
+    halo.strokeColor = [BureauFlame() colorWithAlphaComponent:0.28].CGColor;
+    halo.lineWidth = 16;
+    halo.lineJoin = kCALineJoinRound;
+    halo.path = ringTo.CGPath;
+    halo.opacity = 0;
+    CAShapeLayer *rim = [CAShapeLayer layer];
+    rim.frame = bounds;
+    rim.fillColor = nil;
+    rim.strokeColor = BureauFlame().CGColor;
+    rim.lineWidth = 3;
+    rim.lineJoin = kCALineJoinRound;
+    rim.path = ringTo.CGPath;
+    rim.opacity = 0;
+    [self.view.layer insertSublayer:halo above:veil.layer];
+    [self.view.layer insertSublayer:rim above:halo];
+    CFTimeInterval duration = 0.62;
+    CAMediaTimingFunction *outwards = [CAMediaTimingFunction functionWithControlPoints:0.5 :0.0 :0.75 :1.0];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        [veil removeFromSuperview];
+        [rim removeFromSuperlayer];
+        [halo removeFromSuperlayer];
+    }];
+    CABasicAnimation *opening = [CABasicAnimation animationWithKeyPath:@"path"];
+    opening.fromValue = (__bridge id)closed.CGPath;
+    opening.toValue = (__bridge id)open.CGPath;
+    opening.duration = duration;
+    opening.timingFunction = outwards;
+    [hole addAnimation:opening forKey:@"ouverture"];
+    for (CAShapeLayer *edge in @[rim, halo]) {
+        CABasicAnimation *grow = [CABasicAnimation animationWithKeyPath:@"path"];
+        grow.fromValue = (__bridge id)ringFrom.CGPath;
+        grow.toValue = (__bridge id)ringTo.CGPath;
+        grow.duration = duration;
+        grow.timingFunction = outwards;
+        CAKeyframeAnimation *shine = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+        shine.values = @[@0, @1, @1, @0];
+        shine.keyTimes = @[@0, @0.12, @0.55, @1];
+        shine.duration = duration;
+        [edge addAnimation:grow forKey:@"bord"];
+        [edge addAnimation:shine forKey:@"eclat"];
+    }
+    [CATransaction commit];
+    [self bureauSootVignette];
+}
+
+// Out of the fireplace with a little soot: the edges darken an instant, then clear
+- (void)bureauSootVignette {
+    UIColor *soot = BureauHearth();
+    CAGradientLayer *vignette = [CAGradientLayer layer];
+    vignette.type = kCAGradientLayerRadial;
+    vignette.colors = @[(id)[soot colorWithAlphaComponent:0].CGColor, (id)[soot colorWithAlphaComponent:0].CGColor,
+                        (id)[soot colorWithAlphaComponent:0.6].CGColor];
+    vignette.locations = @[@0, @0.55, @1];
+    vignette.startPoint = CGPointMake(0.5, 0.5);
+    vignette.endPoint = CGPointMake(1, 1);
+    vignette.frame = self.view.bounds;
+    vignette.opacity = 0;
+    UIView *picture = _scrollView != nil ? (UIView *)_scrollView : (UIView *)_streamView;
+    [self.view.layer insertSublayer:vignette above:picture.layer];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        [vignette removeFromSuperlayer];
+    }];
+    CAKeyframeAnimation *clear = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    clear.values = @[@0, @1, @0];
+    clear.keyTimes = @[@0, @0.3, @1];
+    clear.duration = 1.1;
+    [vignette addAnimation:clear forKey:@"suie"];
+    [CATransaction commit];
+}
+
+// Connection lost during the session (not chosen): the picture dims, a small fire turns red,
+// sputters and dies down; the alert comes after
+- (void)bureauShowLostConnection {
+    if (self.view.window == nil) {
+        return;
+    }
+    UIView *dim = [[UIView alloc] initWithFrame:self.view.bounds];
+    dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    dim.backgroundColor = [BureauHearth() colorWithAlphaComponent:0.78];
+    dim.userInteractionEnabled = NO;
+    dim.alpha = 0;
+    [self.view addSubview:dim];
+    CGFloat side = MIN(76, self.view.bounds.size.height * 0.24);
+    BureauHearthView *hearth = [[BureauHearthView alloc] initWithFrame:CGRectMake(0, 0, side, side)];
+    hearth.center = CGPointMake(CGRectGetMidX(dim.bounds), CGRectGetMidY(dim.bounds) - 18);
+    hearth.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                              UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    [dim addSubview:hearth];
+    BureauFade(0.35, ^{
+        dim.alpha = 1;
+    }, nil);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [hearth bureauExtinguish];
+    });
+}
+
+// The fire tells it first (red, then an ember), the alert comes after
+- (void)bureauPresentAfterFire:(UIViewController *)alert {
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        StreamFrameViewController *strongSelf = weakSelf;
+        if (strongSelf == nil || strongSelf.view.window == nil) {
+            return;
+        }
+        [strongSelf presentViewController:alert animated:YES completion:nil];
+    });
+}
+
+// Chosen disconnection: the picture burns away from the bottom in emerald flames, the hearth
+// appears, then the screen goes back into its PC's row (BureauHearthAnimator)
+- (void)bureauBurnThen:(void (^)(void))then {
+    if (UIAccessibilityIsReduceMotionEnabled() || self.view.window == nil) {
+        then();
+        return;
+    }
+    [self.view endEditing:YES];
+    BureauFlameCurtainView *curtain = [[BureauFlameCurtainView alloc] initWithFrame:self.view.bounds];
+    [self.view addSubview:curtain];
+    CGFloat side = MIN(96, self.view.bounds.size.height * 0.28);
+    BureauHearthView *hearth = [[BureauHearthView alloc] initWithFrame:CGRectMake(0, 0, side, side)];
+    hearth.center = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds) - 18);
+    hearth.alpha = 0;
+    [BureauHapticPlayer whooshRising:NO];
+    [curtain riseWithDuration:0.38 completion:^{
+        [self.view addSubview:hearth];
+        [hearth bureauStartFlicker];
+        BureauFade(0.12, ^{
+            hearth.alpha = 1;
+        }, ^(BOOL finished) {
+            then();
+        });
+    }];
+}
 #endif
 
 - (void) videoContentShown {
@@ -1421,6 +2789,8 @@ static dispatch_queue_t BureauInputQueue(void) {
         _bureauHearth = nil;
         BureauHaptic(BureauHapticLand);
     }
+    [self bureauRevealPicture];
+    [self bureauDropCancel];
 #endif
     if (!_bureauFirstFrameSeen) {
         _bureauFirstFrameSeen = YES;
@@ -1552,6 +2922,8 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = @"MoonlightBureauOrientatio
     }
     [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)lock forKey:BUREAU_ORIENTATION_LOCK_KEY];
     [self bureauApplyOrientationLock];
+    [self bureauShowToast:(lock != 0 ? @"Orientation verrouillée" : @"Orientation libre")
+                     icon:(lock != 0 ? @"lock.rotation" : @"lock.rotation.open") fromCenter:NO];
 }
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
@@ -1723,14 +3095,160 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     }];
 }
 
+// Accio PC: pressing the round button sinks it a little, it springs back
+- (void)bureauFabPressed {
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        return;
+    }
+    [UIView animateWithDuration:0.08 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self->_bureauFab.transform = CGAffineTransformMakeScale(0.9, 0.9);
+    } completion:^(BOOL finished) {
+        [UIView animateWithDuration:0.4 delay:0 usingSpringWithDamping:0.7 initialSpringVelocity:0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+            self->_bureauFab.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }];
+}
+
+// Poor connection: the flame of the round button lowers while it lasts (said once in words)
+- (void)bureauSetWeakFire:(BOOL)weak {
+    if (_bureauFab == nil || weak == _bureauWeakFire) {
+        return;
+    }
+    _bureauWeakFire = weak;
+    UIImage *glyph = BureauFlameGlyph(22, weak ? 0.62 : 1);
+    [UIView transitionWithView:_bureauFab duration:0.4 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
+        UIButtonConfiguration *config = self->_bureauFab.configuration;
+        if (config != nil) {
+            config.image = glyph;
+            self->_bureauFab.configuration = config;
+        } else {
+            [self->_bureauFab setImage:glyph forState:UIControlStateNormal];
+        }
+    } completion:nil];
+    if (weak && !_bureauWeakToldOnce) {
+        _bureauWeakToldOnce = YES;
+        [self bureauShowToast:@"Connexion faible" icon:@"wifi.exclamationmark" fromCenter:NO];
+    }
+}
+
+// What leaves for the PC (pasted text, sent text) rises and dissolves into the picture
+- (void)bureauSendFlight:(NSString *)text fromComposer:(BOOL)fromComposer {
+    if (UIAccessibilityIsReduceMotionEnabled() || self.view.window == nil || text.length == 0) {
+        return;
+    }
+    NSString *shown = [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    if (shown.length > 42) {
+        shown = [[shown substringToIndex:40] stringByAppendingString:@"…"];
+    }
+    UIVisualEffectView *pill = [[UIVisualEffectView alloc] initWithEffect:BureauGlass()];
+    pill.layer.cornerRadius = 16;
+    pill.clipsToBounds = YES;
+    pill.userInteractionEnabled = NO;
+    UILabel *label = [[UILabel alloc] init];
+    label.text = shown;
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    label.lineBreakMode = NSLineBreakByTruncatingTail;
+    [label sizeToFit];
+    CGFloat width = MIN(label.bounds.size.width, self.view.bounds.size.width - 80);
+    CGSize size = CGSizeMake(width + 28, label.bounds.size.height + 16);
+    pill.frame = CGRectMake(0, 0, size.width, size.height);
+    label.frame = CGRectMake(14, 8, width, size.height - 16);
+    [pill.contentView addSubview:label];
+    CGPoint start;
+    if (fromComposer && _bureauComposer != nil && !_bureauComposer.hidden) {
+        CGRect composer = _bureauComposer.frame;
+        start = CGPointMake(CGRectGetMidX(composer), CGRectGetMinY(composer) - size.height / 2 - 6);
+    } else {
+        CGFloat bottom = self.view.bounds.size.height - self.view.safeAreaInsets.bottom;
+        if (_bureauKeyboardShown) {
+            bottom = MIN(bottom, CGRectGetMinY(_bureauKeyboardFrame));
+        }
+        start = CGPointMake(CGRectGetMidX(self.view.bounds), bottom - 70);
+    }
+    CGRect area = [self bureauPictureArea];
+    CGPoint end = CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area) - area.size.height * 0.1);
+    pill.center = start;
+    pill.alpha = 0;
+    [self.view addSubview:pill];
+    [UIView animateKeyframesWithDuration:0.7 delay:0 options:UIViewKeyframeAnimationOptionCalculationModeCubic animations:^{
+        [UIView addKeyframeWithRelativeStartTime:0 relativeDuration:0.18 animations:^{
+            pill.alpha = 1;
+        }];
+        [UIView addKeyframeWithRelativeStartTime:0.15 relativeDuration:0.85 animations:^{
+            pill.center = end;
+            pill.transform = CGAffineTransformMakeScale(0.55, 0.55);
+        }];
+        [UIView addKeyframeWithRelativeStartTime:0.55 relativeDuration:0.45 animations:^{
+            pill.alpha = 0;
+        }];
+    } completion:^(BOOL finished) {
+        [pill removeFromSuperview];
+    }];
+}
+
+// While zooming: "×2,5" at the top, gone a moment after the fingers stop
+- (void)bureauShowZoomLevel {
+    if (_bureauZoomPill == nil) {
+        UIVisualEffectView *pill = [[UIVisualEffectView alloc] initWithEffect:BureauGlass()];
+        pill.layer.cornerRadius = 15;
+        pill.clipsToBounds = YES;
+        pill.userInteractionEnabled = NO;
+        pill.translatesAutoresizingMaskIntoConstraints = NO;
+        UILabel *label = [[UILabel alloc] init];
+        label.textColor = UIColor.whiteColor;
+        label.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightSemibold];
+        label.translatesAutoresizingMaskIntoConstraints = NO;
+        [pill.contentView addSubview:label];
+        [self.view addSubview:pill];
+        [NSLayoutConstraint activateConstraints:@[
+            [label.leadingAnchor constraintEqualToAnchor:pill.contentView.leadingAnchor constant:12],
+            [label.trailingAnchor constraintEqualToAnchor:pill.contentView.trailingAnchor constant:-12],
+            [label.topAnchor constraintEqualToAnchor:pill.contentView.topAnchor constant:6],
+            [label.bottomAnchor constraintEqualToAnchor:pill.contentView.bottomAnchor constant:-6],
+            [pill.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+            [pill.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
+        ]];
+        pill.alpha = 0;
+        _bureauZoomPill = pill;
+        _bureauZoomLabel = label;
+    }
+    static NSNumberFormatter *format;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        format = [[NSNumberFormatter alloc] init];
+        format.locale = [NSLocale localeWithLocaleIdentifier:@"fr_FR"];
+        format.minimumFractionDigits = 0;
+        format.maximumFractionDigits = 1;
+    });
+    _bureauZoomLabel.text = [NSString stringWithFormat:@"×%@", [format stringFromNumber:@(_scrollView.zoomScale)] ?: @"1"];
+    [self.view bringSubviewToFront:_bureauZoomPill];
+    UIView *pill = _bureauZoomPill;
+    if (pill.alpha < 1) {
+        BureauFade(0.15, ^{
+            pill.alpha = 1;
+        }, nil);
+    }
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(bureauHideZoomLevel) object:nil];
+    [self performSelector:@selector(bureauHideZoomLevel) withObject:nil afterDelay:0.9];
+}
+
+- (void)bureauHideZoomLevel {
+    UIView *pill = _bureauZoomPill;
+    BureauFade(0.3, ^{
+        pill.alpha = 0;
+    }, nil);
+}
+
 - (void)setupBureauToolbar {
     // Like Chrome Remote Desktop (remoting/ios/app/host_view_controller.mm): one small round
     // button in a bottom corner, which rides above the keyboard; everything else is in its menu,
     // so almost nothing covers the PC screen. Side (left/right) chosen in the menu, remembered.
     _bureauFab = [UIButton buttonWithType:UIButtonTypeSystem];
     _bureauFab.translatesAutoresizingMaskIntoConstraints = NO;
-    UIImageSymbolConfiguration *fabConfig = [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightSemibold];
-    [_bureauFab setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:fabConfig] forState:UIControlStateNormal];
+    // Accio PC: the flame of the icon instead of the three dots
+    [_bureauFab setImage:BureauFlameGlyph(22, 1) forState:UIControlStateNormal];
     _bureauFab.tintColor = UIColor.whiteColor;
     _bureauFab.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.55];
     _bureauFab.layer.cornerRadius = 22;
@@ -1749,7 +3267,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     }
     if (@available(iOS 26.0, *)) {
         UIButtonConfiguration *glass = [UIButtonConfiguration glassButtonConfiguration];
-        glass.image = [UIImage systemImageNamed:@"ellipsis" withConfiguration:fabConfig];
+        glass.image = BureauFlameGlyph(22, 1);
         glass.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
         glass.baseForegroundColor = UIColor.whiteColor;
         _bureauFab.configuration = glass;
@@ -1758,6 +3276,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     }
     // Fades after a few seconds without use, so it hides less of the PC; back at the first touch
     [_bureauFab addTarget:self action:@selector(bureauFabWake) forControlEvents:UIControlEventTouchDown];
+    [_bureauFab addTarget:self action:@selector(bureauFabPressed) forControlEvents:UIControlEventTouchDown];
     [self.view addSubview:_bureauFab];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     _bureauFabLeft = [_bureauFab.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12];
@@ -1845,6 +3364,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     [[NSUserDefaults standardUserDefaults] setBool:muted forKey:BUREAU_MUTED_KEY];
     BureauSetAudioMuted(muted);
     [self bureauRefreshMuteTile];
+    [self bureauShowToast:(muted ? @"Son coupé" : @"Son rétabli") icon:(muted ? @"speaker.slash.fill" : @"speaker.wave.2.fill") fromCenter:NO];
 }
 
 - (void)bureauRefreshMuteTile {
@@ -2107,6 +3627,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             if (fabs(target - _scrollView.zoomScale) > 0.01) {
                 [_scrollView setZoomScale:zoom animated:NO];
                 [self bureauCenterOnCursor];
+                [self bureauShowZoomLevel];
             }
         }
         return;
@@ -2515,8 +4036,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         _bureauDragRing.userInteractionEnabled = NO;
         _bureauDragRing.layer.cornerRadius = 15;
         _bureauDragRing.layer.borderWidth = 2;
-        _bureauDragRing.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.9].CGColor;
-        _bureauDragRing.backgroundColor = [UIColor colorWithWhite:1 alpha:0.15];
+        // Emerald ring with a light heart, like the fire of the icon
+        _bureauDragRing.layer.borderColor = BureauAccentOnDark().CGColor;
+        _bureauDragRing.backgroundColor = [BureauCore() colorWithAlphaComponent:0.28];
         [self.view addSubview:_bureauDragRing];
     }
     [self bureauPlaceDragRing];
@@ -2527,6 +4049,17 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         self->_bureauDragRing.alpha = 1;
         self->_bureauDragRing.transform = CGAffineTransformIdentity;
     }];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CABasicAnimation *beat = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        beat.fromValue = @1.0;
+        beat.toValue = @1.14;
+        beat.duration = 0.55;
+        beat.autoreverses = YES;
+        beat.repeatCount = HUGE_VALF;
+        beat.beginTime = CACurrentMediaTime() + 0.15;
+        beat.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [_bureauDragRing.layer addAnimation:beat forKey:@"battement"];
+    }
     BureauHaptic(BureauHapticTap);
 }
 
@@ -2534,6 +4067,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     if (_bureauDragRing != nil && _bureauDragRing.alpha > 0) {
         BureauHaptic(BureauHapticKey); // the button of the PC is released
     }
+    [_bureauDragRing.layer removeAnimationForKey:@"battement"];
     [UIView animateWithDuration:0.2 animations:^{
         self->_bureauDragRing.alpha = 0;
     }];
@@ -2554,11 +4088,19 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     if (_bureauPrivacyBlur != nil) {
         return;
     }
-    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleRegular]];
-    blur.frame = self.view.bounds;
-    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view addSubview:blur];
-    _bureauPrivacyBlur = blur;
+    // Accio PC: the app switcher shows the banked fire, not the PC
+    UIView *banked = [[UIView alloc] initWithFrame:self.view.bounds];
+    banked.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    banked.backgroundColor = BureauHearth();
+    CGFloat side = MIN(84, self.view.bounds.size.height * 0.25);
+    BureauHearthView *hearth = [[BureauHearthView alloc] initWithFrame:CGRectMake(0, 0, side, side)];
+    hearth.center = CGPointMake(CGRectGetMidX(banked.bounds), CGRectGetMidY(banked.bounds) - 18);
+    hearth.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                              UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    [hearth bureauSetBanked];
+    [banked addSubview:hearth];
+    [self.view addSubview:banked];
+    _bureauPrivacyBlur = banked;
 }
 
 - (void)bureauHidePrivacyBlur {
@@ -2592,8 +4134,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         Log(LOG_I, @"Moonlight Bureau: disconnect, closing the PC session");
         [MainFrameViewController bureauCancelResume];
-        [self returnToMainFrame];
-        [MainFrameViewController bureauCloseSessionOnPC];
+        // Accio PC: the picture burns away into the hearth, which goes back into its row
+        [self bureauBurnThen:^{
+            [MainFrameViewController bureauExpectLanding];
+            [self returnToMainFrame];
+            [MainFrameViewController bureauCloseSessionOnPC];
+        }];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -2645,6 +4191,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         if (address.length > 0 && BureauSendToPCClipboard(address, port, data)) {
             usleep(50 * 1000);
             [self bureauKeyPressSync:BUREAU_VK_V modifiers:MODIFIER_CTRL];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self bureauSendFlight:@"Collé sur le PC" fromComposer:NO];
+            });
             return;
         }
         Log(LOG_W, @"Moonlight Bureau: PC clipboard helper unreachable on %@:%u", address, port);
@@ -2703,7 +4252,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             } else {
                 UIPasteboard.generalPasteboard.string = text;
                 BureauHaptic(BureauHapticSuccess);
-                [self bureauShowToast:[NSString stringWithFormat:@"Copié sur l'iPhone (%lu caractères)", (unsigned long)text.length]];
+                // Accio! What comes from the PC flies out of the picture towards you
+                [self bureauShowToast:[NSString stringWithFormat:@"Copié sur l'iPhone (%lu caractères)", (unsigned long)text.length]
+                                 icon:@"arrow.down.doc.fill" fromCenter:YES];
             }
         });
     });
@@ -2711,6 +4262,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 // Short message at the top, gone by itself
 - (void)bureauShowToast:(NSString *)text {
+    [self bureauShowToast:text icon:nil fromCenter:NO];
+}
+
+// With a symbol, the symbol pops in. From the centre: the message flies up out of the PC picture
+// towards you (what comes from the PC to the iPhone).
+- (void)bureauShowToast:(NSString *)text icon:(NSString *)symbol fromCenter:(BOOL)fromCenter {
     UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:BureauGlass()];
     box.layer.cornerRadius = 14;
     box.clipsToBounds = YES;
@@ -2722,8 +4279,20 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
     label.numberOfLines = 0;
     label.textAlignment = NSTextAlignmentCenter;
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    [box.contentView addSubview:label];
+    UIImageView *icon = nil;
+    if (symbol != nil) {
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold];
+        icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:config]];
+        icon.tintColor = UIColor.whiteColor;
+        [icon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [icon setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    }
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:(icon != nil ? @[icon, label] : @[label])];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 8;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [box.contentView addSubview:row];
     // One message at a time: the previous one gives way
     UIView *previous = _bureauToast;
     if (previous != nil) {
@@ -2736,23 +4305,49 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     _bureauToast = box;
     [self.view addSubview:box];
     [NSLayoutConstraint activateConstraints:@[
-        [label.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:14],
-        [label.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-14],
-        [label.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:9],
-        [label.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-9],
+        [row.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:14],
+        [row.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-14],
+        [row.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:9],
+        [row.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-9],
         [box.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [box.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
         [box.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-40],
     ]];
     BOOL still = UIAccessibilityIsReduceMotionEnabled();
     box.alpha = 0;
-    if (!still) {
-        box.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.96, 0.96), CGAffineTransformMakeTranslation(0, -8));
+    if (!still && fromCenter) {
+        [self.view layoutIfNeeded];
+        CGRect area = [self bureauPictureArea];
+        CGFloat dx = CGRectGetMidX(area) - box.center.x;
+        CGFloat dy = CGRectGetMidY(area) - box.center.y;
+        box.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.5, 0.5), CGAffineTransformMakeTranslation(dx, dy));
+        [UIView animateKeyframesWithDuration:0.6 delay:0 options:UIViewKeyframeAnimationOptionCalculationModeCubic animations:^{
+            [UIView addKeyframeWithRelativeStartTime:0 relativeDuration:0.3 animations:^{
+                box.alpha = 1;
+            }];
+            [UIView addKeyframeWithRelativeStartTime:0 relativeDuration:0.55 animations:^{
+                box.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.85, 0.85),
+                                                        CGAffineTransformMakeTranslation(dx * 0.35, dy * 0.3 - 24));
+            }];
+            [UIView addKeyframeWithRelativeStartTime:0.55 relativeDuration:0.45 animations:^{
+                box.transform = CGAffineTransformIdentity;
+            }];
+        } completion:nil];
+    } else {
+        if (!still) {
+            box.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.96, 0.96), CGAffineTransformMakeTranslation(0, -8));
+        }
+        BureauSpring(BureauMotionStandard, ^{
+            box.alpha = 1;
+            box.transform = CGAffineTransformIdentity;
+        }, nil);
     }
-    BureauSpring(BureauMotionStandard, ^{
-        box.alpha = 1;
-        box.transform = CGAffineTransformIdentity;
-    }, nil);
+    if (icon != nil && !still) {
+        icon.transform = CGAffineTransformMakeScale(0.4, 0.4);
+        [UIView animateWithDuration:0.5 delay:0.15 usingSpringWithDamping:0.6 initialSpringVelocity:0 options:0 animations:^{
+            icon.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }
     __weak UIView *weakBox = box;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2873,6 +4468,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // The PC screen size changes: a resumed session would keep the old virtual screen, so the PC
 // session is closed and a new one starts by itself
 - (void)bureauSwitchImageMode {
+    [BureauHearthCover showWithText:@"Changement d'image…" relight:YES];
     BOOL toFull = ![DataManager bureauImageIsFullScreen];
     [DataManager bureauSetImageFullScreen:toFull];
     BureauDiagEvent(@"image", @{@"full": @(toFull)});
@@ -2887,6 +4483,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // app reconnects to it at once (same path as coming back from the background)
 - (void)bureauReconnect {
     BureauDiagEvent(@"reconnect", nil);
+    [BureauHearthCover showWithText:@"Reconnexion…" relight:YES];
     [MainFrameViewController bureauRequestResume];
     [self returnToMainFrame];
 }
@@ -3047,6 +4644,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [self bureauTakeComposedText:^(NSString *text) {
         if (text.length > 0) {
             BureauHaptic(BureauHapticKey);
+            [self bureauSendFlight:text fromComposer:YES];
             [self bureauSendTextToPC:text];
         }
     }];
@@ -3056,6 +4654,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     BureauHaptic(BureauHapticKey);
     [self bureauTakeComposedText:^(NSString *text) {
         if (text.length > 0) {
+            [self bureauSendFlight:text fromComposer:YES];
             [self bureauSendTextToPC:text];
         }
         [self bureauSendKey:BUREAU_VK_RETURN modifiers:0];
