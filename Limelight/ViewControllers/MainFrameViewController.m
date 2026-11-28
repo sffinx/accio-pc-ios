@@ -40,6 +40,7 @@
 #if !TARGET_OS_TV
 #import <Network/Network.h>
 #include <os/proc.h>
+#include <sys/utsname.h>
 #import "../Utility/BureauDiag.h"
 #import "HttpResponse.h"
 #import "HttpRequest.h"

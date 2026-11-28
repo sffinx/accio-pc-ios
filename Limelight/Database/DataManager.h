@@ -41,6 +41,8 @@
 // Moonlight Bureau: default profile for this phone (Safe Area, 120 FPS, 30 Mb/s, touchpad, HEVC...)
 - (void) applyBureauProfile;
 - (void) applyBureauProfileIfNeeded;
+// Whole screen in landscape, physical pixels (Moonlight Bureau default resolution)
++ (CGSize) bureauFullScreenSize;
 
 - (void) updateUniqueId:(NSString*)uniqueId;
 - (NSString*) getUniqueId;
