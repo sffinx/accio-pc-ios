@@ -1919,13 +1919,19 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                                      symbol:(locked ? @"lock.rotation.open" : @"lock.rotation")
                                     handler:^{ [weakSelf bureauToggleOrientationLock]; }]];
     [viewItems addObject:[self bureauAction:@"Données consommées" symbol:@"chart.bar" handler:^{ [weakSelf bureauShowDataUsage]; }]];
+    // Data mode: switched on or off at any time, on any network (mobile data or a weak
+    // Wi-Fi); the session reconnects by itself with the new quality
+    UIAction *dataMode;
     if ([MainFrameViewController bureauSessionInDataMode]) {
-        [viewItems addObject:[self bureauAction:@"Mode données : activé" symbol:@"antenna.radiowaves.left.and.right"
-                                        handler:^{ [weakSelf bureauAskDisableDataMode]; }]];
-    } else if ([MainFrameViewController bureauOnMobileData]) {
-        [viewItems addObject:[self bureauAction:@"Mode données : désactivé" symbol:@"antenna.radiowaves.left.and.right.slash"
-                                        handler:^{ [weakSelf bureauEnableDataMode]; }]];
+        dataMode = [self bureauAction:@"Mode données : activé" symbol:@"antenna.radiowaves.left.and.right"
+                              handler:^{ [weakSelf bureauAskDisableDataMode]; }];
+        dataMode.subtitle = [MainFrameViewController bureauDataModeChoice] > 0 ? @"Choisi à la main" : @"Automatique en 4G/5G";
+    } else {
+        dataMode = [self bureauAction:@"Mode données : désactivé" symbol:@"antenna.radiowaves.left.and.right.slash"
+                              handler:^{ [weakSelf bureauEnableDataMode]; }];
+        dataMode.subtitle = @"60 i/s, peu de données : 4G/5G ou connexion faible";
     }
+    [viewItems addObject:dataMode];
     BOOL left = [defaults boolForKey:@"MoonlightBureauFabLeft"];
     [viewItems addObject:[self bureauAction:(left ? @"Mettre ce bouton à droite" : @"Mettre ce bouton à gauche")
                                      symbol:(left ? @"arrow.right.to.line" : @"arrow.left.to.line")
@@ -2174,17 +2180,23 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 // The stream stops cleanly (returnToMainFrame -> stopStream), then the app goes to the home
 // screen with the usual animation and ends. Nothing to resume at the next opening.
+// Build 45-51: iOS froze the app as soon as it reached the home screen (nothing playing
+// any more), so the planned exit never ran and the app came back on its app list. A
+// background task keeps it running until the end.
 - (void)bureauQuitApp {
     Log(LOG_I, @"Moonlight Bureau: disconnect and quit the app");
     [MainFrameViewController bureauCancelResume];
+    UIApplication *app = UIApplication.sharedApplication;
+    [app beginBackgroundTaskWithName:@"Quitter" expirationHandler:^{
+        exit(0);
+    }];
     [self returnToMainFrame];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        UIApplication *app = UIApplication.sharedApplication;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         SEL suspend = NSSelectorFromString(@"suspend");
         if ([app respondsToSelector:suspend]) {
             ((void (*)(id, SEL))[app methodForSelector:suspend])(app, suspend);
         }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             exit(0);
         });
     });
@@ -2341,6 +2353,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 }
 
 - (void)bureauAskDisableDataMode {
+    // On Wi-Fi nothing to warn about: back to automatic (off on Wi-Fi) at once
+    if (![MainFrameViewController bureauOnMobileData]) {
+        [MainFrameViewController bureauSetDataModeChoice:0];
+        [self bureauReconnect];
+        return;
+    }
     TemporarySettings *settings = [[[DataManager alloc] init] getSettings];
     int fps = MIN([settings.framerate intValue], (int)[UIScreen mainScreen].maximumFramesPerSecond);
     double mbps = [settings.bitrate intValue] / 1000.0;
@@ -2352,14 +2370,15 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Garder le mode données" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Désactiver" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [MainFrameViewController bureauSetDataModeOffByUser:YES];
+        [MainFrameViewController bureauSetDataModeChoice:-1];
         [self bureauReconnect];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)bureauEnableDataMode {
-    [MainFrameViewController bureauSetDataModeOffByUser:NO];
+    // Mobile data: back to automatic (on); Wi-Fi: on by choice, kept until switched off
+    [MainFrameViewController bureauSetDataModeChoice:([MainFrameViewController bureauOnMobileData] ? 0 : 1)];
     [self bureauReconnect];
 }
 
@@ -2372,10 +2391,11 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     BOOL dataMode = [MainFrameViewController bureauSessionInDataMode];
     NSString *title = nil;
     NSString *message = nil;
-    if (mobile && !dataMode && ![MainFrameViewController bureauDataModeOffByUser]) {
+    NSInteger choice = [MainFrameViewController bureauDataModeChoice];
+    if (mobile && !dataMode && choice >= 0) {
         title = @"Données mobiles";
         message = @"Tu n'es plus en Wi-Fi. Passer en mode données pour consommer moins ? La connexion redémarre quelques secondes.";
-    } else if (!mobile && dataMode) {
+    } else if (!mobile && dataMode && choice == 0) {
         title = @"Wi-Fi retrouvé";
         message = @"Repasser en pleine qualité ? La connexion redémarre quelques secondes.";
     } else {

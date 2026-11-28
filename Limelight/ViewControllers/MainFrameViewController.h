@@ -30,8 +30,9 @@
 // Data mode: on mobile data (or iOS Low Data Mode), 60 images/s and a lower bitrate ceiling
 + (void)bureauStartNetworkWatch;
 + (BOOL)bureauOnMobileData;
-+ (BOOL)bureauDataModeOffByUser;
-+ (void)bureauSetDataModeOffByUser:(BOOL)off;
++ (NSInteger)bureauDataModeChoice;          // 0 auto, 1 on, -1 off
++ (void)bureauSetDataModeChoice:(NSInteger)choice;
++ (BOOL)bureauDataModeWanted;
 + (BOOL)bureauSessionInDataMode;
 + (int)bureauDataModeBitrate;
 

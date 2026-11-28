@@ -43,7 +43,9 @@
 #import "HttpRequest.h"
 
 static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauSessionDataMode;
-static NSString *const BUREAU_DATA_OFF_KEY = @"MoonlightBureauDataModeOff";
+// 0 = automatic (on with mobile data), 1 = on by choice (any network, e.g. weak Wi-Fi),
+// -1 = off by choice (forgotten back on an ordinary Wi-Fi)
+static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice";
 #endif
 
 #include <Limelight.h>
@@ -678,7 +680,7 @@ static NSMutableSet* hostList;
     // sharp); 60 images/s instead of 120 (a desktop does not need more, and it halves the
     // frames to send); bitrate ceiling lowered. A still desktop costs almost nothing in HEVC:
     // the ceiling only matters for video and scrolling.
-    BureauSessionDataMode = [MainFrameViewController bureauOnMobileData] && ![MainFrameViewController bureauDataModeOffByUser];
+    BureauSessionDataMode = [MainFrameViewController bureauDataModeWanted];
     if (BureauSessionDataMode) {
         _streamConfig.frameRate = MIN(_streamConfig.frameRate, 60);
         _streamConfig.bitRate = MIN(_streamConfig.bitRate, [MainFrameViewController bureauDataModeBitrate]);
@@ -924,6 +926,20 @@ static NSMutableSet* hostList;
     // If we moved back to the center position, we should save the settings
     if (position == FrontViewPositionLeft) {
         [(SettingsViewController*)[revealController rearViewController] saveSettings];
+#if !TARGET_OS_TV
+        // Moonlight Bureau: back from the settings, the PC cards (or the app tiles) are laid
+        // out again from scratch; they could stay missing after the panel closed
+        _bureauHostsWidth = 0;
+        if (_selectedHost == nil) {
+            [self updateHosts];
+            if (hostScrollView.superview == nil) {
+                [self.view addSubview:hostScrollView];
+            }
+        } else {
+            [self.collectionView reloadData];
+        }
+        [self.view setNeedsLayout];
+#endif
     }
     
     currentPosition = position;
@@ -1350,8 +1366,8 @@ static NSMutableSet* hostList;
             BureauPathExpensive = expensive;
             BureauPathConstrained = constrained;
             BureauPathKnown = YES;
-            if (!expensive && !constrained) {
-                [[NSUserDefaults standardUserDefaults] removeObjectForKey:BUREAU_DATA_OFF_KEY];
+            if (!expensive && !constrained && [MainFrameViewController bureauDataModeChoice] < 0) {
+                [MainFrameViewController bureauSetDataModeChoice:0];
             }
             if (known && wasMobile != (expensive || constrained)) {
                 [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauNetworkCostChanged" object:nil];
@@ -1365,12 +1381,17 @@ static NSMutableSet* hostList;
     return BureauPathExpensive || BureauPathConstrained;
 }
 
-+ (BOOL)bureauDataModeOffByUser {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_DATA_OFF_KEY];
++ (NSInteger)bureauDataModeChoice {
+    return [[NSUserDefaults standardUserDefaults] integerForKey:BUREAU_DATA_CHOICE_KEY];
 }
 
-+ (void)bureauSetDataModeOffByUser:(BOOL)off {
-    [[NSUserDefaults standardUserDefaults] setBool:off forKey:BUREAU_DATA_OFF_KEY];
++ (void)bureauSetDataModeChoice:(NSInteger)choice {
+    [[NSUserDefaults standardUserDefaults] setInteger:choice forKey:BUREAU_DATA_CHOICE_KEY];
+}
+
++ (BOOL)bureauDataModeWanted {
+    NSInteger choice = [self bureauDataModeChoice];
+    return choice > 0 || (choice == 0 && [self bureauOnMobileData]);
 }
 
 + (BOOL)bureauSessionInDataMode {
