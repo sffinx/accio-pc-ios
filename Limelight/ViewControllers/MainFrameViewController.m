@@ -687,7 +687,14 @@ static NSMutableSet* hostList;
     _selectedHost = host;
     [self updateTitle];
     [self enableUpButton];
+#if !TARGET_OS_TV
+    // A quiet refresh leaves the gear usable (the list stays on screen)
+    if (view != nil) {
+        [self disableNavigation];
+    }
+#else
     [self disableNavigation];
+#endif
     
 #if TARGET_OS_TV
     // Intercept the menu key to go back to the host page
@@ -1017,6 +1024,8 @@ static NSMutableSet* hostList;
         _streamConfig.bitRate = MIN(_streamConfig.bitRate, [MainFrameViewController bureauDataModeBitrate]);
         Log(LOG_I, @"Moonlight Bureau: data mode, %d FPS, %d kb/s", _streamConfig.frameRate, _streamConfig.bitRate);
     }
+    [[NSUserDefaults standardUserDefaults] setObject:[NSString stringWithFormat:@"%@x%@@%@", streamSettings.width, streamSettings.height, streamSettings.framerate]
+                                              forKey:@"MoonlightBureauSessionSize"];
     BureauDiagEvent(@"prepare", @{@"app": app.name ?: @"", @"w": @(_streamConfig.width), @"h": @(_streamConfig.height),
                                   @"fps": @(_streamConfig.frameRate), @"kbps": @(_streamConfig.bitRate), @"data": @(BureauSessionDataMode)});
 #endif
@@ -2101,7 +2110,23 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         return;
     }
     if (host.state != StateOnline || host.pairState != PairStatePaired) {
-        [self hostClicked:host view:anchor]; // still searching (waits) or pairing
+        // Still searching (waits for the answer) or pairing; once paired, connects by itself
+        _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:180];
+        [self hostClicked:host view:anchor];
+        return;
+    }
+    // A session opened with other picture settings: the PC keeps its old virtual screen on a
+    // resume, so the session is closed and a new one starts with the current settings
+    TemporarySettings *now = [[[DataManager alloc] init] getSettings];
+    NSString *wanted = [NSString stringWithFormat:@"%@x%@@%@", now.width, now.height, now.framerate];
+    NSString *opened = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauSessionSize"];
+    if ([self bureauSessionOpen:host] && opened != nil && ![opened isEqualToString:wanted] && ![MainFrameViewController bureauSessionInDataMode]) {
+        BureauDiagEvent(@"restart_for_settings", @{@"was": opened, @"now": wanted});
+        _selectedHost = host;
+        if (host.uuid != nil) {
+            [[NSUserDefaults standardUserDefaults] setObject:host.uuid forKey:@"MoonlightBureauLastHost"];
+        }
+        [MainFrameViewController bureauRestartSessionForNewResolution];
         return;
     }
     TemporaryApp *app = [self findRunningApp:host];
