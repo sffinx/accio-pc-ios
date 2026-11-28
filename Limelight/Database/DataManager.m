@@ -166,7 +166,7 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
 }
 
 - (void) applyBureauProfile {
-    CGSize size = [DataManager bureauFullScreenSize];
+    CGSize size = [DataManager bureauSafeAreaSize];
     NSInteger framerate = [UIScreen mainScreen].maximumFramesPerSecond > 62 ? 120 : 60;
     [self saveSettingsWithBitrate:30000           // 30 Mb/s (lower it on cellular)
                         framerate:framerate
@@ -192,32 +192,47 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
     if (![[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_PROFILE_KEY]) {
         [self applyBureauProfile];
     }
-    // Once: the old default (safe area, black bars) becomes the whole screen. Any other
-    // resolution chosen in the settings is kept.
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauFullScreenV1"]) {
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauFullScreenV1"];
-        TemporarySettings* cur = [self getSettings];
-        CGSize safe = [DataManager bureauSafeAreaSize];
-        CGSize full = [DataManager bureauFullScreenSize];
-        if ([cur.width intValue] == (int)safe.width && [cur.height intValue] == (int)safe.height && safe.width < full.width) {
-            [self saveSettingsWithBitrate:[cur.bitrate integerValue]
-                                framerate:[cur.framerate integerValue]
-                                   height:(NSInteger)full.height
-                                    width:(NSInteger)full.width
-                              audioConfig:[cur.audioConfig integerValue]
-                         onscreenControls:[cur.onscreenControls integerValue]
-                            optimizeGames:cur.optimizeGames
-                          multiController:cur.multiController
-                          swapABXYButtons:cur.swapABXYButtons
-                                audioOnPC:cur.playAudioOnPC
-                           preferredCodec:cur.preferredCodec
-                           useFramePacing:cur.useFramePacing
-                                enableHdr:cur.enableHdr
-                           btMouseSupport:cur.btMouseSupport
-                        absoluteTouchMode:cur.absoluteTouchMode
-                             statsOverlay:cur.statsOverlay];
+    // Once (build 58): back to "visible edges". The whole screen of builds 55-57 hid the PC's
+    // edges under the Dynamic Island and the rounded corners; it stays one tap away.
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauVisibleEdgesV2"]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV2"];
+        if ([DataManager bureauImageIsFullScreen]) {
+            [self bureauSaveResolution:[DataManager bureauSafeAreaSize]];
         }
     }
+}
+
+// Changes only the resolution, every other setting kept
+- (void) bureauSaveResolution:(CGSize)size {
+    TemporarySettings* cur = [self getSettings];
+    [self saveSettingsWithBitrate:[cur.bitrate integerValue]
+                        framerate:[cur.framerate integerValue]
+                           height:(NSInteger)size.height
+                            width:(NSInteger)size.width
+                      audioConfig:[cur.audioConfig integerValue]
+                 onscreenControls:[cur.onscreenControls integerValue]
+                    optimizeGames:cur.optimizeGames
+                  multiController:cur.multiController
+                  swapABXYButtons:cur.swapABXYButtons
+                        audioOnPC:cur.playAudioOnPC
+                   preferredCodec:cur.preferredCodec
+                   useFramePacing:cur.useFramePacing
+                        enableHdr:cur.enableHdr
+                   btMouseSupport:cur.btMouseSupport
+                absoluteTouchMode:cur.absoluteTouchMode
+                     statsOverlay:cur.statsOverlay];
+}
+
+// Whole screen (picture under the Dynamic Island and the corners) or visible edges (safe area,
+// narrow black bands on the sides)
++ (BOOL) bureauImageIsFullScreen {
+    TemporarySettings* cur = [[[DataManager alloc] init] getSettings];
+    CGSize full = [DataManager bureauFullScreenSize];
+    return [cur.width intValue] == (int)full.width && [cur.height intValue] == (int)full.height;
+}
+
++ (void) bureauSetImageFullScreen:(BOOL)fullScreen {
+    [[[DataManager alloc] init] bureauSaveResolution:(fullScreen ? [DataManager bureauFullScreenSize] : [DataManager bureauSafeAreaSize])];
 }
 
 - (TemporarySettings*) getSettings {

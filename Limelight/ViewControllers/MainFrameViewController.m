@@ -45,6 +45,7 @@
 #import "HttpResponse.h"
 #import "HttpRequest.h"
 
+static __weak MainFrameViewController *BureauMainFrame;
 static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauSessionDataMode, BureauPathWifi, BureauPathCell;
 // 0 = automatic (on with mobile data), 1 = on by choice (any network, e.g. weak Wi-Fi),
 // -1 = off by choice (forgotten back on an ordinary Wi-Fi)
@@ -1013,6 +1014,9 @@ static NSMutableSet* hostList;
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+#if !TARGET_OS_TV
+    BureauMainFrame = self;
+#endif
         
 #if !TARGET_OS_TV
     // Set the side bar button action. When it's tapped, it'll show the sidebar.
@@ -1611,6 +1615,79 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     }];
 }
 
+#pragma mark Moonlight Bureau: image mode and interface checks
+
+// A new session on the same PC (after its session was closed): used when the resolution changes,
+// which a resumed session would not apply to the PC's virtual screen
+- (void)bureauRelaunchDesktop {
+    if (_selectedHost == nil) {
+        return;
+    }
+    _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:60];
+    [self hostClicked:_selectedHost view:nil];
+}
+
+// Session menu "Image": close the PC session, then start a new one with the other resolution
++ (void)bureauRestartSessionForNewResolution {
+    UIView *busy = [self bureauShowBusy:@"Changement d'image…"];
+    [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
+        [busy removeFromSuperview];
+        BureauDiagEvent(@"relaunch", @{@"ok": @(answered)});
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRelaunch" object:nil];
+    }];
+}
+
+// Automatic check of the app tiles: inside the visible width, same size as the layout asks
+- (void)bureauCheckTiles {
+    if (_selectedHost == nil || !BureauDiagEnabled()) {
+        return;
+    }
+    UICollectionView *cv = self.collectionView;
+    CGFloat visible = cv.bounds.size.width - cv.safeAreaInsets.left - cv.safeAreaInsets.right;
+    CGSize expected = [self collectionView:cv layout:cv.collectionViewLayout sizeForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
+    NSMutableArray *frames = [NSMutableArray array];
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        CGRect f = cell.frame;
+        [frames addObject:@[@(round(f.origin.x)), @(round(f.origin.y)), @(round(f.size.width)), @(round(f.size.height))]];
+        if (CGRectGetMaxX(f) > cv.bounds.size.width + 1 || fabs(f.size.width - expected.width) > 1) {
+            BureauDiagAnomaly(@"ui_tiles", [NSString stringWithFormat:@"Tuile mal placée après rotation : %@, attendu %.0f pt de large, zone visible %.0f pt.",
+                                            NSStringFromCGRect(f), expected.width, visible]);
+        }
+    }
+    BureauDiagEvent(@"tiles", @{@"n": @(cv.visibleCells.count), @"apps": @(_sortedAppList.count), @"vis": @(round(visible)), @"f": frames});
+    if (cv.visibleCells.count == 0 && _sortedAppList.count > 0) {
+        BureauDiagAnomaly(@"ui_tiles", @"Aucune tuile d'appli visible alors que la liste n'est pas vide.");
+    }
+}
+
+// What the main screen shows, for the diagnostic report
+- (NSDictionary *)bureauUISnapshot {
+    UICollectionView *cv = self.collectionView;
+    NSMutableArray *cells = [NSMutableArray array];
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        CGRect f = cell.frame;
+        [cells addObject:@[@(round(f.origin.x)), @(round(f.origin.y)), @(round(f.size.width)), @(round(f.size.height))]];
+    }
+    NSMutableArray *cards = [NSMutableArray array];
+    for (UIView *card in hostScrollView.subviews) {
+        if ([card isKindOfClass:[UIComputerView class]]) {
+            CGRect f = card.frame;
+            [cards addObject:@[@(round(f.origin.x)), @(round(f.origin.y)), @(round(f.size.width)), @(round(f.size.height))]];
+        }
+    }
+    UIEdgeInsets in = cv.safeAreaInsets;
+    CGRect hs = hostScrollView.frame;
+    UIViewController *top = [MainFrameViewController bureauTopViewController];
+    return @{@"mode": (_selectedHost != nil ? @"apps" : @"pcs"),
+             @"cv": @[@(round(cv.bounds.origin.x)), @(round(cv.bounds.origin.y)), @(round(cv.bounds.size.width)), @(round(cv.bounds.size.height))],
+             @"ins": @[@(in.top), @(in.left), @(in.bottom), @(in.right)],
+             @"tiles": cells, @"apps": @(_sortedAppList.count),
+             @"hs": @[@(round(hs.origin.x)), @(round(hs.origin.y)), @(round(hs.size.width)), @(round(hs.size.height))],
+             @"hs_on": @(hostScrollView.superview != nil), @"cards": cards,
+             @"top": NSStringFromClass([top class]) ?: @"", @"loading": @([_loadingFrame isShown]),
+             @"full": @([DataManager bureauImageIsFullScreen])};
+}
+
 #pragma mark Moonlight Bureau: diagnostic report
 
 // Public addresses are partly hidden (a.b.x.x); local, Tailscale and relay addresses are kept
@@ -1751,6 +1828,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         BureauAddIssue(issues, @"no_relay", @"w", @"Le PC n'a pas l'adresse du relais Tailscale : il ne sera pas joignable hors de chez toi.");
     }
     report[@"live"] = extra ?: [NSNull null];
+    report[@"ui"] = [BureauMainFrame bureauUISnapshot] ?: [NSNull null];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         // Each address: 3 serverinfo requests (latency and answer)
@@ -2028,11 +2106,18 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 // After a rotation, lay everything out again for the final size
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
-    [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        [self.collectionView.collectionViewLayout invalidateLayout];
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         self->_bureauHostsWidth = 0;
         [self.view setNeedsLayout];
         [self.view layoutIfNeeded];
         [self.collectionView.collectionViewLayout invalidateLayout];
+        if (self->_selectedHost != nil) {
+            [self.collectionView reloadData];
+        }
+        [self.collectionView layoutIfNeeded];
+        [self bureauCheckTiles];
     }];
 }
 #endif
@@ -2107,6 +2192,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSessionClosed" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(beginForegroundRefresh)
                                                  name:@"MoonlightBureauSessionClosed" object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauRelaunch" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauRelaunchDesktop)
+                                                 name:@"MoonlightBureauRelaunch" object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauWillTerminate" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauQuitOnTerminate)
                                                  name:@"MoonlightBureauWillTerminate" object:nil];
@@ -2323,7 +2411,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 
 // App tiles: as many columns as fit (3 in portrait), poster ratio 3:4, even margins
 - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
-    CGFloat width = collectionView.safeAreaLayoutGuide.layoutFrame.size.width - 32;
+    // Visible width minus the safe area (the safe-area guide of a scroll view follows its content
+    // and lagged behind a rotation: tiles sized for the old orientation)
+    CGFloat width = collectionView.bounds.size.width - collectionView.safeAreaInsets.left - collectionView.safeAreaInsets.right - 32;
     NSInteger columns = MAX(2, (NSInteger)floor((width + 14) / (118 + 14)));
     CGFloat w = floor((width - (columns - 1) * 14) / columns);
     return CGSizeMake(w, floor(w * 4 / 3));

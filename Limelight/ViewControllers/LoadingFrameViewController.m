@@ -18,6 +18,13 @@
     self.loadingSpinner.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2);
 }
 
+// Moonlight Bureau: centered again after a rotation (it stayed where the first layout put it,
+// next to the app tiles in landscape)
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.loadingSpinner.center = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
+}
+
 - (UIViewController*) activeViewController {
     UIViewController *topController = [UIApplication sharedApplication].keyWindow.rootViewController;
     

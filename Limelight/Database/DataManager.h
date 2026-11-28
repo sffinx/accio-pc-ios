@@ -43,6 +43,10 @@
 - (void) applyBureauProfileIfNeeded;
 // Whole screen in landscape, physical pixels (Moonlight Bureau default resolution)
 + (CGSize) bureauFullScreenSize;
++ (CGSize) bureauSafeAreaSize;
++ (BOOL) bureauImageIsFullScreen;
++ (void) bureauSetImageFullScreen:(BOOL)fullScreen;
+- (void) bureauSaveResolution:(CGSize)size;
 
 - (void) updateUniqueId:(NSString*)uniqueId;
 - (NSString*) getUniqueId;

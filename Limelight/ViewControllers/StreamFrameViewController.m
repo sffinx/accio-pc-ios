@@ -1947,6 +1947,13 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         dataMode.subtitle = @"60 i/s, peu de données : 4G/5G ou connexion faible";
     }
     [viewItems addObject:dataMode];
+    // Image: visible edges (default) or whole screen (under the Dynamic Island and the corners)
+    BOOL fullScreen = [DataManager bureauImageIsFullScreen];
+    UIAction *image = [self bureauAction:(fullScreen ? @"Image : écran entier" : @"Image : bords visibles")
+                                  symbol:(fullScreen ? @"arrow.up.left.and.arrow.down.right" : @"rectangle.inset.filled")
+                                 handler:^{ [weakSelf bureauSwitchImageMode]; }];
+    image.subtitle = fullScreen ? @"Toucher : tout le PC visible (bandes sur les côtés)" : @"Toucher : remplir l'écran (bords cachés)";
+    [viewItems addObject:image];
     if (BureauDiagEnabled()) {
         [viewItems addObject:[self bureauAction:@"Envoyer un diagnostic" symbol:@"stethoscope" handler:^{ [weakSelf bureauSendDiagnostic]; }]];
     }
@@ -2406,6 +2413,19 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     extra[@"zoom"] = @(round(_scrollView.zoomScale * 100) / 100);
     extra[@"kb"] = @(_bureauKeyInput.isFirstResponder);
     [MainFrameViewController bureauRunDiagnosticForHost:nil extra:extra];
+}
+
+#pragma mark Image mode
+
+// The PC screen size changes: a resumed session would keep the old virtual screen, so the PC
+// session is closed and a new one starts by itself
+- (void)bureauSwitchImageMode {
+    BOOL toFull = ![DataManager bureauImageIsFullScreen];
+    [DataManager bureauSetImageFullScreen:toFull];
+    BureauDiagEvent(@"image", @{@"full": @(toFull)});
+    [MainFrameViewController bureauCancelResume];
+    [self returnToMainFrame];
+    [MainFrameViewController bureauRestartSessionForNewResolution];
 }
 
 #pragma mark Data mode
