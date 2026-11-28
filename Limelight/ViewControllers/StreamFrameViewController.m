@@ -2076,7 +2076,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     UIButton *backspace = [self bureauButtonWithSymbol:@"delete.left" title:@"Retour arrière sur le PC" action:@selector(bureauSendBackspace)];
     UIButton *enter = [self bureauButtonWithSymbol:@"return" title:@"Envoyer puis Entrée" action:@selector(bureauSendWithEnter)];
     UIButton *send = [self bureauButtonWithSymbol:@"paperplane.fill" title:@"Envoyer" action:@selector(bureauSendText)];
-    send.tintColor = UIColor.systemBlueColor;
+    send.tintColor = BureauAccentOnDark();
 
     _bureauTextView = [[UITextView alloc] init];
     _bureauTextView.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];

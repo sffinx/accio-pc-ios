@@ -22,11 +22,17 @@ static inline UIColor *BureauLightDark(UIColor *light, UIColor *dark) {
     }];
 }
 
+// Accent on surfaces that stay dark in both appearances (session controls over the PC picture)
+// oklch(0.78 0.16 158) #43D58F
+static inline UIColor *BureauAccentOnDark(void) {
+    return BureauSRGB(0.2614, 0.8371, 0.5616);
+}
+
 // Accent of the interface (buttons, menus, switches, selection).
 // Light oklch(0.515 0.118 158) #097B4C: 5.3:1 on white, 4.75:1 on the grouped grey.
 // Dark  oklch(0.78 0.16 158)   #43D58F: 9.1:1 on #1C1C1E.
 static inline UIColor *BureauAccent(void) {
-    return BureauLightDark(BureauSRGB(0.0342, 0.4830, 0.2999), BureauSRGB(0.2614, 0.8371, 0.5616));
+    return BureauLightDark(BureauSRGB(0.0342, 0.4830, 0.2999), BureauAccentOnDark());
 }
 
 // Icon and connection screen (always dark)
