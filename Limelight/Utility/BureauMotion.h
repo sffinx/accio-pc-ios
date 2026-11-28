@@ -98,10 +98,13 @@ static inline void BureauHaptic(BureauHapticKind kind) {
 
 #pragma mark Session transition
 
-// The stream screen tells the PC list where its hearth is, and hides its controls while the
-// session opens from the PC's row (BureauHearthAnimator in MainFrameViewController.m)
+// The stream screen tells the PC list where its hearth is, hides its controls while the session
+// opens from the PC's row, and says whether its fire flies back when the session ends
+// (BureauHearthAnimator in MainFrameViewController.m)
 @protocol BureauHearthTransitionTarget <NSObject>
 - (CGRect)bureauHearthFrameInView:(UIView *)view;   // CGRectNull once the PC picture is there
+- (CGRect)bureauHearthPlaceInView:(UIView *)view;   // where it sits, also once the picture is there
 - (void)bureauSetControlsHidden:(BOOL)hidden;       // text, round button and tip; faded back in
 - (void)bureauHearthLand;                           // the hearth flying from the row lands in it
+- (BOOL)bureauFireIsOut;                            // the connection failed: no fire flies back
 @end

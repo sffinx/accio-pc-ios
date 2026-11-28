@@ -555,6 +555,49 @@ static void BureauLayerFade(CALayer *layer, float from, float to, CFTimeInterval
     [_glow addAnimation:light forKey:@"envol-lueur"];
 }
 
+// Closing: this hearth flies back into the hearth of the PC's row and takes its look on the way
+// (colours, size of its fire, thicker stones; its light goes). The caller moves it.
+- (void)bureauFlyToRow:(BureauRowHearthView *)row duration:(CFTimeInterval)duration {
+    [self layoutIfNeeded];
+    CGFloat k = [self bureauSquare].size.width / 1024.0;
+    CFTimeInterval now = [self.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    CAMediaTimingFunction *smooth = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    CAMediaTimingFunction *travel = [CAMediaTimingFunction functionWithControlPoints:0.4 :0 :0.2 :1];
+    // From `from` to `to` between two moments of the flight, then held until the swap
+    void (^change)(CALayer *, NSString *, id, id, CGFloat, CGFloat, CAMediaTimingFunction *) =
+        ^(CALayer *layer, NSString *keyPath, id from, id to, CGFloat start, CGFloat end, CAMediaTimingFunction *timing) {
+        CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:keyPath];
+        animation.fromValue = from;
+        animation.toValue = to;
+        animation.beginTime = now + duration * start;
+        animation.duration = duration * (end - start);
+        animation.timingFunction = timing;
+        animation.fillMode = kCAFillModeBoth;
+        animation.removedOnCompletion = NO;
+        [layer addAnimation:animation forKey:[@"retour-" stringByAppendingString:keyPath]];
+    };
+    CGFloat fire = row.fireSize;
+    change(_arch, @"strokeColor", (id)BureauStone().CGColor, (id)row.stoneColor.CGColor, 0.72, 1, smooth);
+    change(_flame, @"fillColor", (id)BureauFlame().CGColor, (id)row.flameColor.CGColor, 0.72, 1, smooth);
+    change(_core, @"fillColor", (id)BureauCore().CGColor, (id)row.coreColor.CGColor, 0.72, 1, smooth);
+    change(_arch, @"lineWidth", @(36 * k), @(row.stoneWidth * k), 0, 1, travel);
+    change(_fire, @"transform.scale", @1, @(MAX(fire, 0.05)), 0.3, 1, smooth);
+    change(_glow, @"opacity", @0.8, @0, 0.55, 1, smooth);
+    if (row.state == BureauFlameUnpaired) {
+        // A grey flame without its light heart
+        change(_core, @"opacity", @1, @0, 0.72, 1, smooth);
+    }
+    if (fire <= 0) {
+        // An ember in the row: the fire sinks into it
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _ember.fillColor = row.emberColor.CGColor;
+        [CATransaction commit];
+        change(_fire, @"opacity", @1, @0, 0.6, 0.9, smooth);
+        change(_ember, @"opacity", @0, @1, 0.6, 1, smooth);
+    }
+}
+
 - (void)bureauSmokeAfter:(NSTimeInterval)delay {
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -954,7 +997,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
 }
 
 // Looping life of a state: breathing ember (searching, empty list), ember blown on (waking),
-// pilot light breathing (closing), fire flickering (session open)
+// fire breathing (closing, until the PC answers), fire flickering (session open)
 - (void)bureauUpdateLoopsAfter:(NSTimeInterval)delay {
     for (NSString *key in @[@"respiration", @"souffle", @"souffle-taille"]) {
         [_ember removeAnimationForKey:key];
@@ -1139,8 +1182,17 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     return BureauRowFireScale(_bureauState);
 }
 
-- (void)puffSmoke {
-    [self bureauSmokeAfter:0.05 height:0.8];
+- (UIColor *)emberColor {
+    return [self bureauEmberColorFor:_bureauState];
+}
+
+// A hearth flying back lands here: its looping life starts again after a beat, so nothing jumps
+// from the flying one; light around it when the session came back by choice
+- (void)landWithLight:(BOOL)light {
+    if (light) {
+        [self bloom];
+    }
+    [self bureauUpdateLoopsAfter:0.35];
 }
 
 // PC removed: the fire goes out, then the whole hearth fades before the row leaves
@@ -1163,9 +1215,8 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
 }
 @end
 
-// The flame of the icon as the window onto the PC picture: it opens from the flame of the
-// connection screen's hearth, and closes into the flame of the PC's row. Keyframed paths, so the
-// edge stays sharp at every size.
+// The flame of the icon as the window onto the PC picture, opening from the flame of the
+// connection screen's hearth. Keyframed paths, so the edge stays sharp at every size.
 @implementation BureauFlamePortal
 
 // The journey from the small flame to the covering one. First a short flare in place (the powder
@@ -1214,18 +1265,6 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     return paths;
 }
 
-+ (NSArray *)bureauReversed:(NSArray *)values {
-    return values.reverseObjectEnumerator.allObjects;
-}
-
-+ (NSArray<NSNumber *> *)bureauReversedTimes:(NSArray<NSNumber *> *)times {
-    NSMutableArray<NSNumber *> *reversed = [NSMutableArray array];
-    for (NSNumber *time in times.reverseObjectEnumerator) {
-        [reversed addObject:@(1 - time.doubleValue)];
-    }
-    return reversed;
-}
-
 // Luminous edge: a light line with an emerald glow around it
 + (CAShapeLayer *)bureauRimWithFrame:(CGRect)frame {
     CAShapeLayer *rim = [CAShapeLayer layer];
@@ -1257,68 +1296,6 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     fade.keyTimes = times;
     fade.duration = duration;
     return fade;
-}
-
-+ (void)maskView:(UIView *)view opening:(BOOL)opening smallBase:(CGPoint)base smallScale:(CGFloat)scale
-           flame:(UIColor *)flame core:(UIColor *)core duration:(CFTimeInterval)duration completion:(void (^)(void))completion {
-    CGRect bounds = view.bounds;
-    CGFloat big = BureauFlameCoverScale(bounds);
-    CGPoint bigBase = BureauFlameCoverBase(bounds, big);
-    NSArray<NSNumber *> *times = nil;
-    NSArray *shapes = [self bureauFrames:NO smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:CGRectNull times:&times];
-    NSArray *hearts = [self bureauFrames:YES smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:CGRectNull times:NULL];
-    if (!opening) {
-        shapes = [self bureauReversed:shapes];
-        hearts = [self bureauReversed:hearts];
-        times = [self bureauReversedTimes:times];
-    }
-    CAShapeLayer *mask = [CAShapeLayer layer];
-    mask.frame = bounds;
-    mask.path = (__bridge CGPathRef)shapes.lastObject;
-    // The flame itself (its colour and light core) at the small end
-    CAShapeLayer *fill = [CAShapeLayer layer];
-    fill.frame = bounds;
-    fill.fillColor = flame.CGColor;
-    fill.path = (__bridge CGPathRef)shapes.lastObject;
-    fill.opacity = opening ? 0 : 1;
-    CAShapeLayer *heart = [CAShapeLayer layer];
-    heart.frame = bounds;
-    heart.fillColor = core.CGColor;
-    heart.path = (__bridge CGPathRef)hearts.lastObject;
-    heart.opacity = opening ? 0 : 1;
-    CAShapeLayer *rim = [self bureauRimWithFrame:view.frame];
-    rim.path = (__bridge CGPathRef)shapes.lastObject;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    view.layer.mask = mask;
-    [view.layer addSublayer:fill];
-    [view.layer addSublayer:heart];
-    [view.superview.layer insertSublayer:rim above:view.layer];
-    [CATransaction commit];
-    [CATransaction begin];
-    [CATransaction setCompletionBlock:^{
-        [fill removeFromSuperlayer];
-        [heart removeFromSuperlayer];
-        [rim removeFromSuperlayer];
-        if (opening) {
-            view.layer.mask = nil;
-        }
-        if (completion != nil) {
-            completion();
-        }
-    }];
-    [mask addAnimation:[self bureauMove:shapes times:times duration:duration] forKey:@"portail"];
-    [fill addAnimation:[self bureauMove:shapes times:times duration:duration] forKey:@"portail"];
-    [rim addAnimation:[self bureauMove:shapes times:times duration:duration] forKey:@"portail"];
-    [heart addAnimation:[self bureauMove:hearts times:times duration:duration] forKey:@"portail"];
-    // Opening: the flame becomes the window onto the next scene. Closing: the other way round.
-    NSArray<NSNumber *> *swap = opening ? @[@1, @1, @0, @0] : @[@0, @0, @1, @1];
-    NSArray<NSNumber *> *swapTimes = opening ? @[@0, @0.22, @0.55, @1] : @[@0, @0.45, @0.8, @1];
-    [fill addAnimation:[self bureauOpacity:swap times:swapTimes duration:duration] forKey:@"fondu"];
-    [heart addAnimation:[self bureauOpacity:swap times:swapTimes duration:duration] forKey:@"fondu"];
-    NSArray<NSNumber *> *glowTimes = opening ? @[@0, @0.18, @0.7, @1] : @[@0, @0.3, @0.82, @1];
-    [rim addAnimation:[self bureauOpacity:@[@0, @1, @1, @0] times:glowTimes duration:duration] forKey:@"eclat"];
-    [CATransaction commit];
 }
 
 + (void)openHoleInVeil:(UIView *)veil smallBase:(CGPoint)base smallScale:(CGFloat)scale
@@ -1798,6 +1775,7 @@ static dispatch_queue_t BureauInputQueue(void) {
     BOOL _bureauWeakFire;              // poor connection: the flame of the round button is low
     BOOL _bureauWeakToldOnce;
     BOOL _bureauFirstFrameSeen;
+    BOOL _bureauFireOut;               // the connection failed: its fire is out, none flies back
 #endif
 }
 
@@ -2515,6 +2493,7 @@ static dispatch_queue_t BureauInputQueue(void) {
         }
         
 #if !TARGET_OS_TV
+        self->_bureauFireOut = YES;
         if (self->_bureauHearth != nil) {
             [self->_bureauHearth bureauExtinguish];
         } else {
@@ -2574,6 +2553,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 #if TARGET_OS_TV
         NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
 #else
+        self->_bureauFireOut = YES;
         [self->_bureauHearth bureauExtinguish];
         BureauHaptic(BureauHapticError);
         NSString* message = [NSString stringWithFormat:@"Étape « %@ » en échec (code %d).", BureauStageName(stageName), errorCode];
@@ -2610,6 +2590,7 @@ static dispatch_queue_t BureauInputQueue(void) {
 
     dispatch_async(dispatch_get_main_queue(), ^{
 #if !TARGET_OS_TV
+        self->_bureauFireOut = YES;
         [self->_bureauHearth bureauExtinguish];
         BureauHaptic(BureauHapticError);
 #endif
@@ -2737,6 +2718,22 @@ static dispatch_queue_t BureauInputQueue(void) {
     }
     [self.view layoutIfNeeded];
     return [_bureauHearth convertRect:_bureauHearth.bounds toView:view];
+}
+
+// Where the hearth sits, also once the picture is there (the session flies back from there): the
+// place its constraints give it, 96 pt or at most 28 % of the height, just above the centre
+- (CGRect)bureauHearthPlaceInView:(UIView *)view {
+    if (_bureauHearth != nil && _bureauHearth.superview != nil) {
+        return [self bureauHearthFrameInView:view];
+    }
+    CGRect bounds = self.view.bounds;
+    CGFloat side = MIN(96, bounds.size.height * 0.28);
+    CGRect place = CGRectMake(CGRectGetMidX(bounds) - side / 2, CGRectGetMidY(bounds) - 18 - side / 2, side, side);
+    return [self.view convertRect:place toView:view];
+}
+
+- (BOOL)bureauFireIsOut {
+    return _bureauFireOut;
 }
 
 // Hidden while the hearth flies from the PC's row: the text, the round button and the tip. Shown

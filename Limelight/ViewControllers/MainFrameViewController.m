@@ -51,6 +51,35 @@
 static __weak MainFrameViewController *BureauMainFrame;
 static NSString *BureauClosingHostUUID; // PC whose session is being closed: its row says so
 static BOOL BureauLandingExpected;      // chosen disconnection: a soft tap when the screen lands in its row
+static CFTimeInterval BureauLandedAt;   // when a session last landed back in its row
+static void (^BureauLandingWaiter)(void); // the PC's answer, waiting for the session to land in its row
+
+static void BureauReleaseLandingWaiter(void) {
+    void (^waiter)(void) = BureauLandingWaiter;
+    BureauLandingWaiter = nil;
+    if (waiter != nil) {
+        waiter();
+    }
+}
+
+// The PC's answer to a disconnection shows in its row once the session flying back there has
+// landed, a beat after it: the fire goes out in the row, never under the transition, and the two
+// taps never come together. Never more than 1.5 s late.
+static void BureauAfterLanding(void (^then)(void)) {
+    if (BureauLandingExpected) {
+        BureauLandingWaiter = then;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            BureauReleaseLandingWaiter();
+        });
+        return;
+    }
+    CFTimeInterval wait = BureauLandedAt + 0.35 - CACurrentMediaTime();
+    if (wait > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), then);
+    } else {
+        then();
+    }
+}
 static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauSessionDataMode, BureauPathWifi, BureauPathCell;
 // 0 = automatic (on with mobile data), 1 = on by choice (any network, e.g. weak Wi-Fi),
 // -1 = off by choice (forgotten back on an ordinary Wi-Fi)
@@ -354,8 +383,9 @@ static UIVisualEffect *BureauGlassEffect(void) {
 
 // The session opens from the hearth of its PC's row: that hearth flies to the middle of the screen
 // while the dark of the icon opens around it, like an app from its icon on the home screen, and it
-// lands as the hearth of the connection screen. The session closes back into the flame of the row
-// (the PC picture goes into it). The list itself never moves. With Reduce Motion, a fade.
+// lands as the hearth of the connection screen. It ends the same way back: the screen shrinks into
+// the dark of the icon, which flies back on the same arc into the row. The list itself never
+// moves. With Reduce Motion, a fade.
 
 // Easing of what moves on screen, cubic-bezier(0.4, 0, 0.2, 1): it leaves gently, travels and
 // settles softly. Progress (0 to 1) at the time t (0 to 1).
@@ -396,17 +426,45 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
     return animation;
 }
 
+// The arc between a PC's row and the middle of the screen, the same both ways: the straight line,
+// bowed towards the top of the screen (8 % of its length, 36 pt at most). Tossed into the hearth
+// from a row above it, rising like a flame from a row below.
+static CGPoint BureauArcBow(CGPoint row, CGPoint middle) {
+    CGFloat dx = middle.x - row.x;
+    CGFloat dy = middle.y - row.y;
+    CGFloat length = hypot(dx, dy);
+    if (length <= 1) {
+        return CGPointZero;
+    }
+    CGPoint normal = CGPointMake(dy / length, -dx / length);
+    if (normal.y > 0 || (normal.y == 0 && normal.x < 0)) {
+        normal = CGPointMake(-normal.x, -normal.y);
+    }
+    CGFloat depth = MIN(length * 0.08, 36);
+    return CGPointMake(normal.x * depth, normal.y * depth);
+}
+
+// Point of the arc at u: 0 in the row, 1 in the middle
+static CGPoint BureauArcPoint(CGPoint row, CGPoint middle, CGPoint bow, CGFloat u) {
+    CGFloat lift = 4 * u * (1 - u);
+    return CGPointMake(row.x + (middle.x - row.x) * u + bow.x * lift, row.y + (middle.y - row.y) * u + bow.y * lift);
+}
+
+// Corners of the dark of the icon at a size: an app icon's when small, about the screen's when large
+static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
+    return MIN(MIN(width, height) * 0.2237, 44);
+}
+
 @interface BureauHearthAnimator : NSObject <UIViewControllerAnimatedTransitioning>
 @property (nonatomic) BOOL opening;
 @property (nonatomic, copy) BureauRowHearthView *(^rowHearth)(void); // hearth of the PC's row, nil if not on screen
-@property (nonatomic, copy) void (^landed)(void);                    // chosen disconnection: back in its row
 @end
 
 @implementation BureauHearthAnimator
 
 - (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context {
-    // Opening: as long as the haptic swell (BureauHapticPlayer), whose last tap is the landing
-    return [context isAnimated] ? (self.opening ? 0.55 : 0.62) : 0;
+    // As long as the haptic swell (BureauHapticPlayer): its last tap is the landing of the opening
+    return [context isAnimated] ? (self.opening ? 0.55 : 0.5) : 0;
 }
 
 - (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
@@ -418,22 +476,20 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
     if (self.opening) {
         [self bureauOpen:context from:fromView to:toView target:toVC];
     } else {
-        [self bureauClose:context from:fromView to:toView];
+        [self bureauClose:context from:fromView to:toView target:fromVC];
     }
 }
 
-// What lies behind recedes while the session goes back into the flame: blurred and darkened
-- (UIVisualEffectView *)bureauDepthIn:(UIView *)container blurred:(BOOL)blurred {
-    UIVisualEffectView *depth = [[UIVisualEffectView alloc] initWithEffect:(blurred ? [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark] : nil)];
-    depth.frame = container.bounds;
-    depth.userInteractionEnabled = NO;
-    UIView *dim = [[UIView alloc] initWithFrame:depth.bounds];
-    dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    dim.backgroundColor = [BureauHearth() colorWithAlphaComponent:0.5];
-    dim.alpha = blurred ? 1 : 0;
-    dim.tag = 1;
-    [depth.contentView addSubview:dim];
-    return depth;
+// The hearth of the PC's row and its square in the container, if it is on screen
+- (BureauRowHearthView *)bureauRowIn:(UIView *)container square:(CGRect *)square {
+    BureauRowHearthView *row = self.rowHearth != nil ? self.rowHearth() : nil;
+    if (row == nil || row.window == nil) {
+        return nil;
+    }
+    CGFloat side = MIN(row.bounds.size.width, row.bounds.size.height);
+    CGPoint center = [row convertPoint:CGPointMake(CGRectGetMidX(row.bounds), CGRectGetMidY(row.bounds)) toView:container];
+    *square = CGRectMake(center.x - side / 2, center.y - side / 2, side, side);
+    return row;
 }
 
 // The hearth of the PC's row flies to the middle on a gentle arc, growing as it travels and its
@@ -470,38 +526,16 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
         return;
     }
     // Where it flies from: the hearth of the PC's row, else a smaller hearth in the middle
-    BureauRowHearthView *row = self.rowHearth != nil ? self.rowHearth() : nil;
-    if (row.window == nil) {
-        row = nil;
-    }
     CGFloat side = MIN(hearth.size.width, hearth.size.height);
     CGRect from = CGRectInset(hearth, side * 0.2, side * 0.2);
-    if (row != nil) {
-        CGFloat rowSide = MIN(row.bounds.size.width, row.bounds.size.height);
-        CGPoint center = [row convertPoint:CGPointMake(CGRectGetMidX(row.bounds), CGRectGetMidY(row.bounds)) toView:container];
-        from = CGRectMake(center.x - rowSide / 2, center.y - rowSide / 2, rowSide, rowSide);
-    }
+    BureauRowHearthView *row = [self bureauRowIn:container square:&from];
     CGPoint start = CGPointMake(CGRectGetMidX(from), CGRectGetMidY(from));
     CGPoint end = CGPointMake(CGRectGetMidX(hearth), CGRectGetMidY(hearth));
-    // A gentle arc, bowed towards the top of the screen: tossed into the hearth from a row above
-    // it, rising like a flame from a row below
-    CGFloat dx = end.x - start.x;
-    CGFloat dy = end.y - start.y;
-    CGFloat length = hypot(dx, dy);
-    CGPoint bow = CGPointZero;
-    if (length > 1) {
-        CGPoint normal = CGPointMake(dy / length, -dx / length);
-        if (normal.y > 0 || (normal.y == 0 && normal.x < 0)) {
-            normal = CGPointMake(-normal.x, -normal.y);
-        }
-        CGFloat depth = MIN(length * 0.08, 36);
-        bow = CGPointMake(normal.x * depth, normal.y * depth);
-    }
+    CGPoint bow = BureauArcBow(start, end);
     // The dark of the icon: from the row's hearth (an app icon) to the whole screen. Its edges end
-    // just past the screen, so its rounded corners never show, whatever the phone.
-    const CGFloat corner = 44;
-    CGRect cover = CGRectInset(container.bounds, -ceil(corner * 0.3), -ceil(corner * 0.3));
-    CGPoint coverCenter = CGPointMake(CGRectGetMidX(cover), CGRectGetMidY(cover));
+    // 14 pt past the screen (0.3 of its 44 pt corners), so its rounded corners never show.
+    CGRect cover = CGRectInset(container.bounds, -14, -14);
+    CGPoint middle = CGPointMake(CGRectGetMidX(cover), CGRectGetMidY(cover));
     CGFloat startScale = from.size.width / side;
     // One progress for all of it: the hearth grows as it travels, the dark with it
     const NSUInteger steps = 32;
@@ -514,16 +548,14 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
     for (NSUInteger i = 0; i <= steps; i++) {
         CGFloat t = (CGFloat)i / steps;
         CGFloat u = BureauEaseStandard(t);
-        CGFloat arc = 4 * u * (1 - u);
-        [times addObject:@(t)];
-        [hearthPlaces addObject:[NSValue valueWithCGPoint:CGPointMake(start.x + dx * u + bow.x * arc, start.y + dy * u + bow.y * arc)]];
-        [hearthSizes addObject:@(startScale + (1 - startScale) * u)];
-        [tilePlaces addObject:[NSValue valueWithCGPoint:CGPointMake(start.x + (coverCenter.x - start.x) * u + bow.x * arc,
-                                                                    start.y + (coverCenter.y - start.y) * u + bow.y * arc)]];
         CGFloat width = from.size.width + (cover.size.width - from.size.width) * u;
         CGFloat height = from.size.height + (cover.size.height - from.size.height) * u;
+        [times addObject:@(t)];
+        [hearthPlaces addObject:[NSValue valueWithCGPoint:BureauArcPoint(start, end, bow, u)]];
+        [hearthSizes addObject:@(startScale + (1 - startScale) * u)];
+        [tilePlaces addObject:[NSValue valueWithCGPoint:BureauArcPoint(start, middle, bow, u)]];
         [tileSizes addObject:[NSValue valueWithCGRect:CGRectMake(0, 0, width, height)]];
-        [tileCorners addObject:@(MIN(MIN(width, height) * 0.2237, corner))];
+        [tileCorners addObject:@(BureauTileCorner(width, height))];
     }
     // Behind, the list recedes a little
     UIView *scrim = [[UIView alloc] initWithFrame:container.bounds];
@@ -537,15 +569,15 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
     UIView *tile = [[UIView alloc] initWithFrame:cover];
     tile.backgroundColor = BureauHearth();
     tile.userInteractionEnabled = NO;
-    tile.layer.cornerRadius = corner;
+    tile.layer.cornerRadius = BureauTileCorner(cover.size.width, cover.size.height);
     tile.layer.cornerCurve = kCACornerCurveContinuous;
     [container addSubview:tile];
     BureauHearthView *flier = [[BureauHearthView alloc] initWithFrame:hearth];
     [container addSubview:flier];
     [flier setNeedsLayout];
     [flier layoutIfNeeded];
-    // The hearth leaves its row (back in place once the list is gone)
-    row.alpha = 0;
+    // The hearth leaves its row (hidden, not faded: a refresh of the list sets its alpha)
+    row.hidden = YES;
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
         [CATransaction begin];
@@ -554,7 +586,7 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
         [flier removeFromSuperview];
         [tile removeFromSuperview];
         [scrim removeFromSuperview];
-        row.alpha = 1;
+        row.hidden = NO;
         [CATransaction commit];
         [target bureauHearthLand];
         finish();
@@ -577,9 +609,16 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
     [BureauHapticPlayer whooshRising:YES];
 }
 
-- (void)bureauClose:(id<UIViewControllerContextTransitioning>)context from:(UIView *)fromView to:(UIView *)toView {
+// The session goes back the way it came: the screen shrinks into the dark of the icon (rounded
+// corners growing), which flies back on the same arc into the row. Over the picture, the picture
+// fills the shrinking dark (an app going back into its icon), then fades into it and the hearth
+// appears; on the connection screen the hearth is already there and the screen shrinks around it.
+// Near the row the hearth takes the row's look and the dark goes back behind it. After a failure
+// the fire is out: only the dark goes back. Without a visible row, it shrinks into the middle.
+- (void)bureauClose:(id<UIViewControllerContextTransitioning>)context from:(UIView *)fromView to:(UIView *)toView target:(UIViewController *)fromVC {
     UIView *container = context.containerView;
     NSTimeInterval duration = [self transitionDuration:context];
+    id<BureauHearthTransitionTarget> target = [fromVC conformsToProtocol:@protocol(BureauHearthTransitionTarget)] ? (id<BureauHearthTransitionTarget>)fromVC : nil;
     // Re-lit in place or closed from the home screen: the hearth over the window hides it all
     if ([BureauHearthCover current] != nil) {
         duration = 0;
@@ -590,11 +629,13 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
         [container insertSubview:toView atIndex:0];
     }
     [toView layoutIfNeeded];
+    CGRect hearth = target != nil ? [target bureauHearthPlaceInView:container] : CGRectNull;
     UIView *picture = nil;
-    if (duration > 0 && !UIAccessibilityIsReduceMotionEnabled() && fromView.window != nil) {
+    if (duration > 0 && !UIAccessibilityIsReduceMotionEnabled() && fromView.window != nil && !CGRectIsNull(hearth) && hearth.size.width >= 1) {
         picture = [fromView snapshotViewAfterScreenUpdates:NO];
     }
     if (picture == nil) {
+        // Reduce Motion: the session simply fades out
         [UIView animateWithDuration:(duration > 0 ? 0.3 : 0) animations:^{
             fromView.alpha = 0;
         } completion:^(BOOL finished) {
@@ -602,56 +643,145 @@ static CAKeyframeAnimation *BureauKeyframes(NSString *keyPath, NSArray *values, 
             if (!done) {
                 fromView.alpha = 1;
             }
-            BureauLandingExpected = NO;
+            [self bureauLanded:nil done:done];
             [context completeTransition:done];
         }];
         return;
     }
-    picture.frame = fromView.frame;
-    picture.userInteractionEnabled = NO;
-    [container addSubview:picture];
-    fromView.hidden = YES;
-    // The list behind starts blurred and dark, and clears as the session goes back into its flame
-    UIVisualEffectView *depth = [self bureauDepthIn:container blurred:YES];
-    UIView *dim = [depth.contentView viewWithTag:1];
-    [container insertSubview:depth belowSubview:picture];
-    [UIView animateWithDuration:duration * 0.85 delay:duration * 0.1 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        depth.effect = nil;
-        dim.alpha = 0;
-    } completion:nil];
-    // The flame it goes into: the one of the PC's row, else a small flame in the middle that fades
-    BureauRowHearthView *row = self.rowHearth != nil ? self.rowHearth() : nil;
-    CGPoint base;
-    CGFloat scale;
-    UIColor *flame = BureauFlame();
-    UIColor *core = BureauCore();
-    if (row != nil && row.window != nil) {
-        base = [row flameBaseInView:picture];
-        scale = [row flameScale];
-        flame = [row flameColor];
-        core = [row coreColor];
-    } else {
-        scale = 0.06;
-        base = CGPointMake(CGRectGetMidX(picture.bounds), CGRectGetMidY(picture.bounds) + BureauFlameInnerLift * scale);
-        [UIView animateWithDuration:duration * 0.25 delay:duration * 0.75 options:0 animations:^{
-            picture.alpha = 0;
-        } completion:nil];
-    }
-    [BureauHapticPlayer whooshRising:NO];
-    [BureauFlamePortal maskView:picture opening:NO smallBase:base smallScale:scale flame:flame core:core duration:duration completion:^{
-        [picture removeFromSuperview];
-        [depth removeFromSuperview];
-        fromView.hidden = NO;
-        if (BureauLandingExpected) {
-            BureauLandingExpected = NO;
-            BureauHaptic(BureauHapticLand);
-            if (self.landed != nil) {
-                self.landed();
-            }
+    // Where it flies back to: the hearth of the PC's row, else a smaller hearth in the middle
+    CGFloat side = MIN(hearth.size.width, hearth.size.height);
+    CGRect to = CGRectInset(hearth, side * 0.2, side * 0.2);
+    BureauRowHearthView *row = [self bureauRowIn:container square:&to];
+    CGRect screen = fromView.frame;
+    CGPoint home = CGPointMake(CGRectGetMidX(to), CGRectGetMidY(to));
+    CGPoint place = CGPointMake(CGRectGetMidX(hearth), CGRectGetMidY(hearth));
+    CGPoint middle = CGPointMake(CGRectGetMidX(screen), CGRectGetMidY(screen));
+    CGPoint bow = BureauArcBow(home, place);
+    BOOL hearthShown = !CGRectIsNull([target bureauHearthFrameInView:container]);
+    BOOL fire = row != nil && ![target bureauFireIsOut];
+    CGFloat endScale = to.size.width / side;
+    const NSUInteger steps = 32;
+    NSMutableArray<NSNumber *> *times = [NSMutableArray array];
+    NSMutableArray *hearthPlaces = [NSMutableArray array];
+    NSMutableArray *hearthSizes = [NSMutableArray array];
+    NSMutableArray *tilePlaces = [NSMutableArray array];
+    NSMutableArray *tileSizes = [NSMutableArray array];
+    NSMutableArray *tileCorners = [NSMutableArray array];
+    NSMutableArray *picturePlaces = [NSMutableArray array];
+    NSMutableArray *pictureSizes = [NSMutableArray array];
+    for (NSUInteger i = 0; i <= steps; i++) {
+        CGFloat t = (CGFloat)i / steps;
+        CGFloat u = BureauEaseStandard(t);
+        CGFloat v = 1 - u;  // the arc of the opening, the other way
+        CGFloat width = to.size.width + (screen.size.width - to.size.width) * v;
+        CGFloat height = to.size.height + (screen.size.height - to.size.height) * v;
+        CGFloat scale = endScale + (1 - endScale) * v;
+        CGPoint tileCenter = BureauArcPoint(home, middle, bow, v);
+        CGPoint hearthCenter = BureauArcPoint(home, place, bow, v);
+        [times addObject:@(t)];
+        [hearthPlaces addObject:[NSValue valueWithCGPoint:hearthCenter]];
+        [hearthSizes addObject:@(scale)];
+        [tilePlaces addObject:[NSValue valueWithCGPoint:tileCenter]];
+        [tileSizes addObject:[NSValue valueWithCGRect:CGRectMake(0, 0, width, height)]];
+        // Square corners at first (the screen's own corners round them), an app icon's at the end
+        [tileCorners addObject:@(BureauTileCorner(width, height) * MIN(1, u / 0.12))];
+        if (hearthShown) {
+            // The screen keeps its hearth on the flying one
+            [pictureSizes addObject:@(scale)];
+            [picturePlaces addObject:[NSValue valueWithCGPoint:CGPointMake(width / 2 + hearthCenter.x - tileCenter.x - (place.x - middle.x) * scale,
+                                                                           height / 2 + hearthCenter.y - tileCenter.y - (place.y - middle.y) * scale)]];
+        } else {
+            // The picture fills the dark, as an app going back into its icon
+            [pictureSizes addObject:@(MAX(width / screen.size.width, height / screen.size.height))];
+            [picturePlaces addObject:[NSValue valueWithCGPoint:CGPointMake(width / 2, height / 2)]];
         }
+    }
+    // The list behind comes forward again
+    UIView *scrim = [[UIView alloc] initWithFrame:container.bounds];
+    scrim.backgroundColor = BureauHearth();
+    scrim.alpha = 0.25;
+    scrim.userInteractionEnabled = NO;
+    [container insertSubview:scrim aboveSubview:toView];
+    // The dark of the icon, holding the screen; at the end of the animations it is at its last
+    // state (nothing shows between the last frame and the clean-up)
+    UIView *tile = [[UIView alloc] initWithFrame:to];
+    tile.backgroundColor = BureauHearth();
+    tile.clipsToBounds = YES;
+    tile.userInteractionEnabled = NO;
+    tile.alpha = 0;
+    tile.layer.cornerRadius = BureauTileCorner(to.size.width, to.size.height);
+    tile.layer.cornerCurve = kCACornerCurveContinuous;
+    picture.userInteractionEnabled = NO;
+    picture.bounds = CGRectMake(0, 0, screen.size.width, screen.size.height);
+    picture.center = CGPointMake(screen.size.width / 2, screen.size.height / 2);
+    picture.alpha = 0;
+    [tile addSubview:picture];
+    [container addSubview:tile];
+    fromView.hidden = YES;
+    BureauHearthView *flier = nil;
+    if (fire) {
+        flier = [[BureauHearthView alloc] initWithFrame:hearth];
+        [container addSubview:flier];
+        [flier setNeedsLayout];
+        [flier layoutIfNeeded];
+        flier.layer.position = home;
+        flier.layer.transform = CATransform3DMakeScale(endScale, endScale, 1);
+        row.hidden = YES;
+    }
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [tile removeFromSuperview];
+        [flier removeFromSuperview];
+        [scrim removeFromSuperview];
+        fromView.hidden = NO;
+        row.hidden = NO;
+        [CATransaction commit];
         BOOL done = ![context transitionWasCancelled];
+        [self bureauLanded:(flier != nil ? row : nil) done:done];
         [context completeTransition:done];
     }];
+    [tile.layer addAnimation:BureauKeyframes(@"position", tilePlaces, times, duration) forKey:@"retour"];
+    [tile.layer addAnimation:BureauKeyframes(@"bounds", tileSizes, times, duration) forKey:@"retour-taille"];
+    [tile.layer addAnimation:BureauKeyframes(@"cornerRadius", tileCorners, times, duration) forKey:@"retour-coins"];
+    // The dark goes back behind the hearth as it lands
+    [tile.layer addAnimation:BureauKeyframes(@"opacity", @[@1, @1, @0], @[@0, @(row != nil ? 0.72 : 0.6), @1], duration) forKey:@"retour-fondu"];
+    [picture.layer addAnimation:BureauKeyframes(@"position", picturePlaces, times, duration) forKey:@"retour"];
+    [picture.layer addAnimation:BureauKeyframes(@"transform.scale", pictureSizes, times, duration) forKey:@"retour-taille"];
+    // The screen fades into the dark: at once around a hearth that flies back, slowly around a
+    // fire that went out, mid-way for the picture
+    NSArray<NSNumber *> *fade = hearthShown ? (fire ? @[@0, @0.05, @0.35, @1] : @[@0, @0.3, @0.8, @1]) : @[@0, @0.15, @0.5, @1];
+    [picture.layer addAnimation:BureauKeyframes(@"opacity", @[@1, @1, @0, @0], fade, duration) forKey:@"retour-fondu"];
+    if (flier != nil) {
+        [flier.layer addAnimation:BureauKeyframes(@"position", hearthPlaces, times, duration) forKey:@"retour"];
+        [flier.layer addAnimation:BureauKeyframes(@"transform.scale", hearthSizes, times, duration) forKey:@"retour-taille"];
+        if (!hearthShown) {
+            // Over the picture, the hearth appears as the picture fades
+            [flier.layer addAnimation:BureauKeyframes(@"opacity", @[@0, @0, @1, @1], @[@0, @0.25, @0.55, @1], duration) forKey:@"retour-fondu"];
+        }
+        [flier bureauFlyToRow:row duration:duration];
+    }
+    [CATransaction commit];
+    [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        scrim.alpha = 0;
+    } completion:nil];
+    [BureauHapticPlayer whooshRising:NO];
+}
+
+// Back in its row: the hearth there takes over (with light when the session came back by choice)
+// and a soft tap; the PC's answer, the fire calming down with smoke, comes a beat later
+- (void)bureauLanded:(BureauRowHearthView *)row done:(BOOL)done {
+    BOOL chosen = done && BureauLandingExpected;
+    [row landWithLight:chosen];
+    if (chosen) {
+        BureauHaptic(BureauHapticLand);
+    }
+    BureauLandingExpected = NO;
+    BureauLandedAt = CACurrentMediaTime();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BureauReleaseLandingWaiter();
+    });
 }
 
 @end
@@ -750,6 +880,7 @@ static UIImage *BureauRowPlaceholder(void) {
 - (void)prepareForReuse {
     [super prepareForReuse];
     _hearthView.alpha = 1;
+    _hearthView.hidden = NO;
     [_hearthView setPressed:NO];
 }
 @end
@@ -2520,8 +2651,10 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 }
 
 // "Se déconnecter" in the session, "Déconnecter le PC" in the list: the PC session is closed. The
-// PC's row shows "Déconnexion…", then its new state once the PC has answered; the working box is
-// drawn only without the list.
+// PC's row shows "Déconnexion…" (the session's fire still burns, it breathes), then its new state
+// once the PC has answered: the fire calms down to the pilot light with a wisp of smoke. When the
+// session is flying back into the row, the answer waits for it to land. The working box is drawn
+// only without the list.
 + (void)bureauCloseSessionOnPC {
     NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
     MainFrameViewController *list = BureauMainFrame;
@@ -2529,30 +2662,32 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     [list bureauReloadList];
     UIView *busy = (list == nil || uuid == nil) ? [self bureauShowBusy:@"Déconnexion…"] : nil;
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
-        BureauClosingHostUUID = nil;
-        [self bureauHideBusy:busy];
-        if (answered) {
-            if (closed && uuid != nil) {
-                // The PC said so: the row shows it at once, the next search confirms it
-                @synchronized (hostList) {
-                    for (TemporaryHost *h in hostList) {
-                        if ([h.uuid isEqualToString:uuid]) {
-                            h.currentGame = @"0";
+        BureauAfterLanding(^{
+            BureauClosingHostUUID = nil;
+            [self bureauHideBusy:busy];
+            if (answered) {
+                if (closed && uuid != nil) {
+                    // The PC said so: the row shows it at once, the next search confirms it
+                    @synchronized (hostList) {
+                        for (TemporaryHost *h in hostList) {
+                            if ([h.uuid isEqualToString:uuid]) {
+                                h.currentGame = @"0";
+                            }
                         }
                     }
                 }
+                BureauHaptic(BureauHapticSuccess);
+                [BureauMainFrame bureauReloadList];
+                return;
             }
-            BureauHaptic(BureauHapticSuccess);
             [BureauMainFrame bureauReloadList];
-            return;
-        }
-        [BureauMainFrame bureauReloadList];
-        BureauHaptic(BureauHapticError);
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC injoignable"
-            message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être restée ouverte. Elle se fermera à la prochaine connexion ou avec l'appui long sur l'icône de l'appli."
-            preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-        [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+            BureauHaptic(BureauHapticError);
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC injoignable"
+                message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être restée ouverte. Elle se fermera à la prochaine connexion ou avec l'appui long sur l'icône de l'appli."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+        });
     }];
 }
 
@@ -2687,8 +2822,9 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     NSString *text;
     BureauFlameState flame;
     if (closing) {
+        // The session burns until the PC has closed it: then the fire calms down, with smoke
         text = @"Déconnexion…";
-        flame = BureauFlameOnline;
+        flame = BureauFlameSession;
     } else if (waking) {
         text = @"Réveil…";
         flame = host.state == StateOffline ? BureauFlameOffline : BureauFlameSearching;
@@ -2887,7 +3023,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     return nil;
 }
 
-// Session screen: opens from the hearth of its PC's row, closes back into the flame of that row
+// Session screen: opens from the hearth of its PC's row, flies back into it when it ends
 - (id<UIViewControllerAnimatedTransitioning>)navigationController:(UINavigationController *)navigationController
                                   animationControllerForOperation:(UINavigationControllerOperation)operation
                                                fromViewController:(UIViewController *)fromVC
@@ -2905,12 +3041,6 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         BureauListCell *row = [weakSelf bureauCellForHostUUID:uuid];
         return row.bureauOverlay == row.bureauHearth ? row.bureauHearth : nil;
     };
-    // Back in the hearth of its row: light around it and a wisp of smoke
-    animator.landed = ^{
-        BureauRowHearthView *hearth = [weakSelf bureauCellForHostUUID:uuid].bureauHearth;
-        [hearth bloom];
-        [hearth puffSmoke];
-    };
     return animator;
 }
 
@@ -2923,7 +3053,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     c.text = host.name;
     // Accio PC: the live hearth of the row tells the state (BureauRowHearthView): ember (offline),
     // breathing ember (searching), ember blown on (waking), grey pilot light (not paired), green
-    // pilot light (online), flickering fire (session open), breathing pilot light (closing)
+    // pilot light (online), flickering fire (session open), breathing fire (closing)
     NSString *status = nil;
     BureauFlameState flame = [self bureauFlameForHost:host status:&status];
     BOOL closing = [self bureauHostIsClosing:host];

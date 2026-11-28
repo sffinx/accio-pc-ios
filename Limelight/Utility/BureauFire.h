@@ -6,9 +6,9 @@
 //  PC row, the waiting flame, sparks and smoke, and the changes of scene. A session opens from the
 //  hearth of its PC's row: that hearth flies to the middle of the screen, its fire catching on the
 //  way, while the dark of the icon opens around it and becomes the screen. The PC picture then
-//  appears through the flame of that hearth (the flame of the icon used as a window), and goes
-//  back into the flame of the row when the session ends. For those who know Floo powder: you go
-//  through the green flame. Nothing is written, everything is in the motion.
+//  appears through the flame of that hearth (the flame of the icon used as a window). It ends the
+//  same way back: the screen shrinks into the dark of the icon, which flies back into the row. For
+//  those who know Floo powder: you go through the green flame. Nothing is written, all is motion.
 //  Interfaces and small drawing helpers here; the classes are implemented once, in
 //  StreamFrameViewController.m. Header only otherwise: import it by relative path.
 //
@@ -190,20 +190,22 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 // Opening: starts with the look of the PC row's hearth it flies from (colours, size of the fire,
 // thicker stones) and takes its own on the way; the caller moves it. Row nil: only the fire grows.
 - (void)bureauFlyFromRow:(BureauRowHearthView *)row duration:(CFTimeInterval)duration;
+// Closing: flies back into the PC row's hearth and takes its look on the way (colours, size of the
+// fire, thicker stones; its light goes). The caller moves it.
+- (void)bureauFlyToRow:(BureauRowHearthView *)row duration:(CFTimeInterval)duration;
 @end
 
 // Small hearth of a PC row, colours of the list (light and dark)
 @interface BureauRowHearthView : UIView
 @property (nonatomic, readonly) BureauFlameState state;
 @property (nonatomic) BOOL waking;     // "Réveil…": the ember is blown on
-@property (nonatomic) BOOL closing;    // "Déconnexion…": the pilot light breathes
+@property (nonatomic) BOOL closing;    // "Déconnexion…": the fire breathes until the PC answers
 @property (nonatomic) BOOL dormant;    // empty list: the ember glows very slowly
 - (void)setState:(BureauFlameState)state animated:(BOOL)animated;
 - (void)setPressed:(BOOL)pressed;
 - (void)bloom;                         // a halo of light opens around the hearth and fades
 - (void)flare;                         // the tap that opens the PC: the flame leaps, light around it
 - (void)putOut;                        // PC removed: flame out, smoke
-- (void)puffSmoke;                     // a wisp of smoke rises (a session went back into this hearth)
 - (CGPoint)flameBaseInView:(UIView *)view;
 - (CGFloat)flameScale;                 // points per unit of the icon, for the current state
 - (UIColor *)flameColor;               // resolved for the current appearance
@@ -211,18 +213,15 @@ static inline UIImage *BureauClearImage(CGFloat side) {
 - (UIColor *)stoneColor;
 - (CGFloat)stoneWidth;                 // its stone line, in units of the icon (thicker when small)
 - (CGFloat)fireSize;                   // its fire as a part of the full one, 0 for an ember
+- (UIColor *)emberColor;
+- (void)landWithLight:(BOOL)light;     // a hearth flying back lands here (light: came back by choice)
 @end
 
-// The flame of the icon as the window between two scenes. It grows from a small flame (a hearth's
-// flame, given by its base point and scale) until it covers the view, or shrinks back into it:
-// first a short flare in place, then a steady zoom into the flame. The edge glows emerald; at the
-// small end the window is the flame itself (its colour and core), so it starts or ends exactly as
-// the flame it comes from or goes into.
+// The flame of the icon as the window onto the PC picture: a flame-shaped hole in the dark veil
+// grows from the flame of the connection screen's hearth until the picture shows whole. First a
+// short flare in place, then a steady zoom into the flame; the edge glows emerald, and at the small
+// end the hole holds the flame itself (its colour and core), so it starts exactly as that flame.
 @interface BureauFlamePortal : NSObject
-// `view` is seen only inside the flame (it is masked), above what lies behind it
-+ (void)maskView:(UIView *)view opening:(BOOL)opening smallBase:(CGPoint)base smallScale:(CGFloat)scale
-           flame:(UIColor *)flame core:(UIColor *)core duration:(CFTimeInterval)duration completion:(void (^)(void))completion;
-// `veil` gets a flame-shaped hole that grows: what lies under the veil shows through
 + (void)openHoleInVeil:(UIView *)veil smallBase:(CGPoint)base smallScale:(CGFloat)scale
               duration:(CFTimeInterval)duration completion:(void (^)(void))completion;
 @end
