@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.5.0-alpha
+
+- Mes PC : tirer la liste vers le bas cherche les PC à nouveau. La roue se remplit avec le geste ; pleine, une petite flamme s'y allume avec un léger retour haptique.
+- Après un changement de l'accès partout, les briques tombent ou se posent sous tes yeux, puis la bulle du foyer s'ouvre seule pour dire ce que ça veut dire.
+- Écran de connexion : l'aide « Bouton rond : menu · 3 doigts : clavier » est retirée.
+
 ## 0.4.4-alpha
 
 - « Mes PC » en paysage : la liste défile jusqu'au bout, la dernière carte n'est plus cachée sous « Ajouter un PC ».

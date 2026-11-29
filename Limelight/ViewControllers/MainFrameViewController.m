@@ -194,6 +194,12 @@ static UIVisualEffect *BureauGlassEffect(void) {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+// Closed (OK or swiped down): a change of "Accès partout" made here shows on the list now
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauSettingsClosed" object:nil];
+}
+
 - (void)bureauSave {
     [[[DataManager alloc] init] saveSettingsWithBitrate:[_s.bitrate integerValue]
                                               framerate:[_s.framerate integerValue]
@@ -888,6 +894,139 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
     });
 }
 
+@end
+
+// Pull to refresh (0.5.0-alpha): a ring that fills with the pull, then a small flame lights in it
+// (with a light haptic) and the arc turns until the PCs have answered
+@interface BureauRefreshRing : UIView
+- (void)bureauSetProgress:(CGFloat)progress;
+- (void)bureauSetArmed:(BOOL)armed;
+- (void)bureauStartSpinning;
+- (void)bureauStopSpinning;
+@end
+
+@implementation BureauRefreshRing {
+    CAShapeLayer *_track;
+    CAShapeLayer *_arc;
+    CAShapeLayer *_flame;
+    CAShapeLayer *_core;
+    CALayer *_fire;
+    BOOL _armed;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:CGRectMake(0, 0, 32, 32)];
+    if (self) {
+        self.userInteractionEnabled = NO;
+        self.isAccessibilityElement = NO;
+        UIBezierPath *circle = [UIBezierPath bezierPathWithArcCenter:CGPointMake(16, 16) radius:13.5
+                                                          startAngle:-M_PI_2 endAngle:-M_PI_2 + 2 * M_PI clockwise:YES];
+        _track = [CAShapeLayer layer];
+        _arc = [CAShapeLayer layer];
+        for (CAShapeLayer *ring in @[_track, _arc]) {
+            ring.frame = CGRectMake(0, 0, 32, 32);
+            ring.path = circle.CGPath;
+            ring.fillColor = UIColor.clearColor.CGColor;
+            ring.lineWidth = 3;
+            ring.lineCap = kCALineCapRound;
+            [self.layer addSublayer:ring];
+        }
+        _arc.strokeEnd = 0;
+        // The flame of the icon, 14 pt high, its base 7.6 pt under the centre (as in the app icon)
+        _fire = [CALayer layer];
+        _fire.frame = CGRectMake(0, 0, 32, 32);
+        _flame = [CAShapeLayer layer];
+        _core = [CAShapeLayer layer];
+        CGFloat scale = 14.0 / 410.0;
+        CGPoint base = CGPointMake(16, 23.6);
+        _flame.path = BureauFlameAt(base, scale, NO).CGPath;
+        _core.path = BureauFlameAt(base, scale, YES).CGPath;
+        [_fire addSublayer:_flame];
+        [_fire addSublayer:_core];
+        _fire.opacity = 0;
+        _fire.transform = CATransform3DMakeScale(0.3, 0.3, 1);
+        [self.layer addSublayer:_fire];
+        [self bureauApplyColors];
+    }
+    return self;
+}
+
+- (void)bureauApplyColors {
+    UITraitCollection *traits = self.traitCollection;
+    BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _track.strokeColor = [UIColor.quaternaryLabelColor resolvedColorWithTraitCollection:traits].CGColor;
+    _arc.strokeColor = [BureauAccent() resolvedColorWithTraitCollection:traits].CGColor;
+    _flame.fillColor = (dark ? BureauListFlameDark() : BureauListFlameLight()).CGColor;
+    _core.fillColor = (dark ? BureauListCoreDark() : BureauListCoreLight()).CGColor;
+    [CATransaction commit];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self bureauApplyColors];
+}
+
+// Follows the finger: no animation
+- (void)bureauSetProgress:(CGFloat)progress {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _arc.strokeEnd = MAX(0, MIN(1, progress));
+    [CATransaction commit];
+}
+
+// Full: the flame lights and the ring swells for a moment. Back under: the flame goes out.
+- (void)bureauSetArmed:(BOOL)armed {
+    if (armed == _armed) {
+        return;
+    }
+    _armed = armed;
+    BOOL still = UIAccessibilityIsReduceMotionEnabled();
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:(still ? 0.15 : 0.22)];
+    _fire.opacity = armed ? 1 : 0;
+    _fire.transform = armed || still ? CATransform3DIdentity : CATransform3DMakeScale(0.3, 0.3, 1);
+    [CATransaction commit];
+    if (armed && !still) {
+        CAKeyframeAnimation *swell = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+        swell.values = @[@1, @1.14, @1];
+        swell.keyTimes = @[@0, @0.4, @1];
+        swell.duration = 0.32;
+        swell.timingFunctions = @[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+                                  [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
+        [self.layer addAnimation:swell forKey:@"swell"];
+    }
+}
+
+// The search runs: an arc turns around the flame (also with Reduce Motion, like the system spinner)
+- (void)bureauStartSpinning {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _arc.strokeStart = 0;
+    _arc.strokeEnd = 0.28;
+    _fire.opacity = 1;
+    _fire.transform = CATransform3DIdentity;
+    [CATransaction commit];
+    _armed = YES;
+    CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+    turn.fromValue = @0;
+    turn.toValue = @(2 * M_PI);
+    turn.duration = 0.9;
+    turn.repeatCount = HUGE_VALF;
+    [_arc addAnimation:turn forKey:@"turn"];
+}
+
+- (void)bureauStopSpinning {
+    [_arc removeAnimationForKey:@"turn"];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _arc.strokeEnd = 0;
+    _fire.opacity = 0;
+    _fire.transform = CATransform3DMakeScale(0.3, 0.3, 1);
+    [CATransaction commit];
+    _armed = NO;
+}
 @end
 
 @interface MainFrameViewController () <UINavigationControllerDelegate, UIGestureRecognizerDelegate>
@@ -1851,6 +1990,14 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
     UIButton *_bureauAddButton;
     BureauGradientView *_bureauAddFade;
     UIView *_bureauRemoteBusy;                 // working box while "Accès partout" changes from the list
+    NSString *_bureauModeTipGoal;              // confirmed change whose bubble opens after the walls move
+    BOOL _bureauModeRevealPending;             // that change waits for the settings sheet to close
+    BureauRefreshRing *_bureauRefreshRing;     // pull to refresh
+    BOOL _bureauRefreshArmed;
+    BOOL _bureauRefreshing;
+    BOOL _bureauRefreshClosing;                // the list closes back: the ring only fades
+    NSTimeInterval _bureauRefreshStart;
+    NSTimer *_bureauRefreshTimer;
     NSTimer *_bureauRemoteFastPoll;            // quicker checks until the change is confirmed
     NSLayoutConstraint *_bureauAddBottom;
     UIVisualEffectView *_bureauTopShade;
@@ -3399,6 +3546,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
 }
 
 - (void)bureauEndRemoteGoal:(BOOL)confirmed {
+    NSString *goal = BureauRemoteGoal;
     BureauDiagEvent(@"remote_done", @{@"goal": BureauRemoteGoal ?: @"", @"ok": @(confirmed),
                                       @"ms": @(round((CACurrentMediaTime() - BureauRemoteGoalSince) * 1000))});
     BureauRemoteGoal = nil;
@@ -3412,8 +3560,59 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
             BureauNoteAlive(BureauHostKey(h));
         }
     }
-    [self bureauReleaseRowsAfter:0];
+    // The list shows the new state in front of the person: the walls fall or rise (not quietly),
+    // then the bubble of a hearth opens by itself and says what they mean. Changed from the
+    // settings sheet: the cards wait for it to close.
+    _bureauModeTipGoal = confirmed ? goal : nil;
+    if ([self bureauSettingsShown]) {
+        _bureauHoldGeneration++;   // the timed release of the hold waits as well
+        _bureauModeRevealPending = YES;
+    } else {
+        [self bureauRevealModeChange];
+    }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+}
+
+- (void)bureauSettingsClosed {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_bureauModeRevealPending && ![self bureauSettingsShown]) {
+            [self bureauRevealModeChange];
+        }
+    });
+}
+
+- (void)bureauRevealModeChange {
+    _bureauModeRevealPending = NO;
+    _bureauHoldGeneration++;
+    _bureauHeldRows = nil;
+    [self bureauReloadList];
+    if (_bureauModeTipGoal == nil) {
+        return;
+    }
+    _bureauModeTipGoal = nil;
+    // After the bricks (0.4 s)
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf bureauShowModeTip];
+    });
+}
+
+// The bubble of the first paired PC on screen (the walls changed on all of them)
+- (void)bureauShowModeTip {
+    if (self.view.window == nil || self.navigationController.topViewController != self ||
+        self.presentedViewController != nil || _bureauTip != nil) {
+        return;
+    }
+    for (TemporaryHost *h in _bureauHostRows) {
+        NSString *key = BureauHostKey(h);
+        BureauCardModel *m = _bureauModels[key];
+        if (!BureauHostIsPaired(h) || m == nil || m.reach == BureauReachUnknown || [self bureauCardForKey:key] == nil) {
+            continue;
+        }
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauWallTipShown"];
+        [self bureauShowTipForKey:key automatic:YES];
+        return;
+    }
 }
 
 - (void)bureauConfirmTailscaleLogout {
@@ -3819,8 +4018,8 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     [cv registerClass:[BureauSectionHeaderView class] forSupplementaryViewOfKind:UICollectionElementKindSectionHeader withReuseIdentifier:@"BureauSection"];
     cv.backgroundView = nil;
     cv.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    // Still screen: no rubber band (the list moves only when it is longer than the screen)
-    cv.alwaysBounceVertical = NO;
+    // Pulled down even when short: that refreshes the PCs (0.5.0-alpha; before, a still screen)
+    cv.alwaysBounceVertical = YES;
     cv.alwaysBounceHorizontal = NO;
     cv.allowsSelection = NO;
     cv.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
@@ -3916,6 +4115,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 // bar only when the list goes under it. Both are pinned to the frame of the list, not its content.
 - (void)bureauSetupBars {
     UICollectionView *cv = self.collectionView;
+    __weak typeof(self) weakSelfForBars = self;
     UIVisualEffectView *shade = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial]];
     shade.translatesAutoresizingMaskIntoConstraints = NO;
     shade.userInteractionEnabled = NO;
@@ -3956,6 +4156,14 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     [cv addSubview:bar];
     _bureauAddBar = bar;
     _bureauAddButton = add;
+    _bureauRefreshRing = [[BureauRefreshRing alloc] initWithFrame:CGRectZero];
+    _bureauRefreshRing.alpha = 0;
+    _bureauRefreshRing.layer.zPosition = 45;
+    [cv addSubview:_bureauRefreshRing];
+    cv.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc] initWithName:@"Actualiser" actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
+        [weakSelfForBars bureauRefreshFromAction];
+        return YES;
+    }]];
     _bureauAddFade = fade;
     _bureauAddBottom = [add.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor constant:-4];
     [NSLayoutConstraint activateConstraints:@[
@@ -4002,7 +4210,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     CGFloat button = MAX(52, ceil(_bureauAddButton.intrinsicContentSize.height));
     CGFloat room = 20 + button + 4 + 12;
     if (fabs(cv.contentInset.bottom - room) > 0.5) {
-        cv.contentInset = UIEdgeInsetsMake(0, 0, room, 0);
+        cv.contentInset = UIEdgeInsetsMake(cv.contentInset.top, 0, room, 0);
         cv.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0, 0, room - 12, 0);
         [cv.collectionViewLayout invalidateLayout];
     }
@@ -4012,6 +4220,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     if (_bureauTip.superview == cv) {
         [cv bringSubviewToFront:_bureauTip];
     }
+    [self bureauRefreshTrack];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -4030,6 +4239,127 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             shade.alpha = alpha;
         }, nil);
     }
+    [self bureauRefreshTrack];
+}
+
+#pragma mark Moonlight Bureau: pull to refresh
+
+static const CGFloat BureauRefreshPull = 96;   // pull that fills the ring
+static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs are looked for
+
+// The ring sits in the middle of the gap the pull opens above the title, and fills with it
+- (void)bureauRefreshTrack {
+    UICollectionView *cv = self.collectionView;
+    BureauRefreshRing *ring = _bureauRefreshRing;
+    if (ring == nil) {
+        return;
+    }
+    CGFloat gap = -(cv.contentOffset.y + cv.safeAreaInsets.top);
+    ring.center = CGPointMake(cv.bounds.size.width / 2, -gap / 2);
+    if (_bureauRefreshing) {
+        if (!_bureauRefreshClosing) {
+            ring.alpha = 1;
+        }
+        return;
+    }
+    CGFloat progress = MAX(0, MIN(1, gap / BureauRefreshPull));
+    ring.alpha = gap > 8 ? MIN(1, (gap - 8) / 24) : 0;
+    [ring bureauSetProgress:progress];
+    if (!cv.isDragging) {
+        return;
+    }
+    if (progress >= 1 && !_bureauRefreshArmed) {
+        _bureauRefreshArmed = YES;
+        [ring bureauSetArmed:YES];
+        BureauHaptic(BureauHapticTap);
+    } else if (progress < 1 && _bureauRefreshArmed) {
+        _bureauRefreshArmed = NO;
+        [ring bureauSetArmed:NO];
+    }
+}
+
+// Let go with a full ring: the list stays a little open (it bounces back to the held room) and the
+// search starts. Let go earlier: nothing.
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    if (scrollView != self.collectionView || !_bureauRefreshArmed || _bureauRefreshing) {
+        return;
+    }
+    _bureauRefreshArmed = NO;
+    UIEdgeInsets insets = scrollView.contentInset;
+    insets.top = BureauRefreshHold;
+    scrollView.contentInset = insets;
+    [self bureauStartRefresh];
+}
+
+// VoiceOver: the same refresh from the rotor's actions
+- (void)bureauRefreshFromAction {
+    if (_bureauRefreshing) {
+        return;
+    }
+    UICollectionView *cv = self.collectionView;
+    BureauSpring(BureauMotionQuick, ^{
+        UIEdgeInsets insets = cv.contentInset;
+        insets.top = BureauRefreshHold;
+        cv.contentInset = insets;
+        cv.contentOffset = CGPointMake(0, -(cv.safeAreaInsets.top + BureauRefreshHold));
+    }, nil);
+    [self bureauStartRefresh];
+}
+
+// The PCs are looked for again; done when each one has been checked since (an answer or not),
+// 0.8 s at least so the ring is seen, 6 s at most
+- (void)bureauStartRefresh {
+    _bureauRefreshing = YES;
+    _bureauRefreshStart = [NSProcessInfo processInfo].systemUptime;
+    _bureauRefreshRing.alpha = 1;
+    [_bureauRefreshRing bureauStartSpinning];
+    [self bureauRefreshTrack];
+    BureauDiagEvent(@"refresh", @{@"pcs": @(_bureauHostRows.count)});
+    [_discMan stopDiscovery];
+    [_discMan resetDiscoveryState];
+    [_discMan startDiscovery];
+    [_bureauRefreshTimer invalidate];
+    _bureauRefreshTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(bureauRefreshTick) userInfo:nil repeats:YES];
+}
+
+- (void)bureauRefreshTick {
+    NSTimeInterval elapsed = [NSProcessInfo processInfo].systemUptime - _bureauRefreshStart;
+    BOOL all = YES;
+    for (TemporaryHost *h in _bureauHostRows) {
+        if (h.bureauCheckedAt < _bureauRefreshStart) {
+            all = NO;
+            break;
+        }
+    }
+    if ((all && elapsed >= 0.8) || elapsed >= 6) {
+        [self bureauEndRefresh:all];
+    }
+}
+
+- (void)bureauEndRefresh:(BOOL)everyPCChecked {
+    [_bureauRefreshTimer invalidate];
+    _bureauRefreshTimer = nil;
+    BureauDiagEvent(@"refresh_done", @{@"all": @(everyPCChecked),
+                                       @"ms": @(round(([NSProcessInfo processInfo].systemUptime - _bureauRefreshStart) * 1000))});
+    [self bureauReloadList];
+    UICollectionView *cv = self.collectionView;
+    BureauRefreshRing *ring = _bureauRefreshRing;
+    BOOL atTop = cv.contentOffset.y <= -(cv.safeAreaInsets.top + 1);
+    _bureauRefreshClosing = YES;
+    BureauSpring(0.35, ^{
+        ring.alpha = 0;
+        UIEdgeInsets insets = cv.contentInset;
+        insets.top = 0;
+        cv.contentInset = insets;
+        if (atTop && !cv.isDragging) {
+            cv.contentOffset = CGPointMake(0, -cv.safeAreaInsets.top);
+        }
+    }, ^(BOOL finished) {
+        [ring bureauStopSpinning];
+        self->_bureauRefreshClosing = NO;
+        self->_bureauRefreshing = NO;
+        [self bureauRefreshTrack];
+    });
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
@@ -5898,6 +6228,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSessionClosed" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(beginForegroundRefresh)
                                                  name:@"MoonlightBureauSessionClosed" object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSettingsClosed" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauSettingsClosed)
+                                                 name:@"MoonlightBureauSettingsClosed" object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauRelaunch" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauRelaunchDesktop)
                                                  name:@"MoonlightBureauRelaunch" object:nil];

@@ -1934,9 +1934,9 @@ static id BureauSheetBlock(id block) {
 #if TARGET_OS_TV
     [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
 #else
-    [_tipLabel setText:@"Bouton rond : menu · 3 doigts : clavier"];
-    _tipLabel.font = [UIFont systemFontOfSize:14];
-    _tipLabel.numberOfLines = 0;
+    // Accio PC (0.5.0-alpha): no tip under the hearth while connecting. The label stays for the
+    // shared layout and its fades, never shown (nothing sets it visible again on iOS).
+    _tipLabel.hidden = YES;
 #endif
     
     [_tipLabel sizeToFit];

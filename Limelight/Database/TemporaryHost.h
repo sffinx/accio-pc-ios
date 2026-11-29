@@ -25,6 +25,8 @@
 @property (atomic, nullable, retain) NSString *ipv6Address;
 @property (atomic, nullable, retain) NSString *mac;
 @property (atomic)                   int serverCodecModeSupport;
+// Accio PC: when the search last finished a check of this PC, answer or not (systemUptime)
+@property (atomic)                   NSTimeInterval bureauCheckedAt;
 
 NS_ASSUME_NONNULL_BEGIN
 
