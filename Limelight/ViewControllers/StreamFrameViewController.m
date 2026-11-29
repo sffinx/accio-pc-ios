@@ -4018,10 +4018,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     // 1. Putting text on the PC
     BOOL keyboardOpen = _bureauKeyInput.isFirstResponder;
     UIMenu *text = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [self bureauAction:(keyboardOpen ? @"Fermer le clavier" : @"Clavier")
+        // Names that say the difference (0.1.2-alpha): every key goes to the PC at once, or a text
+        // written and corrected on the iPhone, sent in one go
+        [self bureauAction:(keyboardOpen ? @"Fermer le clavier" : @"Clavier direct")
                     symbol:(keyboardOpen ? @"keyboard.chevron.compact.down" : @"keyboard")
                    handler:^{ [weakSelf bureauToggleKeyboard]; }],
-        [self bureauAction:@"Écrire…" symbol:@"square.and.pencil" handler:^{ [weakSelf bureauShowComposer]; }],
+        [self bureauAction:@"Rédiger…" symbol:@"square.and.pencil" handler:^{ [weakSelf bureauShowComposer]; }],
         // Two short lines in a large button, even with large text ("Coller de" / "l'iPhone"): a
         // longer title was cut ("Coller depuis l'iP...", 0.1.0-alpha)
         [self bureauAction:@"Coller de l'iPhone" image:[self bureauSymbol:[self bureauSymbolToPC]]
@@ -4209,7 +4211,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     row.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 
     UIButton *close = [self bureauButtonWithSymbol:@"keyboard.chevron.compact.down" title:@"Fermer le clavier" action:@selector(bureauHideKeyboard)];
-    UIButton *corrected = [self bureauButtonWithSymbol:@"square.and.pencil" title:@"Écrire avec correction" action:@selector(bureauShowComposer)];
+    UIButton *corrected = [self bureauButtonWithSymbol:@"square.and.pencil" title:@"Rédiger" action:@selector(bureauShowComposer)];
     UIButton *paste = [self bureauButtonWithSymbol:[self bureauSymbolName:[self bureauSymbolToPC]] title:@"Coller de l'iPhone" action:@selector(bureauPasteFromPhone)];
     NSArray *keys = @[
         @[@"Échap", @(BUREAU_VK_ESCAPE), @0], @[@"Tab", @(BUREAU_VK_TAB), @0], @[@"⊞", @(BUREAU_VK_LWIN), @0],
