@@ -402,7 +402,7 @@
 			);
 			mainGroup = FB290E2519B37A4E004C83CF;
 			packageReferences = (
-				F74BEF9D2C1A707200224667 /* XCRemoteSwiftPackageReference "OpenSSL-Package" */,
+				F74BEF9D2C1A707200224667 /* XCLocalSwiftPackageReference "OpenSSL-Package" */,
 			);
 			productRefGroup = FB290E2F19B37A4E004C83CF /* Products */;
 			projectDirPath = "";
@@ -755,26 +755,22 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		F74BEF9D2C1A707200224667 /* XCRemoteSwiftPackageReference "OpenSSL-Package" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/krzyzanowskim/OpenSSL-Package.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 3.1.5004;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		F74BEF9D2C1A707200224667 /* XCLocalSwiftPackageReference "OpenSSL-Package" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../BuildScripts/OpenSSL;
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		F74BEF9E2C1A707200224667 /* OpenSSL */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F74BEF9D2C1A707200224667 /* XCRemoteSwiftPackageReference "OpenSSL-Package" */;
+			package = F74BEF9D2C1A707200224667 /* XCLocalSwiftPackageReference "OpenSSL-Package" */;
 			productName = OpenSSL;
 		};
 		F74BEFA12C1A80D000224667 /* OpenSSL */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = F74BEF9D2C1A707200224667 /* XCRemoteSwiftPackageReference "OpenSSL-Package" */;
+			package = F74BEF9D2C1A707200224667 /* XCLocalSwiftPackageReference "OpenSSL-Package" */;
 			productName = OpenSSL;
 		};
 /* End XCSwiftPackageProductDependency section */
