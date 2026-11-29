@@ -20,5 +20,7 @@
 // The addresses of a PC in the order to try them: the relay while it reaches the PC, its home-network
 // addresses when the iPhone is on that network (first when the relay is down), then the others
 + (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
+// Whether this IPv4 address is on the network of the iPhone's Wi-Fi (or Ethernet) right now
++ (BOOL)bureauIsOnPhoneNetwork:(NSString *)ip;
 
 @end

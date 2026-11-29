@@ -69,6 +69,10 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     BureauRelayUp = up;
 }
 
++ (BOOL)bureauIsOnPhoneNetwork:(NSString *)ip {
+    return ip.length > 0 && BureauOnPhoneLAN(ip);
+}
+
 - (void)main {
     while (!self.cancelled) {
         [self discoverHost];

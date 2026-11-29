@@ -5023,6 +5023,17 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 #pragma mark Moonlight Bureau: diagnostic report
 
 // Public addresses are partly hidden (a.b.x.x); local, Tailscale and relay addresses are kept
+// The in-app Tailscale status as a dictionary (empty if unreadable)
+static NSDictionary *BureauTailscaleStatusNow(void) {
+    char *raw = MBTailscaleStatus();
+    if (raw == NULL) {
+        return @{};
+    }
+    NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:raw length:strlen(raw)] options:0 error:nil];
+    free(raw);
+    return [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
+}
+
 static NSString *BureauMaskAddress(NSString *address) {
     NSString *ip = [Utils addressPortStringToAddress:address] ?: address;
     if ([ip hasPrefix:@"127."] || [ip hasPrefix:@"100."] || [ip hasPrefix:@"192.168."] || [ip hasPrefix:@"10."] ||
@@ -5162,10 +5173,14 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             [ts addEntriesFromDictionary:parsed];
         }
     }
+    NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
+    // Signed in to Tailscale (the account stays known during a pause)
+    BOOL tsSignedIn = [ts[@"account"] isKindOfClass:[NSString class]] && [ts[@"account"] length] > 0 &&
+        ![tsState isEqualToString:@"NeedsLogin"];
+    BOOL tsPaused = [ts[@"paused"] boolValue];
     [ts removeObjectForKey:@"authURL"];
     [ts removeObjectForKey:@"account"];
     report[@"ts"] = ts;
-    NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
     if ([tsState isEqualToString:@"NeedsLogin"]) {
         BureauAddIssue(issues, @"ts_login", @"e", @"Accès à distance : connexion au compte Tailscale demandée.");
     } else if ([tsState isEqualToString:@"Running"] && ![ts[@"forwarding"] boolValue]) {
@@ -5197,6 +5212,21 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     } else if (host.pairState != PairStatePaired) {
         BureauAddIssue(issues, @"unpaired", @"e", @"Ce PC n'est pas appairé avec ce téléphone.");
     }
+    // Both ways to the PC are tested, whatever the current choice: "Accès partout" (the relay)
+    // and the same network (its home address, when the iPhone is on that network)
+    NSString *relayAddress = nil, *lanAddress = nil;
+    BOOL sameNetwork = NO;
+    for (NSString *a in addresses) {
+        NSString *ip = [Utils addressPortStringToAddress:a] ?: @"";
+        if ([a hasPrefix:@"127.0.0.1:"]) {
+            relayAddress = relayAddress ?: a;
+        } else if (BureauIsPrivateIPv4(ip) && !BureauIsTailnetIPv4(ip) && !sameNetwork) {
+            sameNetwork = [DiscoveryWorker bureauIsOnPhoneNetwork:ip];
+            if (sameNetwork || lanAddress == nil) {
+                lanAddress = a;
+            }
+        }
+    }
     BOOL hasRelay = [addresses.firstObject hasPrefix:@"127.0.0.1:"];
     if (!hasRelay && [ts[@"forwarding"] boolValue]) {
         BureauAddIssue(issues, @"no_relay", @"w", @"Le PC n'a pas l'adresse du relais Tailscale : il ne sera pas joignable hors de chez toi.");
@@ -5205,8 +5235,32 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     report[@"ui"] = [BureauMainFrame bureauUISnapshot] ?: [NSNull null];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // "Accès partout" paused: Tailscale runs for the test only (asked diagnostics, signed in)
+        BOOL probed = NO;
+        double probeReadyMs = -1;
+        NSDictionary *probeState = nil;
+        if (!silent && tsPaused && tsSignedIn && relayAddress != nil) {
+            NSTimeInterval probeStart = [NSProcessInfo processInfo].systemUptime;
+            probed = MBTailscaleProbe(1) == 1;
+            BureauDiagEvent(@"probe", @{@"on": @(probed)});
+            while (probed && [NSProcessInfo processInfo].systemUptime - probeStart < 15) {
+                NSDictionary *p = BureauTailscaleStatusNow()[@"probe"];
+                if ([p isKindOfClass:[NSDictionary class]] && [p[@"forwarding"] boolValue]) {
+                    probeReadyMs = round(([NSProcessInfo processInfo].systemUptime - probeStart) * 1000);
+                    probeState = p;
+                    break;
+                }
+                usleep(300 * 1000);
+            }
+            if (probed && probeState == nil) {
+                // Never reached the PC: stopped now, so the relay address fails at once below
+                MBTailscaleProbe(0);
+            }
+        }
+
         // Each address: 3 serverinfo requests (latency and answer)
         NSMutableArray *si = [NSMutableArray array];
+        NSMutableDictionary *siOk = [NSMutableDictionary dictionary];
         BOOL anyOk = NO;
         double best = 1e9;
         for (NSString *address in addresses) {
@@ -5232,6 +5286,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
                 }
             }
             anyOk = anyOk || ok;
+            siOk[address] = @(ok);
             [si addObject:@{@"a": BureauMaskAddress(address), @"ok": @(ok), @"st": @(status), @"ms": times, @"game": game}];
         }
         NSMutableDictionary *tests = [NSMutableDictionary dictionaryWithObject:si forKey:@"si"];
@@ -5249,6 +5304,57 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         tests[@"helper"] = @{@"ok": @(seq != nil), @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))};
         if (seq == nil) {
             BureauAddIssue(issues, @"helper", @"w", @"Service copier-coller du PC injoignable : collage d'un coup, copie vers l'iPhone et envoi de ce rapport impossibles.");
+        }
+
+        // Each way to the PC: its answer and the copy-paste service through it.
+        // r: ok, fail, login (not signed in to Tailscale), untested, other_net (iPhone elsewhere)
+        NSDictionary *(^testPath)(NSString *, NSString *) = ^NSDictionary *(NSString *address, NSString *r) {
+            NSMutableDictionary *path = [NSMutableDictionary dictionaryWithObject:r forKey:@"r"];
+            if (address == nil || ![r isEqualToString:@"ok"]) {
+                return path;
+            }
+            path[@"a"] = BureauMaskAddress(address);
+            BOOL answered = [siOk[address] boolValue];
+            NSTimeInterval helperStart = [NSProcessInfo processInfo].systemUptime;
+            BOOL helperOk = answered && BureauHelperRequest([Utils addressPortStringToAddress:address],
+                (unsigned short)([Utils addressPortStringToPort:address] - 3), host.serverCert,
+                [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3) != nil;
+            path[@"si"] = @(answered);
+            path[@"helper"] = @(helperOk);
+            path[@"hms"] = @(round(([NSProcessInfo processInfo].systemUptime - helperStart) * 1000));
+            if (!answered) {
+                path[@"r"] = @"fail";
+            }
+            return path;
+        };
+        NSString *partoutR = !tsSignedIn ? @"login" : (relayAddress == nil ? @"untested" :
+            ((tsPaused && !probed) ? @"untested" : @"ok"));
+        NSMutableDictionary *partout = [testPath(relayAddress, partoutR) mutableCopy];
+        if (probed) {
+            partout[@"probe_ms"] = @(probeReadyMs);
+            partout[@"direct"] = probeState[@"direct"] ?: @NO;
+            partout[@"relay"] = probeState[@"relay"] ?: @"";
+            MBTailscaleProbe(0);
+            BureauDiagEvent(@"probe", @{@"on": @NO, @"ready_ms": @(probeReadyMs)});
+        }
+        NSString *localR = lanAddress == nil ? @"untested" : (sameNetwork ? @"ok" : @"other_net");
+        NSDictionary *local = testPath(lanAddress, localR);
+        tests[@"paths"] = @{@"partout": partout, @"local": local};
+        BOOL noPcIssue = NO;
+        for (NSDictionary *issue in issues) {
+            noPcIssue = noPcIssue || [issue[@"c"] isEqualToString:@"ts_no_pc"];
+        }
+        if ([partout[@"r"] isEqualToString:@"fail"] && !noPcIssue) {
+            BureauAddIssue(issues, @"path_partout", @"e", @"Accès partout : le PC ne répond pas (PC éteint, ou Tailscale ou Sunshine arrêté sur le PC).");
+        }
+        if ([local[@"r"] isEqualToString:@"fail"]) {
+            BureauAddIssue(issues, @"path_local", @"e", @"Même réseau : le PC ne répond pas (pare-feu ou Sunshine arrêté sur le PC).");
+        }
+        if (seq != nil && [partout[@"si"] boolValue] && ![partout[@"helper"] boolValue]) {
+            BureauAddIssue(issues, @"path_helper", @"w", @"Copier-coller injoignable par l'accès partout.");
+        }
+        if (seq != nil && [local[@"si"] boolValue] && ![local[@"helper"] boolValue]) {
+            BureauAddIssue(issues, @"path_helper", @"w", @"Copier-coller injoignable sur le même réseau.");
         }
         report[@"tests"] = tests;
 
@@ -5295,7 +5401,23 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             }
             NSString *summary = (errors + warnings == 0) ? @"Aucun problème détecté." :
                 [NSString stringWithFormat:@"%lu erreur(s), %lu alerte(s) :%@", (unsigned long)errors, (unsigned long)warnings, lines];
+            // One line per way to the PC
+            NSDictionary *partoutWords = @{@"ok": @"OK", @"fail": @"PC injoignable", @"login": @"non connecté"};
+            NSDictionary *localWords = @{@"ok": @"OK", @"fail": @"PC injoignable", @"other_net": @"non testé (autre réseau)",
+                                         @"untested": @"non testé"};
+            NSMutableString *ways = [NSMutableString string];
+            NSString *partoutWord = partoutWords[partout[@"r"]];
+            if (partoutWord != nil) {
+                [ways appendFormat:@"\nAccès partout : %@", partoutWord];
+            }
+            NSString *localWord = localWords[local[@"r"]];
+            if (localWord != nil && host != nil) {
+                [ways appendFormat:@"\nMême réseau : %@", localWord];
+            }
             NSString *where = sent ? @"\n\nRapport envoyé au PC." : @"\n\nRapport non envoyé au PC : partage-le si besoin.";
+            if (ways.length > 0) {
+                where = [[@"\n" stringByAppendingString:ways] stringByAppendingString:where];
+            }
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Diagnostic"
                                                                            message:[summary stringByAppendingString:where]
                                                                     preferredStyle:UIAlertControllerStyleAlert];

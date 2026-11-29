@@ -24,3 +24,8 @@ void MBTailscaleLogout(void);
 // again at once. Both return at once; "paused" in the status says which.
 void MBTailscaleSuspend(void);
 void MBTailscaleResume(void);
+
+// Diagnostic: runs Tailscale during a pause without lifting it (the status keeps showing the
+// pause; "probe" holds the real state), then on=0 stops it again. Returns 1 when a probe started.
+// Blocks up to 10 s; call it off the main thread.
+int MBTailscaleProbe(int on);

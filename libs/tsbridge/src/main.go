@@ -52,6 +52,9 @@ var (
 	// in, so it comes back at once. Kept across launches by the file "pause" in the state folder.
 	paused   bool
 	stateDir string
+	// Diagnostic: Tailscale runs during a pause to test "Accès partout", the pause staying on
+	// (file kept, app still sees it paused; "probe" in the status gives the real state)
+	probing bool
 	// Path to the PC: direct (peer to peer) or through a Tailscale relay (DERP), bytes exchanged
 	pathDirect bool
 	pathRelay  string
@@ -102,17 +105,26 @@ func MBTailscaleStart(dir, hostname, peer *C.char, portStart, portEnd C.int) {
 func MBTailscaleStatus() *C.char {
 	mu.Lock()
 	defer mu.Unlock()
+	st, fwd, tgt, tgtName, direct, relay := state, forwarding, targetIP, targetName, pathDirect, pathRelay
+	var probe map[string]any
+	if probing {
+		// The app keeps seeing the pause (no relay switch, no automatic connection)
+		probe = map[string]any{"state": state, "forwarding": forwarding, "target": targetIP,
+			"direct": pathDirect, "relay": pathRelay}
+		st, fwd, tgt, tgtName, direct, relay = "Stopped", false, "", "", false, ""
+	}
 	out, _ := json.Marshal(map[string]any{
-		"state":      state,
+		"state":      st,
 		"authURL":    authURL,
 		"selfIP":     selfIP,
-		"target":     targetIP,
-		"targetName": targetName,
+		"target":     tgt,
+		"targetName": tgtName,
 		"account":    account,
-		"forwarding": forwarding,
+		"forwarding": fwd,
 		"paused":     paused,
-		"direct":     pathDirect,
-		"relay":      pathRelay,
+		"probe":      probe,
+		"direct":     direct,
+		"relay":      relay,
 		"rx":         pathRx,
 		"tx":         pathTx,
 		"lan":        pathLAN,
@@ -151,6 +163,7 @@ func MBTailscaleLogout() {
 	state = "NeedsLogin"
 	// Signed out: a pause means nothing any more; at the next login it is on
 	paused = false
+	probing = false
 	dir := stateDir
 	mu.Unlock()
 	if dir != "" {
@@ -167,6 +180,7 @@ func MBTailscaleSuspend() {
 	mu.Lock()
 	s := server
 	paused = true
+	probing = false
 	forwarding = false
 	targetIP, targetName = "", ""
 	dir := stateDir
@@ -187,6 +201,7 @@ func MBTailscaleResume() {
 	mu.Lock()
 	s := server
 	paused = false
+	probing = false
 	dir := stateDir
 	mu.Unlock()
 	if dir != "" {
@@ -196,6 +211,43 @@ func MBTailscaleResume() {
 	if s != nil {
 		go setWantRunning(s, true)
 	}
+}
+
+// MBTailscaleProbe (diagnostic) runs Tailscale during a pause without lifting it, so that
+// "Accès partout" can be tested; on=0 stops it again if the pause is still chosen. Returns 1 when
+// a probe started. Blocks up to 10 s; call it off the main thread.
+//
+//export MBTailscaleProbe
+func MBTailscaleProbe(on C.int) C.int {
+	mu.Lock()
+	s := server
+	if on != 0 {
+		if s == nil || !paused || probing {
+			mu.Unlock()
+			return 0
+		}
+		probing = true
+		mu.Unlock()
+		addLog("diagnostic : accès partout testé pendant la pause")
+		setWantRunning(s, true)
+		return 1
+	}
+	if !probing {
+		mu.Unlock()
+		return 0
+	}
+	probing = false
+	stillPaused := paused
+	if stillPaused {
+		forwarding = false
+		targetIP, targetName = "", ""
+	}
+	mu.Unlock()
+	if stillPaused && s != nil {
+		setWantRunning(s, false)
+		addLog("diagnostic terminé : accès partout de nouveau en pause")
+	}
+	return 0
 }
 
 func setWantRunning(s *tsnet.Server, on bool) {
@@ -382,7 +434,7 @@ func run(dir string, hostname string, _ int, _ int) {
 			}
 		}
 		current := targetIP
-		isPaused := paused
+		isPaused := paused && !probing
 		mu.Unlock()
 
 		if st.BackendState == "Running" && !isPaused {
@@ -431,7 +483,7 @@ func run(dir string, hostname string, _ int, _ int) {
 				}
 			}
 		}
-		ready := st.BackendState == "Running" && targetIP != "" && !paused
+		ready := st.BackendState == "Running" && targetIP != "" && !(paused && !probing)
 		justReady := ready && !forwarding
 		forwarding = ready
 		mu.Unlock()
@@ -467,7 +519,7 @@ func waitTarget(port int) (string, bool) {
 	deadline := time.Now().Add(12 * time.Second)
 	for {
 		mu.Lock()
-		ip, st, out, off := targetIP, state, loggedOut, paused
+		ip, st, out, off := targetIP, state, loggedOut, paused && !probing
 		mu.Unlock()
 		if ip != "" && !off {
 			return net.JoinHostPort(ip, strconv.Itoa(port)), true
