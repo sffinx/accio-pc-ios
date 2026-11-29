@@ -1020,6 +1020,9 @@ static UIImage *BureauRowPlaceholder(void) {
     BOOL _bureauTailscaleWasForwarding;
     NSMutableDictionary<NSString*, NSString*>* _bureauRowSignatures; // what each visible row shows
     NSString* _bureauSessionHostUUID;   // PC of the open session: its row takes the screen back
+    NSDictionary<NSString *, NSArray *> *_bureauHeldRows; // other PCs' rows, held while a session closes
+    NSMutableSet<NSString *> *_bureauQuietRows;            // rows let go: their change shows quietly
+    NSUInteger _bureauHoldGeneration;
     NSMutableDictionary<NSString*, NSDate*>* _bureauWakeUntil; // PCs being woken up, until when
 #endif
 #if !TARGET_OS_TV
@@ -2672,12 +2675,14 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
     MainFrameViewController *list = BureauMainFrame;
     BureauClosingHostUUID = (list != nil) ? uuid : nil;
+    [list bureauHoldOtherRowsExcept:uuid];
     [list bureauReloadList];
     UIView *busy = (list == nil || uuid == nil) ? [self bureauShowBusy:@"Déconnexion…"] : nil;
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
         BureauDiagEvent(@"quit_answer", @{@"ok": @(answered), @"closed": @(closed)});
         BureauAfterLanding(^{
             BureauClosingHostUUID = nil;
+            [BureauMainFrame bureauReleaseRowsAfter:2.5];
             [self bureauHideBusy:busy];
             if (answered) {
                 if (closed && uuid != nil) {
@@ -2799,13 +2804,54 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 
 // What the rows show; when it changes, only the rows that changed are redrawn, each one fading
 // into its new state (an open menu or a swipe in progress is not interrupted by a full reload)
+// A session closes: the rows of the other PCs keep what they show until the PC has answered, and a
+// little after. The search for PCs that starts again then can make them go out and light up again
+// (build 74), which looked as if they were part of it: only the PC's own row reacts.
+- (void)bureauHoldOtherRowsExcept:(NSString *)uuid {
+    NSMutableDictionary<NSString *, NSArray *> *held = [NSMutableDictionary dictionary];
+    for (TemporaryHost *h in _bureauHostRows) {
+        if (h.uuid.length == 0 || [h.uuid isEqualToString:uuid]) {
+            continue;
+        }
+        NSString *status = nil;
+        BureauFlameState flame = [self bureauFlameForHost:h status:&status];
+        held[h.uuid] = @[status ?: @"", @(flame)];
+    }
+    // Set even when empty: the globe of the remote access holds its bounce too
+    _bureauHeldRows = held;
+    // Never held for long, whatever happens to the answer
+    [self bureauReleaseRowsAfter:12];
+}
+
+// Lets the held rows go after `delay` (the latest call wins); what changed meanwhile shows quietly
+- (void)bureauReleaseRowsAfter:(NSTimeInterval)delay {
+    if (_bureauHeldRows == nil) {
+        return;
+    }
+    NSUInteger generation = ++_bureauHoldGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        MainFrameViewController *strongSelf = weakSelf;
+        if (strongSelf == nil || strongSelf->_bureauHoldGeneration != generation || strongSelf->_bureauHeldRows == nil) {
+            return;
+        }
+        if (strongSelf->_bureauQuietRows == nil) {
+            strongSelf->_bureauQuietRows = [NSMutableSet set];
+        }
+        [strongSelf->_bureauQuietRows addObjectsFromArray:strongSelf->_bureauHeldRows.allKeys];
+        strongSelf->_bureauHeldRows = nil;
+        [strongSelf bureauReloadList];
+    });
+}
+
 - (BOOL)bureauHostIsClosing:(TemporaryHost *)h {
     return BureauClosingHostUUID != nil && [h.uuid isEqualToString:BureauClosingHostUUID];
 }
 
 - (NSString *)bureauRowSignature:(TemporaryHost *)h {
-    return [NSString stringWithFormat:@"%@|%@|%d|%d|%@|%d|%d", h.uuid ?: @"", h.name ?: @"", h.state, h.pairState,
-            h.currentGame ?: @"", [self bureauHostIsClosing:h], [self bureauHostIsWaking:h]];
+    return [NSString stringWithFormat:@"%@|%@|%d|%d|%@|%d|%d|%d", h.uuid ?: @"", h.name ?: @"", h.state, h.pairState,
+            h.currentGame ?: @"", [self bureauHostIsClosing:h], [self bureauHostIsWaking:h],
+            h.uuid != nil && _bureauHeldRows[h.uuid] != nil];
 }
 
 - (BOOL)bureauHostIsWaking:(TemporaryHost *)h {
@@ -2831,6 +2877,14 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 
 // State of a PC as its row shows it (text and fire)
 - (BureauFlameState)bureauFlameForHost:(TemporaryHost *)host status:(NSString **)status {
+    // Another PC's row while a session closes: what it showed
+    NSArray *held = host.uuid != nil ? _bureauHeldRows[host.uuid] : nil;
+    if (held != nil) {
+        if (status != NULL) {
+            *status = held[0];
+        }
+        return (BureauFlameState)[held[1] integerValue];
+    }
     BOOL closing = [self bureauHostIsClosing:host];
     BOOL waking = !closing && host.state != StateOnline && [self bureauHostIsWaking:host];
     NSString *text;
@@ -3091,7 +3145,22 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         hearth.alpha = 1;
         hearth.closing = closing;
         hearth.waking = !closing && host.state != StateOnline && [self bureauHostIsWaking:host];
-        [hearth setState:flame animated:sameRow];
+        BOOL quiet = host.uuid != nil && [_bureauQuietRows containsObject:host.uuid];
+        if (quiet) {
+            [_bureauQuietRows removeObject:host.uuid];
+        }
+        if (sameRow && hearth.state != flame) {
+            BureauDiagEvent(@"row", @{@"pc": host.name ?: @"", @"from": @(hearth.state), @"to": @(flame), @"quiet": @(quiet)});
+        }
+        if (quiet && sameRow && hearth.state != flame && hearth.window != nil) {
+            // Let go after a disconnection: the change shows without the light or the smoke of
+            // something happening to this PC
+            [UIView transitionWithView:hearth duration:0.3 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
+                [hearth setState:flame animated:NO];
+            } completion:nil];
+        } else {
+            [hearth setState:flame animated:(sameRow && !quiet)];
+        }
     }
 
     NSMutableArray *accessories = [NSMutableArray array];
@@ -3167,7 +3236,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         }
     } else {
         [globe.layer removeAnimationForKey:@"attente"];
-        if ([shown isEqualToString:@"actif"] && sameRow && row.bureauGlyphState != nil
+        if ([shown isEqualToString:@"actif"] && sameRow && row.bureauGlyphState != nil && _bureauHeldRows == nil
             && ![row.bureauGlyphState isEqualToString:@"actif"] && !UIAccessibilityIsReduceMotionEnabled()) {
             CAKeyframeAnimation *bounce = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
             bounce.values = @[@1.0, @1.28, @0.92, @1.0];
