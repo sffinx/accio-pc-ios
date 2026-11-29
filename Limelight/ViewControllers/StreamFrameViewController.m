@@ -3819,12 +3819,24 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 }
 
 - (UIAction *)bureauAction:(NSString *)title symbol:(NSString *)symbol handler:(void (^)(void))handler {
-    return [UIAction actionWithTitle:title
-                               image:(symbol != nil ? [UIImage systemImageNamed:symbol] : nil)
-                          identifier:nil
-                             handler:^(__kindof UIAction *action) {
+    return [self bureauAction:title image:(symbol != nil ? [UIImage systemImageNamed:symbol] : nil) handler:handler];
+}
+
+- (UIAction *)bureauAction:(NSString *)title image:(UIImage *)image handler:(void (^)(void))handler {
+    return [UIAction actionWithTitle:title image:image identifier:nil handler:^(__kindof UIAction *action) {
         handler();
     }];
+}
+
+// First symbol this iOS knows among `names` (newer names first)
+- (UIImage *)bureauSymbol:(NSArray<NSString *> *)names {
+    for (NSString *name in names) {
+        UIImage *image = [UIImage systemImageNamed:name];
+        if (image != nil) {
+            return image;
+        }
+    }
+    return nil;
 }
 
 - (UIAction *)bureauShortcut:(NSString *)title symbol:(NSString *)symbol key:(short)vk modifiers:(char)modifiers {
@@ -3835,87 +3847,117 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     }];
 }
 
+// The round button's menu, ordered by use (0.1.0-alpha). What serves most comes first and takes the
+// least room, each group says what it acts on, one icon means one thing, the settings and the rare
+// shortcuts wait one level down, and the way out comes last:
+//   1. Writing: keyboard and writing with correction (and 100 % zoom while zoomed), large buttons
+//   2. "Sur le PC": copy, paste, cut, undo (Ctrl+C/V/X/Z), one row of icons
+//   3. "iPhone ⇄ PC": the iPhone's text to the PC, the PC's selection or clipboard to the iPhone
+//   4. Windows shortcuts and the settings of the session, one level down
+//   5. Disconnect
 - (NSArray<UIMenuElement *> *)bureauMenuElements {
     __weak typeof(self) weakSelf = self;
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableArray<UIMenuElement *> *menu = [NSMutableArray array];
 
-    // Copy, paste, cut, undo: a row of icons on top (iOS 17+), like the system edit menu
+    // 1. Writing
+    BOOL keyboardOpen = _bureauKeyInput.isFirstResponder;
+    NSMutableArray<UIMenuElement *> *writing = [NSMutableArray arrayWithArray:@[
+        [self bureauAction:(keyboardOpen ? @"Fermer le clavier" : @"Clavier")
+                    symbol:(keyboardOpen ? @"keyboard.chevron.compact.down" : @"keyboard")
+                   handler:^{ [weakSelf bureauToggleKeyboard]; }],
+        [self bureauAction:@"Écrire" symbol:@"text.cursor" handler:^{ [weakSelf bureauShowComposer]; }],
+    ]];
+    if (_scrollView.zoomScale > 1.01f) {
+        [writing addObject:[self bureauAction:@"Zoom 100 %" symbol:@"arrow.down.right.and.arrow.up.left" handler:^{ [weakSelf bureauResetZoom]; }]];
+    }
+    UIMenu *writingGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:writing];
+    if (@available(iOS 16.0, *)) {
+        writingGroup.preferredElementSize = UIMenuElementSizeMedium;
+    }
+    [menu addObject:writingGroup];
+
+    // 2. The PC's own edit keys, as in the system edit menu
     NSArray<UIMenuElement *> *edit = @[
         [self bureauShortcut:@"Copier" symbol:@"doc.on.doc" key:'C' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Coller" symbol:@"doc.on.clipboard" key:'V' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Couper" symbol:@"scissors" key:'X' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Annuler" symbol:@"arrow.uturn.backward" key:'Z' modifiers:MODIFIER_CTRL],
     ];
-    UIMenu *palette = nil;
+    UIMenu *editGroup = nil;
     if (@available(iOS 17.0, *)) {
-        palette = [UIMenu menuWithTitle:@"" image:nil identifier:nil
-                                options:(UIMenuOptionsDisplayInline | UIMenuOptionsDisplayAsPalette) children:edit];
+        editGroup = [UIMenu menuWithTitle:@"Sur le PC" image:nil identifier:nil
+                                  options:(UIMenuOptionsDisplayInline | UIMenuOptionsDisplayAsPalette) children:edit];
+    } else {
+        editGroup = [UIMenu menuWithTitle:@"Sur le PC" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:edit];
+        if (@available(iOS 16.0, *)) {
+            editGroup.preferredElementSize = UIMenuElementSizeSmall;
+        }
     }
+    [menu addObject:editGroup];
 
-    BOOL keyboardOpen = _bureauKeyInput.isFirstResponder;
-    UIMenu *typing = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [self bureauAction:(keyboardOpen ? @"Fermer le clavier" : @"Clavier")
-                    symbol:(keyboardOpen ? @"keyboard.chevron.compact.down" : @"keyboard")
-                   handler:^{ [weakSelf bureauToggleKeyboard]; }],
-        [self bureauAction:@"Écrire avec correction" symbol:@"text.cursor" handler:^{ [weakSelf bureauShowComposer]; }],
-        [self bureauAction:@"Coller le texte de l'iPhone" symbol:@"doc.on.clipboard" handler:^{ [weakSelf bureauPasteFromPhone]; }],
-        [self bureauAction:@"Copier la sélection vers l'iPhone" symbol:@"arrow.down.doc" handler:^{ [weakSelf bureauCopyFromPC:YES]; }],
-        [self bureauAction:@"Récupérer le presse-papiers du PC" symbol:@"doc.on.doc" handler:^{ [weakSelf bureauCopyFromPC:NO]; }],
-        [self bureauAction:([defaults boolForKey:BUREAU_KEYROW_FOLDED_KEY] ? @"Afficher la barre de touches" : @"Réduire la barre de touches")
-                    symbol:([defaults boolForKey:BUREAU_KEYROW_FOLDED_KEY] ? @"chevron.up" : @"chevron.down")
-                   handler:^{ [weakSelf bureauSetKeyRowFolded:![defaults boolForKey:BUREAU_KEYROW_FOLDED_KEY]]; }],
-    ]];
+    // 3. Between the iPhone and the PC: an icon per direction, never one of the PC's keys
+    [menu addObject:[UIMenu menuWithTitle:@"iPhone ⇄ PC" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        [self bureauAction:@"Coller le texte de l'iPhone"
+                     image:[self bureauSymbol:@[@"iphone.and.arrow.right.outward", @"iphone.and.arrow.forward"]]
+                   handler:^{ [weakSelf bureauPasteFromPhone]; }],
+        [self bureauAction:@"Copier vers l'iPhone"
+                     image:[self bureauSymbol:@[@"iphone.and.arrow.right.inward", @"arrow.down.doc"]]
+                   handler:^{ [weakSelf bureauCopyFromPC:YES]; }],
+        [self bureauAction:@"Récupérer le presse-papiers du PC"
+                     image:[self bureauSymbol:@[@"clipboard", @"doc.text"]]
+                   handler:^{ [weakSelf bureauCopyFromPC:NO]; }],
+    ]]];
 
-    // Before iOS 17 the four of the palette stay at the top of the shortcuts
-    NSMutableArray<UIMenuElement *> *shortcutItems = [NSMutableArray array];
-    if (palette == nil) {
-        [shortcutItems addObjectsFromArray:edit];
-    }
-    [shortcutItems addObjectsFromArray:@[
-        [self bureauShortcut:@"Tout sélectionner" symbol:@"checklist" key:'A' modifiers:MODIFIER_CTRL],
-        [self bureauShortcut:@"Rechercher" symbol:@"magnifyingglass" key:'F' modifiers:MODIFIER_CTRL],
+    // 4. One level down
+    [menu addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        [self bureauShortcutsMenu],
+        [self bureauSettingsMenu],
+    ]]];
+
+    // 5. The way out
+    UIAction *disconnect = [self bureauAction:@"Se déconnecter" symbol:@"xmark.circle" handler:^{ [weakSelf bureauDisconnect]; }];
+    disconnect.attributes = UIMenuElementAttributesDestructive;
+    [menu addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[disconnect]]];
+    return menu;
+}
+
+// Windows shortcuts, by what they act on: the windows, the text, the system
+- (UIMenu *)bureauShortcutsMenu {
+    UIMenu *windows = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
         [self bureauShortcut:@"Changer de fenêtre (Alt+Tab)" symbol:@"rectangle.on.rectangle" key:BUREAU_VK_TAB modifiers:MODIFIER_ALT],
         [self bureauShortcut:@"Afficher le bureau" symbol:@"menubar.dock.rectangle" key:'D' modifiers:MODIFIER_META],
         [self bureauShortcut:@"Fermer la fenêtre (Alt+F4)" symbol:@"xmark.square" key:0x73 modifiers:MODIFIER_ALT],
-        [self bureauShortcut:@"Gestionnaire des tâches" symbol:@"cpu" key:BUREAU_VK_ESCAPE modifiers:(MODIFIER_CTRL | MODIFIER_SHIFT)],
-        [self bureauShortcut:@"Capture d'écran" symbol:@"camera.viewfinder" key:'S' modifiers:(MODIFIER_META | MODIFIER_SHIFT)],
-        [self bureauShortcut:@"Menu Démarrer" symbol:@"square.grid.2x2" key:BUREAU_VK_LWIN modifiers:0],
     ]];
-    UIMenu *shortcuts = [UIMenu menuWithTitle:@"Raccourcis" image:[UIImage systemImageNamed:@"command"] identifier:nil options:0 children:shortcutItems];
+    UIMenu *text = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        [self bureauShortcut:@"Tout sélectionner" symbol:@"checklist" key:'A' modifiers:MODIFIER_CTRL],
+        [self bureauShortcut:@"Rechercher" symbol:@"magnifyingglass" key:'F' modifiers:MODIFIER_CTRL],
+    ]];
+    UIMenu *system = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        [self bureauShortcut:@"Menu Démarrer" symbol:@"square.grid.2x2" key:BUREAU_VK_LWIN modifiers:0],
+        [self bureauShortcut:@"Capture d'écran" symbol:@"camera.viewfinder" key:'S' modifiers:(MODIFIER_META | MODIFIER_SHIFT)],
+        [self bureauShortcut:@"Gestionnaire des tâches" symbol:@"cpu" key:BUREAU_VK_ESCAPE modifiers:(MODIFIER_CTRL | MODIFIER_SHIFT)],
+    ]];
+    return [UIMenu menuWithTitle:@"Raccourcis Windows" image:[UIImage systemImageNamed:@"command"] identifier:nil options:0
+                        children:@[windows, text, system]];
+}
 
-    NSMutableArray<UIMenuElement *> *viewItems = [NSMutableArray array];
-    if (_scrollView.zoomScale > 1.01f) {
-        [viewItems addObject:[self bureauAction:@"Zoom 100 %" symbol:@"arrow.down.right.and.arrow.up.left" handler:^{ [weakSelf bureauResetZoom]; }]];
-    }
-    // Settings of the session: a fixed title, a check mark when on, one tick when changed
+// Settings of the session: a fixed title with a check mark when on, one tick when changed.
+// Grouped: sound and picture, data, the controls on screen, the diagnostic.
+- (UIMenu *)bureauSettingsMenu {
+    __weak typeof(self) weakSelf = self;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
     BOOL muted = [defaults boolForKey:BUREAU_MUTED_KEY];
     UIAction *mute = [self bureauAction:@"Couper le son de l'iPhone" symbol:@"speaker.slash" handler:^{
         BureauHaptic(BureauHapticSelection);
         [weakSelf bureauToggleMute];
     }];
     mute.state = muted ? UIMenuElementStateOn : UIMenuElementStateOff;
-    [viewItems addObject:mute];
     UIAction *lock = [self bureauAction:@"Verrouiller l'orientation" symbol:@"lock.rotation" handler:^{
         BureauHaptic(BureauHapticSelection);
         [weakSelf bureauToggleOrientationLock];
     }];
     lock.state = [self bureauOrientationLock] != 0 ? UIMenuElementStateOn : UIMenuElementStateOff;
-    [viewItems addObject:lock];
-    // Data mode: switched on or off at any time, on any network (mobile data or a weak
-    // Wi-Fi); the session reconnects by itself with the new quality
-    BOOL dataOn = [MainFrameViewController bureauSessionInDataMode];
-    UIAction *dataMode = [self bureauAction:@"Mode données" symbol:@"antenna.radiowaves.left.and.right" handler:^{
-        BureauHaptic(BureauHapticSelection);
-        if (dataOn) {
-            [weakSelf bureauAskDisableDataMode];
-        } else {
-            [weakSelf bureauEnableDataMode];
-        }
-    }];
-    dataMode.state = dataOn ? UIMenuElementStateOn : UIMenuElementStateOff;
-    dataMode.subtitle = !dataOn ? @"60 i/s, moins de données"
-        : ([MainFrameViewController bureauDataModeChoice] > 0 ? @"Activé à la main" : @"Automatique en 4G/5G");
-    [viewItems addObject:dataMode];
     // Image: visible edges (default) or whole screen (under the Dynamic Island and the corners)
     BOOL fullScreen = [DataManager bureauImageIsFullScreen];
     UIAction *edges = [self bureauAction:@"Bords visibles" symbol:@"rectangle.inset.filled" handler:^{
@@ -3932,12 +3974,30 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         }
     }];
     whole.state = fullScreen ? UIMenuElementStateOn : UIMenuElementStateOff;
-    [viewItems addObject:[UIMenu menuWithTitle:@"Image" image:[UIImage systemImageNamed:@"rectangle.dashed"] identifier:nil
-                                       options:UIMenuOptionsSingleSelection children:@[edges, whole]]];
-    [viewItems addObject:[self bureauAction:@"Données consommées" symbol:@"chart.bar" handler:^{ [weakSelf bureauShowDataUsage]; }]];
-    if (BureauDiagEnabled()) {
-        [viewItems addObject:[self bureauAction:@"Envoyer un diagnostic" symbol:@"stethoscope" handler:^{ [weakSelf bureauSendDiagnostic]; }]];
-    }
+    UIMenu *image = [UIMenu menuWithTitle:@"Image" image:[UIImage systemImageNamed:@"rectangle.dashed"] identifier:nil
+                                  options:UIMenuOptionsSingleSelection children:@[edges, whole]];
+    NSMutableArray<UIMenuElement *> *groups = [NSMutableArray arrayWithObject:
+        [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[mute, lock, image]]];
+
+    // Data mode: switched on or off at any time, on any network (mobile data or a weak Wi-Fi);
+    // the session reconnects by itself with the new quality
+    BOOL dataOn = [MainFrameViewController bureauSessionInDataMode];
+    UIAction *dataMode = [self bureauAction:@"Mode données" symbol:@"antenna.radiowaves.left.and.right" handler:^{
+        BureauHaptic(BureauHapticSelection);
+        if (dataOn) {
+            [weakSelf bureauAskDisableDataMode];
+        } else {
+            [weakSelf bureauEnableDataMode];
+        }
+    }];
+    dataMode.state = dataOn ? UIMenuElementStateOn : UIMenuElementStateOff;
+    dataMode.subtitle = !dataOn ? @"60 i/s, moins de données"
+        : ([MainFrameViewController bureauDataModeChoice] > 0 ? @"Activé à la main" : @"Automatique en 4G/5G");
+    [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        dataMode,
+        [self bureauAction:@"Données consommées" symbol:@"chart.bar" handler:^{ [weakSelf bureauShowDataUsage]; }],
+    ]]];
+
     BOOL left = [defaults boolForKey:@"MoonlightBureauFabLeft"];
     UIAction *side = [self bureauAction:@"Bouton à gauche" symbol:@"arrow.left.to.line" handler:^{
         [[NSUserDefaults standardUserDefaults] setBool:!left forKey:@"MoonlightBureauFabLeft"];
@@ -3949,14 +4009,22 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         }, nil);
     }];
     side.state = left ? UIMenuElementStateOn : UIMenuElementStateOff;
-    [viewItems addObject:side];
-    UIMenu *view = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:viewItems];
+    BOOL folded = [defaults boolForKey:BUREAU_KEYROW_FOLDED_KEY];
+    UIAction *keyRow = [self bureauAction:@"Barre de touches"
+                                    image:[self bureauSymbol:@[@"keyboard.badge.ellipsis", @"keyboard"]]
+                                  handler:^{
+        BureauHaptic(BureauHapticSelection);
+        [weakSelf bureauSetKeyRowFolded:!folded];
+    }];
+    keyRow.state = folded ? UIMenuElementStateOff : UIMenuElementStateOn;
+    [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[side, keyRow]]];
 
-    UIAction *disconnect = [self bureauAction:@"Se déconnecter" symbol:@"xmark.circle" handler:^{ [weakSelf bureauDisconnect]; }];
-    disconnect.attributes = UIMenuElementAttributesDestructive;
-    UIMenu *end = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[disconnect]];
-
-    return palette != nil ? @[palette, typing, shortcuts, view, end] : @[typing, shortcuts, view, end];
+    if (BureauDiagEnabled()) {
+        [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+            [self bureauAction:@"Envoyer un diagnostic" symbol:@"stethoscope" handler:^{ [weakSelf bureauSendDiagnostic]; }],
+        ]]];
+    }
+    return [UIMenu menuWithTitle:@"Réglages" image:[UIImage systemImageNamed:@"gearshape"] identifier:nil options:0 children:groups];
 }
 
 #pragma mark Direct keyboard

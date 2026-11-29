@@ -28,6 +28,46 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Version et nouveautés
+        # Version publiée et texte « Quoi de neuf » : la première section de NOUVEAUTES.md. Refuse une
+        # version déjà publiée (certaines versions de SideStore ne comparent que la version).
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          try:
+              text = open("NOUVEAUTES.md", encoding="utf-8").read()
+          except FileNotFoundError:
+              sys.exit("NOUVEAUTES.md manque : il donne la version et le texte « Quoi de neuf ».")
+          m = re.search(r"^## +(\S+)[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+          if m is None:
+              sys.exit("NOUVEAUTES.md : aucune section « ## <version> ».")
+          version, body = m.group(1), m.group(2).strip()
+          if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", version):
+              sys.exit(f"NOUVEAUTES.md : « {version} » n'est pas une version (attendu 0.x.y-alpha).")
+          if not body:
+              sys.exit(f"NOUVEAUTES.md : aucun texte sous {version}.")
+          published = None
+          r = subprocess.run(["gh", "release", "download", "latest", "-R", os.environ["GITHUB_REPOSITORY"],
+                              "-p", "source.json", "-O", "-"], capture_output=True, text=True)
+          if r.returncode == 0:
+              try:
+                  published = json.loads(r.stdout)["apps"][0]["versions"][0]["version"]
+              except (ValueError, KeyError, IndexError):
+                  published = None
+          if published == version:
+              sys.exit(f"La version {version} est déjà publiée : ajoute une nouvelle section en tête de NOUVEAUTES.md.")
+          # SideStore affiche du texte brut : puces rondes
+          plain = "\n".join(("• " + l[2:]) if l.startswith("- ") else l for l in body.splitlines())
+          open("nouveautes.md", "w", encoding="utf-8").write(body + "\n")
+          open("nouveautes.txt", "w", encoding="utf-8").write(plain + "\n")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"APP_VERSION={version}\n")
+          print(f"Version {version} (publiée avant : {published or 'aucune'})")
+          PY
+
       - name: Download iOS platform
         # Only the simulator runtime is downloaded here; a device (iphoneos) build uses the
         # SDK bundled with Xcode. It fails at times ("Unable to connect to simulator").
@@ -74,9 +114,8 @@ jobs:
           # Numéro de build = numéro de run : SideStore exige qu'il corresponde au buildVersion de la source
           PLIST="Payload/$(basename "$APP")/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$PLIST"
-          # Version unique par build : certaines versions de SideStore ne comparent que la version
-          BASE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${BASE}.${{ github.run_number }}" "$PLIST"
+          # Version de NOUVEAUTES.md (0.x.y-alpha), une par publication
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$PLIST"
           zip -qry MoonlightBureau.ipa Payload
           ls -l MoonlightBureau.ipa
           shasum -a 256 MoonlightBureau.ipa
@@ -104,6 +143,7 @@ jobs:
           python3 - "$VERSION" "$BUILD" "$BUNDLE" "$SIZE" "$DATE" "$REPO" "$SHA" <<'PY'
           import json, sys
           version, build, bundle, size, date, repo, sha = sys.argv[1:]
+          notes = open("nouveautes.txt", encoding="utf-8").read().strip()
           # Une adresse par build : une adresse fixe laisse SideStore réutiliser une IPA ou une source en cache
           url = f"https://github.com/{repo}/releases/download/latest/MoonlightBureau-{build}.ipa"
           icon = f"https://raw.githubusercontent.com/{repo}/bureau/Limelight/Images.xcassets/AppIcon.appiconset/AppIcon.png"
@@ -126,7 +166,7 @@ jobs:
                       "version": version,
                       "buildVersion": build,
                       "date": date,
-                      "localizedDescription": f"Build {build} ({sha[:12]})",
+                      "localizedDescription": notes,
                       "downloadURL": url,
                       "size": int(size),
                       "sha256": sha,
@@ -137,11 +177,14 @@ jobs:
           }
           json.dump(source, open("source.json", "w"), ensure_ascii=False, indent=2)
           PY
-          NOTES="IPA non signée (sideload). Build ${BUILD}, version ${VERSION}, SHA-256 ${SHA}. Source SideStore : https://github.com/${REPO}/releases/download/latest/source.json"
+          NOTES="$(cat nouveautes.md)
+
+          IPA non signée (sideload). Version ${VERSION}, build ${BUILD}, SHA-256 ${SHA}. Source SideStore : https://github.com/${REPO}/releases/download/latest/source.json"
+          TITLE="Accio PC ${VERSION}"
           if gh release view latest -R "$REPO" > /dev/null 2>&1; then
-            gh release edit latest -R "$REPO" --title "Accio PC (dernière build)" --notes "$NOTES"
+            gh release edit latest -R "$REPO" --title "$TITLE" --notes "$NOTES"
           else
-            gh release create latest -R "$REPO" --title "Accio PC (dernière build)" --notes "$NOTES" --target "${{ github.sha }}"
+            gh release create latest -R "$REPO" --title "$TITLE" --notes "$NOTES" --target "${{ github.sha }}"
           fi
           cp MoonlightBureau.ipa "MoonlightBureau-${BUILD}.ipa"
           gh release upload latest MoonlightBureau.ipa "MoonlightBureau-${BUILD}.ipa" source.json -R "$REPO" --clobber
