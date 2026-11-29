@@ -3972,6 +3972,12 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 }
 
 - (void)bureauReloadList {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self bureauReloadList];
+        });
+        return;
+    }
     if (_bureauDataSource == nil) {
         return;
     }
@@ -4620,26 +4626,31 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     NSString *title = @"Seulement sur le même réseau";
     NSString *detail = nil, *action = nil;
     void (^handler)(void) = nil;
+    // Blocks inside a switch need a scope of their own for each case
     switch (m.reach) {
-        case BureauReachEverywhere:
+        case BureauReachEverywhere: {
             title = @"Accessible partout";
             break;
-        case BureauReachOff:
+        }
+        case BureauReachOff: {
             detail = @"Accès partout désactivé sur cet iPhone";
             action = @"Activer partout";
             handler = ^{
                 [weakSelf bureauOpenFreshTailscaleLogin];
             };
             break;
-        case BureauReachNotLinked:
+        }
+        case BureauReachNotLinked: {
             action = @"Comment faire ?";
             handler = ^{
                 [weakSelf bureauExplainLink:host];
             };
             break;
-        case BureauReachOtherPC:
+        }
+        case BureauReachOtherPC: {
             detail = [NSString stringWithFormat:@"Hors du réseau, l'appli joint un seul PC : %@", [self bureauRelayPCName]];
             break;
+        }
         default:
             return;
     }
