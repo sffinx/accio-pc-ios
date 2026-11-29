@@ -6,7 +6,8 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 
 Première version numérotée.
 
-- Menu du bouton rond réorganisé : Clavier et Écrire en tête, les touches du PC sur une rangée, les échanges entre l'iPhone et le PC regroupés, les raccourcis Windows et les réglages un cran plus bas.
+- Menu du bouton rond refait : Clavier, Écrire et Coller depuis l'iPhone en tête, les touches du PC sur une rangée, « Vers l'iPhone » pour copier la sélection ou le presse-papiers, les raccourcis Windows dans un sous-menu.
+- Réglages de la session dans une feuille, avec des interrupteurs : son, orientation, image, mode données, bouton à gauche, barre de touches.
 - Ouverture d'un PC : son foyer s'envole jusqu'à l'écran de connexion.
 - Déconnexion : le même chemin à l'envers. Le feu ne s'éteint qu'une fois la session fermée sur le PC.
 - À la déconnexion, seule la ligne du PC quitté réagit.

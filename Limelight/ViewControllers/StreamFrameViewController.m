@@ -1696,6 +1696,144 @@ static dispatch_queue_t BureauInputQueue(void) {
 #endif
 
 #if !TARGET_OS_TV
+// Blocks kept in dictionaries must live on the heap
+static id BureauSheetBlock(id block) {
+    return [block copy];
+}
+
+// Settings of the session, as a sheet over the PC picture: an inset grouped list like the Settings
+// app, switches for what is on or off, a pop-up for a choice, actions. Rows: @{t: title,
+// s: subtitle, k: switch | menu | action, v: value, o: options [[label, value]], set: block(value),
+// run: block(), close: closes the sheet first, more: a chevron}
+@interface BureauSessionSettingsViewController : UITableViewController
+@property (nonatomic, copy) NSArray<NSDictionary *> *(^build)(void);
+@end
+
+@implementation BureauSessionSettingsViewController {
+    NSArray<NSDictionary *> *_sections;
+}
+
+- (instancetype)init {
+    return [super initWithStyle:UITableViewStyleInsetGrouped];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Réglages de la session";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"OK" style:UIBarButtonItemStyleDone
+                                                                             target:self action:@selector(bureauDone)];
+    _sections = self.build != nil ? self.build() : @[];
+}
+
+- (void)bureauDone {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+// A switch or a choice changed: done at once (the switch already shows it), or once the sheet is
+// closed when it reconnects the session or asks something first
+- (void)bureauApply:(NSDictionary *)row value:(id)value {
+    void (^set)(id) = row[@"set"];
+    if (set == nil) {
+        return;
+    }
+    if ([row[@"close"] boolValue]) {
+        [self dismissViewControllerAnimated:YES completion:^{
+            set(value);
+        }];
+    } else {
+        set(value);
+    }
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return (NSInteger)_sections.count;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)[_sections[(NSUInteger)section][@"r"] count];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return _sections[(NSUInteger)section][@"h"];
+}
+
+- (UIButton *)bureauPopUpFor:(NSDictionary *)row {
+    __weak typeof(self) weakSelf = self;
+    NSString *current = @"";
+    NSMutableArray<UIMenuElement *> *choices = [NSMutableArray array];
+    for (NSArray *option in row[@"o"]) {
+        UIAction *choice = [UIAction actionWithTitle:option[0] image:nil identifier:nil handler:^(__kindof UIAction *action) {
+            [weakSelf bureauApply:row value:option[1]];
+        }];
+        if ([option[1] isEqual:row[@"v"]]) {
+            choice.state = UIMenuElementStateOn;
+            current = option[0];
+        }
+        [choices addObject:choice];
+    }
+    UIButtonConfiguration *look = [UIButtonConfiguration plainButtonConfiguration];
+    look.title = current;
+    look.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"
+                         withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightMedium]];
+    look.imagePlacement = NSDirectionalRectEdgeTrailing;
+    look.imagePadding = 5;
+    look.baseForegroundColor = UIColor.secondaryLabelColor;
+    look.contentInsets = NSDirectionalEdgeInsetsMake(6, 6, 6, 0);
+    UIButton *button = [UIButton buttonWithConfiguration:look primaryAction:nil];
+    button.menu = [UIMenu menuWithChildren:choices];
+    button.showsMenuAsPrimaryAction = YES;
+    [button sizeToFit];
+    return button;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *row = _sections[(NSUInteger)indexPath.section][@"r"][(NSUInteger)indexPath.row];
+    NSString *kind = row[@"k"];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UIListContentConfiguration *content = row[@"s"] != nil ? [UIListContentConfiguration subtitleCellConfiguration]
+                                                           : [UIListContentConfiguration cellConfiguration];
+    content.text = row[@"t"];
+    content.secondaryText = row[@"s"];
+    content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    __weak typeof(self) weakSelf = self;
+    if ([kind isEqualToString:@"switch"]) {
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.on = [row[@"v"] boolValue];
+        toggle.onTintColor = BureauAccentOnDark();
+        [toggle addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            [weakSelf bureauApply:row value:@(((UISwitch *)action.sender).isOn)];
+        }] forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+    } else if ([kind isEqualToString:@"menu"]) {
+        cell.accessoryView = [self bureauPopUpFor:row];
+    } else {
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        if ([row[@"more"] boolValue]) {
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            content.textProperties.color = BureauAccentOnDark();
+        }
+    }
+    cell.contentConfiguration = content;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *row = _sections[(NSUInteger)indexPath.section][@"r"][(NSUInteger)indexPath.row];
+    if (![row[@"k"] isEqualToString:@"action"]) {
+        return;
+    }
+    void (^run)(void) = row[@"run"];
+    if ([row[@"close"] boolValue]) {
+        [self dismissViewControllerAnimated:YES completion:run];
+    } else if (run != nil) {
+        run();
+    }
+}
+@end
+
 @interface StreamFrameViewController () <BureauHearthTransitionTarget>
 @end
 #endif
@@ -3562,7 +3700,12 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
                                                                     message:[self bureauDataSummary]
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    // Over the sheet of the session settings when it is open
+    UIViewController *top = self;
+    while (top.presentedViewController != nil && !top.presentedViewController.isBeingDismissed) {
+        top = top.presentedViewController;
+    }
+    [top presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark Two-finger wheel
@@ -3828,15 +3971,28 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     }];
 }
 
-// First symbol this iOS knows among `names` (newer names first)
-- (UIImage *)bureauSymbol:(NSArray<NSString *> *)names {
+// First symbol name this iOS knows among `names` (newer names first)
+- (NSString *)bureauSymbolName:(NSArray<NSString *> *)names {
     for (NSString *name in names) {
-        UIImage *image = [UIImage systemImageNamed:name];
-        if (image != nil) {
-            return image;
+        if ([UIImage systemImageNamed:name] != nil) {
+            return name;
         }
     }
-    return nil;
+    return names.lastObject;
+}
+
+- (UIImage *)bureauSymbol:(NSArray<NSString *> *)names {
+    return [UIImage systemImageNamed:[self bureauSymbolName:names]];
+}
+
+// One icon per meaning, in the menu and in the key row: the iPhone's text to the PC, the PC's
+// text to the iPhone, the PC's clipboard, writing with correction
+- (NSArray<NSString *> *)bureauSymbolToPC {
+    return @[@"iphone.and.arrow.right.outward", @"iphone.and.arrow.forward"];
+}
+
+- (NSArray<NSString *> *)bureauSymbolToPhone {
+    return @[@"iphone.and.arrow.right.inward", @"arrow.down.doc"];
 }
 
 - (UIAction *)bureauShortcut:(NSString *)title symbol:(NSString *)symbol key:(short)vk modifiers:(char)modifiers {
@@ -3847,72 +4003,68 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     }];
 }
 
-// The round button's menu, ordered by use (0.1.0-alpha). What serves most comes first and takes the
-// least room, each group says what it acts on, one icon means one thing, the settings and the rare
-// shortcuts wait one level down, and the way out comes last:
-//   1. Writing: keyboard and writing with correction (and 100 % zoom while zoomed), large buttons
+// The round button's menu (0.1.0-alpha), after Apple's guidelines for menus: the most used first,
+// related actions together and each group saying what it acts on, one row of buttons at the top,
+// one icon per meaning, submenus one level deep, settings in a sheet of their own.
+//   1. Putting text on the PC: keyboard, writing with correction, the iPhone's text (3 buttons)
 //   2. "Sur le PC": copy, paste, cut, undo (Ctrl+C/V/X/Z), one row of icons
-//   3. "iPhone ⇄ PC": the iPhone's text to the PC, the PC's selection or clipboard to the iPhone
-//   4. Windows shortcuts and the settings of the session, one level down
+//   3. "Vers l'iPhone": the PC's selection, or the PC's clipboard as it is (no Ctrl+C: terminals)
+//   4. 100 % zoom while zoomed, Windows shortcuts, the settings of the session
 //   5. Disconnect
 - (NSArray<UIMenuElement *> *)bureauMenuElements {
     __weak typeof(self) weakSelf = self;
     NSMutableArray<UIMenuElement *> *menu = [NSMutableArray array];
 
-    // 1. Writing
+    // 1. Putting text on the PC
     BOOL keyboardOpen = _bureauKeyInput.isFirstResponder;
-    NSMutableArray<UIMenuElement *> *writing = [NSMutableArray arrayWithArray:@[
+    UIMenu *text = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
         [self bureauAction:(keyboardOpen ? @"Fermer le clavier" : @"Clavier")
                     symbol:(keyboardOpen ? @"keyboard.chevron.compact.down" : @"keyboard")
                    handler:^{ [weakSelf bureauToggleKeyboard]; }],
-        [self bureauAction:@"Écrire" symbol:@"text.cursor" handler:^{ [weakSelf bureauShowComposer]; }],
+        [self bureauAction:@"Écrire…" symbol:@"square.and.pencil" handler:^{ [weakSelf bureauShowComposer]; }],
+        [self bureauAction:@"Coller depuis l'iPhone" image:[self bureauSymbol:[self bureauSymbolToPC]]
+                   handler:^{ [weakSelf bureauPasteFromPhone]; }],
     ]];
-    if (_scrollView.zoomScale > 1.01f) {
-        [writing addObject:[self bureauAction:@"Zoom 100 %" symbol:@"arrow.down.right.and.arrow.up.left" handler:^{ [weakSelf bureauResetZoom]; }]];
-    }
-    UIMenu *writingGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:writing];
     if (@available(iOS 16.0, *)) {
-        writingGroup.preferredElementSize = UIMenuElementSizeMedium;
+        text.preferredElementSize = UIMenuElementSizeMedium;
     }
-    [menu addObject:writingGroup];
+    [menu addObject:text];
 
-    // 2. The PC's own edit keys, as in the system edit menu
+    // 2. Editing on the PC: four keys that go together, as icons
     NSArray<UIMenuElement *> *edit = @[
         [self bureauShortcut:@"Copier" symbol:@"doc.on.doc" key:'C' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Coller" symbol:@"doc.on.clipboard" key:'V' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Couper" symbol:@"scissors" key:'X' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Annuler" symbol:@"arrow.uturn.backward" key:'Z' modifiers:MODIFIER_CTRL],
     ];
-    UIMenu *editGroup = nil;
+    UIMenu *editing = nil;
     if (@available(iOS 17.0, *)) {
-        editGroup = [UIMenu menuWithTitle:@"Sur le PC" image:nil identifier:nil
-                                  options:(UIMenuOptionsDisplayInline | UIMenuOptionsDisplayAsPalette) children:edit];
+        editing = [UIMenu menuWithTitle:@"Sur le PC" image:nil identifier:nil
+                                options:(UIMenuOptionsDisplayInline | UIMenuOptionsDisplayAsPalette) children:edit];
     } else {
-        editGroup = [UIMenu menuWithTitle:@"Sur le PC" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:edit];
+        editing = [UIMenu menuWithTitle:@"Sur le PC" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:edit];
         if (@available(iOS 16.0, *)) {
-            editGroup.preferredElementSize = UIMenuElementSizeSmall;
+            editing.preferredElementSize = UIMenuElementSizeSmall;
         }
     }
-    [menu addObject:editGroup];
+    [menu addObject:editing];
 
-    // 3. Between the iPhone and the PC: an icon per direction, never one of the PC's keys
-    [menu addObject:[UIMenu menuWithTitle:@"iPhone ⇄ PC" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [self bureauAction:@"Coller le texte de l'iPhone"
-                     image:[self bureauSymbol:@[@"iphone.and.arrow.right.outward", @"iphone.and.arrow.forward"]]
-                   handler:^{ [weakSelf bureauPasteFromPhone]; }],
-        [self bureauAction:@"Copier vers l'iPhone"
-                     image:[self bureauSymbol:@[@"iphone.and.arrow.right.inward", @"arrow.down.doc"]]
+    // 3. Getting text to the iPhone
+    [menu addObject:[UIMenu menuWithTitle:@"Vers l'iPhone" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+        [self bureauAction:@"Copier la sélection" image:[self bureauSymbol:[self bureauSymbolToPhone]]
                    handler:^{ [weakSelf bureauCopyFromPC:YES]; }],
-        [self bureauAction:@"Récupérer le presse-papiers du PC"
-                     image:[self bureauSymbol:@[@"clipboard", @"doc.text"]]
+        [self bureauAction:@"Copier le presse-papiers" image:[self bureauSymbol:@[@"clipboard", @"doc.text"]]
                    handler:^{ [weakSelf bureauCopyFromPC:NO]; }],
     ]]];
 
-    // 4. One level down
-    [menu addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [self bureauShortcutsMenu],
-        [self bureauSettingsMenu],
-    ]]];
+    // 4. The rest, one level down
+    NSMutableArray<UIMenuElement *> *more = [NSMutableArray array];
+    if (_scrollView.zoomScale > 1.01f) {
+        [more addObject:[self bureauAction:@"Zoom 100 %" symbol:@"arrow.down.right.and.arrow.up.left" handler:^{ [weakSelf bureauResetZoom]; }]];
+    }
+    [more addObject:[self bureauShortcutsMenu]];
+    [more addObject:[self bureauAction:@"Réglages de la session…" symbol:@"gearshape" handler:^{ [weakSelf bureauShowSessionSettings]; }]];
+    [menu addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:more]];
 
     // 5. The way out
     UIAction *disconnect = [self bureauAction:@"Se déconnecter" symbol:@"xmark.circle" handler:^{ [weakSelf bureauDisconnect]; }];
@@ -3921,7 +4073,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     return menu;
 }
 
-// Windows shortcuts, by what they act on: the windows, the text, the system
+// Windows shortcuts, one level down, grouped by what they act on: the windows, the text, the system
 - (UIMenu *)bureauShortcutsMenu {
     UIMenu *windows = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
         [self bureauShortcut:@"Changer de fenêtre (Alt+Tab)" symbol:@"rectangle.on.rectangle" key:BUREAU_VK_TAB modifiers:MODIFIER_ALT],
@@ -3929,7 +4081,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [self bureauShortcut:@"Fermer la fenêtre (Alt+F4)" symbol:@"xmark.square" key:0x73 modifiers:MODIFIER_ALT],
     ]];
     UIMenu *text = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [self bureauShortcut:@"Tout sélectionner" symbol:@"checklist" key:'A' modifiers:MODIFIER_CTRL],
+        [self bureauShortcut:@"Tout sélectionner" symbol:[self bureauSymbolName:@[@"selection.pin.in.out", @"checklist"]] key:'A' modifiers:MODIFIER_CTRL],
         [self bureauShortcut:@"Rechercher" symbol:@"magnifyingglass" key:'F' modifiers:MODIFIER_CTRL],
     ]];
     UIMenu *system = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
@@ -3941,90 +4093,98 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                         children:@[windows, text, system]];
 }
 
-// Settings of the session: a fixed title with a check mark when on, one tick when changed.
-// Grouped: sound and picture, data, the controls on screen, the diagnostic.
-- (UIMenu *)bureauSettingsMenu {
+// The settings of the session, in a sheet over the PC picture
+- (void)bureauShowSessionSettings {
+    if (self.presentedViewController != nil) {
+        return;
+    }
+    BureauSessionSettingsViewController *settings = [[BureauSessionSettingsViewController alloc] init];
+    __weak typeof(self) weakSelf = self;
+    settings.build = ^NSArray<NSDictionary *> *{
+        StreamFrameViewController *strongSelf = weakSelf;
+        return strongSelf != nil ? [strongSelf bureauSessionSettingsSections] : @[];
+    };
+    UINavigationController *sheet = [[UINavigationController alloc] initWithRootViewController:settings];
+    sheet.modalPresentationStyle = UIModalPresentationPageSheet;
+    // Dark like the rest of the session, whatever the appearance of the phone
+    sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    UISheetPresentationController *presentation = sheet.sheetPresentationController;
+    presentation.detents = @[[UISheetPresentationControllerDetent mediumDetent], [UISheetPresentationControllerDetent largeDetent]];
+    presentation.prefersGrabberVisible = YES;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+// Rows of the sheet. Each block reads the state when it runs (nothing kept from the moment the
+// sheet opened); what reconnects the session or asks first closes the sheet before.
+- (NSArray<NSDictionary *> *)bureauSessionSettingsSections {
     __weak typeof(self) weakSelf = self;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-
-    BOOL muted = [defaults boolForKey:BUREAU_MUTED_KEY];
-    UIAction *mute = [self bureauAction:@"Couper le son de l'iPhone" symbol:@"speaker.slash" handler:^{
-        BureauHaptic(BureauHapticSelection);
-        [weakSelf bureauToggleMute];
-    }];
-    mute.state = muted ? UIMenuElementStateOn : UIMenuElementStateOff;
-    UIAction *lock = [self bureauAction:@"Verrouiller l'orientation" symbol:@"lock.rotation" handler:^{
-        BureauHaptic(BureauHapticSelection);
-        [weakSelf bureauToggleOrientationLock];
-    }];
-    lock.state = [self bureauOrientationLock] != 0 ? UIMenuElementStateOn : UIMenuElementStateOff;
-    // Image: visible edges (default) or whole screen (under the Dynamic Island and the corners)
-    BOOL fullScreen = [DataManager bureauImageIsFullScreen];
-    UIAction *edges = [self bureauAction:@"Bords visibles" symbol:@"rectangle.inset.filled" handler:^{
-        if (fullScreen) {
-            BureauHaptic(BureauHapticSelection);
-            [weakSelf bureauSwitchImageMode];
-        }
-    }];
-    edges.state = fullScreen ? UIMenuElementStateOff : UIMenuElementStateOn;
-    UIAction *whole = [self bureauAction:@"Écran entier" symbol:@"arrow.up.left.and.arrow.down.right" handler:^{
-        if (!fullScreen) {
-            BureauHaptic(BureauHapticSelection);
-            [weakSelf bureauSwitchImageMode];
-        }
-    }];
-    whole.state = fullScreen ? UIMenuElementStateOn : UIMenuElementStateOff;
-    UIMenu *image = [UIMenu menuWithTitle:@"Image" image:[UIImage systemImageNamed:@"rectangle.dashed"] identifier:nil
-                                  options:UIMenuOptionsSingleSelection children:@[edges, whole]];
-    NSMutableArray<UIMenuElement *> *groups = [NSMutableArray arrayWithObject:
-        [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[mute, lock, image]]];
-
-    // Data mode: switched on or off at any time, on any network (mobile data or a weak Wi-Fi);
-    // the session reconnects by itself with the new quality
     BOOL dataOn = [MainFrameViewController bureauSessionInDataMode];
-    UIAction *dataMode = [self bureauAction:@"Mode données" symbol:@"antenna.radiowaves.left.and.right" handler:^{
-        BureauHaptic(BureauHapticSelection);
-        if (dataOn) {
-            [weakSelf bureauAskDisableDataMode];
-        } else {
-            [weakSelf bureauEnableDataMode];
-        }
-    }];
-    dataMode.state = dataOn ? UIMenuElementStateOn : UIMenuElementStateOff;
-    dataMode.subtitle = !dataOn ? @"60 i/s, moins de données"
+    NSString *dataNote = !dataOn ? @"60 i/s, moins de données"
         : ([MainFrameViewController bureauDataModeChoice] > 0 ? @"Activé à la main" : @"Automatique en 4G/5G");
-    [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        dataMode,
-        [self bureauAction:@"Données consommées" symbol:@"chart.bar" handler:^{ [weakSelf bureauShowDataUsage]; }],
-    ]]];
-
-    BOOL left = [defaults boolForKey:@"MoonlightBureauFabLeft"];
-    UIAction *side = [self bureauAction:@"Bouton à gauche" symbol:@"arrow.left.to.line" handler:^{
-        [[NSUserDefaults standardUserDefaults] setBool:!left forKey:@"MoonlightBureauFabLeft"];
-        BureauHaptic(BureauHapticSelection);
-        StreamFrameViewController *strongSelf = weakSelf;
-        [strongSelf bureauPlaceFab];
-        BureauSpring(BureauMotionStandard, ^{
-            [strongSelf.view layoutIfNeeded];
-        }, nil);
-    }];
-    side.state = left ? UIMenuElementStateOn : UIMenuElementStateOff;
-    BOOL folded = [defaults boolForKey:BUREAU_KEYROW_FOLDED_KEY];
-    UIAction *keyRow = [self bureauAction:@"Barre de touches"
-                                    image:[self bureauSymbol:@[@"keyboard.badge.ellipsis", @"keyboard"]]
-                                  handler:^{
-        BureauHaptic(BureauHapticSelection);
-        [weakSelf bureauSetKeyRowFolded:!folded];
-    }];
-    keyRow.state = folded ? UIMenuElementStateOff : UIMenuElementStateOn;
-    [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[side, keyRow]]];
-
+    NSMutableArray<NSDictionary *> *sections = [NSMutableArray arrayWithArray:@[
+        @{@"h": @"Son et image",
+          @"r": @[
+              @{@"t": @"Son sur l'iPhone", @"k": @"switch", @"v": @(![defaults boolForKey:BUREAU_MUTED_KEY]),
+                @"set": BureauSheetBlock(^(NSNumber *v) {
+                    if ([v boolValue] == [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_MUTED_KEY]) {
+                        [weakSelf bureauToggleMute];
+                    }
+                })},
+              @{@"t": @"Verrouiller l'orientation", @"k": @"switch", @"v": @([self bureauOrientationLock] != 0),
+                @"set": BureauSheetBlock(^(NSNumber *v) {
+                    if ([v boolValue] != ([weakSelf bureauOrientationLock] != 0)) {
+                        [weakSelf bureauToggleOrientationLock];
+                    }
+                })},
+              @{@"t": @"Image", @"k": @"menu", @"close": @YES,
+                @"o": @[@[@"Bords visibles", @NO], @[@"Écran entier", @YES]],
+                @"v": @([DataManager bureauImageIsFullScreen]),
+                @"set": BureauSheetBlock(^(NSNumber *v) {
+                    if ([v boolValue] != [DataManager bureauImageIsFullScreen]) {
+                        [weakSelf bureauSwitchImageMode];
+                    }
+                })},
+          ]},
+        @{@"h": @"Réseau",
+          @"r": @[
+              @{@"t": @"Mode données", @"s": dataNote, @"k": @"switch", @"v": @(dataOn), @"close": @YES,
+                @"set": BureauSheetBlock(^(NSNumber *v) {
+                    BOOL on = [MainFrameViewController bureauSessionInDataMode];
+                    if ([v boolValue] && !on) {
+                        [weakSelf bureauEnableDataMode];
+                    } else if (![v boolValue] && on) {
+                        [weakSelf bureauAskDisableDataMode];
+                    }
+                })},
+              @{@"t": @"Données consommées", @"k": @"action", @"more": @YES,
+                @"run": BureauSheetBlock(^{ [weakSelf bureauShowDataUsage]; })},
+          ]},
+        @{@"h": @"Commandes",
+          @"r": @[
+              @{@"t": @"Bouton à gauche", @"k": @"switch", @"v": @([defaults boolForKey:@"MoonlightBureauFabLeft"]),
+                @"set": BureauSheetBlock(^(NSNumber *v) {
+                    StreamFrameViewController *strongSelf = weakSelf;
+                    [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:@"MoonlightBureauFabLeft"];
+                    [strongSelf bureauPlaceFab];
+                    BureauSpring(BureauMotionStandard, ^{
+                        [strongSelf.view layoutIfNeeded];
+                    }, nil);
+                })},
+              @{@"t": @"Barre de touches", @"k": @"switch", @"v": @(![defaults boolForKey:BUREAU_KEYROW_FOLDED_KEY]),
+                @"set": BureauSheetBlock(^(NSNumber *v) {
+                    [weakSelf bureauSetKeyRowFolded:![v boolValue]];
+                })},
+          ]},
+    ]];
     if (BureauDiagEnabled()) {
-        [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-            [self bureauAction:@"Envoyer un diagnostic" symbol:@"stethoscope" handler:^{ [weakSelf bureauSendDiagnostic]; }],
-        ]]];
+        [sections addObject:@{@"h": @"Dépannage",
+                              @"r": @[
+                                  @{@"t": @"Envoyer un diagnostic", @"k": @"action", @"close": @YES,
+                                    @"run": BureauSheetBlock(^{ [weakSelf bureauSendDiagnostic]; })},
+                              ]}];
     }
-    return [UIMenu menuWithTitle:@"Réglages" image:[UIImage systemImageNamed:@"gearshape"] identifier:nil options:0 children:groups];
+    return sections;
 }
 
 #pragma mark Direct keyboard
@@ -4047,8 +4207,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     row.autoresizingMask = UIViewAutoresizingFlexibleWidth;
 
     UIButton *close = [self bureauButtonWithSymbol:@"keyboard.chevron.compact.down" title:@"Fermer le clavier" action:@selector(bureauHideKeyboard)];
-    UIButton *corrected = [self bureauButtonWithSymbol:@"text.cursor" title:@"Écrire avec correction" action:@selector(bureauShowComposer)];
-    UIButton *paste = [self bureauButtonWithSymbol:@"doc.on.clipboard" title:@"Coller le texte de l'iPhone" action:@selector(bureauPasteFromPhone)];
+    UIButton *corrected = [self bureauButtonWithSymbol:@"square.and.pencil" title:@"Écrire avec correction" action:@selector(bureauShowComposer)];
+    UIButton *paste = [self bureauButtonWithSymbol:[self bureauSymbolName:[self bureauSymbolToPC]] title:@"Coller depuis l'iPhone" action:@selector(bureauPasteFromPhone)];
     NSArray *keys = @[
         @[@"Échap", @(BUREAU_VK_ESCAPE), @0], @[@"Tab", @(BUREAU_VK_TAB), @0], @[@"⊞", @(BUREAU_VK_LWIN), @0],
         @[@"←", @(BUREAU_VK_LEFT), @0], @[@"↑", @(BUREAU_VK_UP), @0], @[@"↓", @(BUREAU_VK_DOWN), @0], @[@"→", @(BUREAU_VK_RIGHT), @0],
