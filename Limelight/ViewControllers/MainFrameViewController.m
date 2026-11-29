@@ -917,10 +917,6 @@ static CGFloat BureauSmoothStep(CGFloat a, CGFloat b, CGFloat x) {
     return t * t * (3 - 2 * t);
 }
 
-static CGFloat BureauEaseOutCubic(CGFloat t) {
-    return 1 - pow(1 - t, 3);
-}
-
 static const CGFloat BureauRingFlameBaseY = 23.6;   // base of the 14 pt flame in the 32 pt ring
 static const CFTimeInterval BureauRingOutDuration = 0.55;
 
@@ -1032,9 +1028,11 @@ static void BureauRingPinToBase(CALayer *layer) {
 // The fire at a point of its growth (0: nothing, 1: full), the same way up and down
 - (void)bureauApplyPhase:(CGFloat)p {
     _phase = p;
+    // Spread over the whole pull: ember first, the flame grows steadily to its size near the
+    // end, the core opens over the last 40 %
     CGFloat ember = BureauSmoothStep(0.06, 0.30, p);
-    CGFloat grow = BureauEaseOutCubic(BureauSmoothStep(0.22, 1.0, p));
-    CGFloat core = BureauEaseOutCubic(BureauSmoothStep(0.62, 1.0, p));
+    CGFloat grow = BureauSmoothStep(0.22, 0.92, p);
+    CGFloat core = BureauSmoothStep(0.60, 1.0, p);
     CGFloat halo = BureauSmoothStep(0.35, 1.0, p);
     CGFloat warm = BureauSmoothStep(0.30, 0.95, p);
     // A young flame reaches up, thin, then settles into its shape
