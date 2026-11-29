@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.5.1-alpha
+
+- Tirer pour rafraîchir : la flamme se construit et se défait avec le doigt. Une braise s'allume, la flamme en monte et se réchauffe, son cœur s'ouvre en dernier ; immobile, elle vit. Pleine, elle s'embrase ; après la recherche, elle s'éteint dans un filet de fumée.
+
 ## 0.5.0-alpha
 
 - Mes PC : tirer la liste vers le bas cherche les PC à nouveau. La roue se remplit avec le geste ; pleine, une petite flamme s'y allume avec un léger retour haptique.

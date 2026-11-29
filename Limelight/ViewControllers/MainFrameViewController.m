@@ -896,22 +896,59 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
 
 @end
 
-// Pull to refresh (0.5.0-alpha): a ring that fills with the pull, then a small flame lights in it
-// (with a light haptic) and the arc turns until the PCs have answered
+// Pull to refresh (0.5.0-alpha; its fire 0.5.1-alpha). The ring fills with the pull while the fire
+// of the icon builds inside it, each frame a function of the pull alone, so it builds and comes
+// undone with the finger, at any speed: an ember glows, the flame rises out of it and warms from
+// ember green to flame green, its light core opens last, a halo comes up behind. Held still, what is
+// built lives: it flickers and sways from its base, the halo breathes. Full: it flares, with a light
+// haptic. While the PCs are looked for, an arc turns around it. Then it goes out in the reverse
+// order, a wisp of smoke rising, and the list closes.
 @interface BureauRefreshRing : UIView
 - (void)bureauSetProgress:(CGFloat)progress;
 - (void)bureauSetArmed:(BOOL)armed;
 - (void)bureauStartSpinning;
-- (void)bureauStopSpinning;
+- (void)bureauExtinguishThen:(void (^)(void))done;
+- (void)bureauResetToRest;
 @end
+
+// 0 before a, 1 after b, smooth in between
+static CGFloat BureauSmoothStep(CGFloat a, CGFloat b, CGFloat x) {
+    CGFloat t = MAX(0, MIN(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+}
+
+static CGFloat BureauEaseOutCubic(CGFloat t) {
+    return 1 - pow(1 - t, 3);
+}
+
+static const CGFloat BureauRingFlameBaseY = 23.6;   // base of the 14 pt flame in the 32 pt ring
+static const CFTimeInterval BureauRingOutDuration = 0.55;
 
 @implementation BureauRefreshRing {
     CAShapeLayer *_track;
     CAShapeLayer *_arc;
+    CALayer *_hearth;           // the whole fire, flares when the ring is full
+    CALayer *_glowHolder;       // breathes
+    CAGradientLayer *_glow;     // halo behind the flame
+    CAShapeLayer *_ember;       // where the flame rises from
+    CALayer *_life;             // flickers and sways around the base of the flame
     CAShapeLayer *_flame;
     CAShapeLayer *_core;
-    CALayer *_fire;
+    CGFloat _emberRGBA[4];
+    CGFloat _flameRGBA[4];
+    CGFloat _phase;
     BOOL _armed;
+    CADisplayLink *_outLink;
+    CFTimeInterval _outStart;
+    BOOL _smoked;
+    void (^_outDone)(void);
+}
+
+// A layer of the ring's size whose transforms happen around the base of the flame
+static void BureauRingPinToBase(CALayer *layer) {
+    layer.bounds = CGRectMake(0, 0, 32, 32);
+    layer.anchorPoint = CGPointMake(0.5, BureauRingFlameBaseY / 32);
+    layer.position = CGPointMake(16, BureauRingFlameBaseY);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -932,21 +969,38 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
             [self.layer addSublayer:ring];
         }
         _arc.strokeEnd = 0;
-        // The flame of the icon, 14 pt high, its base 7.6 pt under the centre (as in the app icon)
-        _fire = [CALayer layer];
-        _fire.frame = CGRectMake(0, 0, 32, 32);
+
+        CGPoint base = CGPointMake(16, BureauRingFlameBaseY);
+        CGFloat scale = 14.0 / 410.0;   // the icon's flame is 410 units high: 14 pt here
+        _hearth = [CALayer layer];
+        BureauRingPinToBase(_hearth);
+        _glowHolder = [CALayer layer];
+        _glowHolder.frame = CGRectMake(0, 0, 32, 32);
+        _glow = [CAGradientLayer layer];
+        _glow.type = kCAGradientLayerRadial;
+        _glow.frame = CGRectMake(4, 5, 24, 24);   // centred on the middle of the flame
+        _glow.startPoint = CGPointMake(0.5, 0.5);
+        _glow.endPoint = CGPointMake(1, 1);
+        [_glowHolder addSublayer:_glow];
+        _ember = [CAShapeLayer layer];
+        BureauRingPinToBase(_ember);
+        _ember.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(11, base.y - 1.4, 10, 3.2)].CGPath;
+        _life = [CALayer layer];
+        BureauRingPinToBase(_life);
         _flame = [CAShapeLayer layer];
         _core = [CAShapeLayer layer];
-        CGFloat scale = 14.0 / 410.0;
-        CGPoint base = CGPointMake(16, 23.6);
+        BureauRingPinToBase(_flame);
+        BureauRingPinToBase(_core);
         _flame.path = BureauFlameAt(base, scale, NO).CGPath;
         _core.path = BureauFlameAt(base, scale, YES).CGPath;
-        [_fire addSublayer:_flame];
-        [_fire addSublayer:_core];
-        _fire.opacity = 0;
-        _fire.transform = CATransform3DMakeScale(0.3, 0.3, 1);
-        [self.layer addSublayer:_fire];
+        [_life addSublayer:_flame];
+        [_life addSublayer:_core];
+        [_hearth addSublayer:_glowHolder];
+        [_hearth addSublayer:_ember];
+        [_hearth addSublayer:_life];
+        [self.layer addSublayer:_hearth];
         [self bureauApplyColors];
+        [self bureauApplyPhase:0];
     }
     return self;
 }
@@ -954,13 +1008,20 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
 - (void)bureauApplyColors {
     UITraitCollection *traits = self.traitCollection;
     BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
+    UIColor *ember = dark ? BureauListSearchDark() : BureauListSearchLight();
+    UIColor *flame = dark ? BureauListFlameDark() : BureauListFlameLight();
+    [ember getRed:&_emberRGBA[0] green:&_emberRGBA[1] blue:&_emberRGBA[2] alpha:&_emberRGBA[3]];
+    [flame getRed:&_flameRGBA[0] green:&_flameRGBA[1] blue:&_flameRGBA[2] alpha:&_flameRGBA[3]];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _track.strokeColor = [UIColor.quaternaryLabelColor resolvedColorWithTraitCollection:traits].CGColor;
     _arc.strokeColor = [BureauAccent() resolvedColorWithTraitCollection:traits].CGColor;
-    _flame.fillColor = (dark ? BureauListFlameDark() : BureauListFlameLight()).CGColor;
+    _ember.fillColor = ember.CGColor;
     _core.fillColor = (dark ? BureauListCoreDark() : BureauListCoreLight()).CGColor;
+    _glow.colors = @[(id)[flame colorWithAlphaComponent:(dark ? 0.42 : 0.26)].CGColor,
+                     (id)[flame colorWithAlphaComponent:0].CGColor];
     [CATransaction commit];
+    [self bureauApplyPhase:_phase];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -968,63 +1029,223 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
     [self bureauApplyColors];
 }
 
-// Follows the finger: no animation
-- (void)bureauSetProgress:(CGFloat)progress {
+// The fire at a point of its growth (0: nothing, 1: full), the same way up and down
+- (void)bureauApplyPhase:(CGFloat)p {
+    _phase = p;
+    CGFloat ember = BureauSmoothStep(0.06, 0.30, p);
+    CGFloat grow = BureauEaseOutCubic(BureauSmoothStep(0.22, 1.0, p));
+    CGFloat core = BureauEaseOutCubic(BureauSmoothStep(0.62, 1.0, p));
+    CGFloat halo = BureauSmoothStep(0.35, 1.0, p);
+    CGFloat warm = BureauSmoothStep(0.30, 0.95, p);
+    // A young flame reaches up, thin, then settles into its shape
+    CGFloat reach = sin(M_PI * grow);
+    CGFloat sy = MAX(0.001, grow * (1 + 0.10 * reach));
+    CGFloat sx = MAX(0.001, pow(grow, 0.85) * (1 - 0.06 * reach));
+    CGFloat emberScale = 0.55 + 0.45 * ember;
+    CGFloat coreScale = MAX(0.001, core);
+    CGFloat haloScale = 0.7 + 0.3 * halo;
+    UIColor *fill = [UIColor colorWithRed:_emberRGBA[0] + (_flameRGBA[0] - _emberRGBA[0]) * warm
+                                    green:_emberRGBA[1] + (_flameRGBA[1] - _emberRGBA[1]) * warm
+                                     blue:_emberRGBA[2] + (_flameRGBA[2] - _emberRGBA[2]) * warm
+                                    alpha:1];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _arc.strokeEnd = MAX(0, MIN(1, progress));
+    _ember.opacity = ember * (1 - 0.65 * BureauSmoothStep(0.55, 0.95, p));
+    _ember.transform = CATransform3DMakeScale(emberScale, emberScale, 1);
+    _flame.transform = CATransform3DMakeScale(sx, sy, 1);
+    _flame.opacity = BureauSmoothStep(0.22, 0.34, p);
+    _flame.fillColor = fill.CGColor;
+    _core.transform = CATransform3DMakeScale(coreScale, coreScale, 1);
+    _core.opacity = core;
+    _glow.opacity = halo;
+    _glow.transform = CATransform3DMakeScale(haloScale, haloScale, 1);
     [CATransaction commit];
 }
 
-// Full: the flame lights and the ring swells for a moment. Back under: the flame goes out.
+// What is built lives while it waits: flicker and sway from the base, breathing halo (as the fire of
+// a PC's card: 1.6 s). Nothing of it with Reduce Motion.
+- (void)bureauStartLife {
+    if (UIAccessibilityIsReduceMotionEnabled() || [_life animationForKey:@"vacillement"] != nil) {
+        return;
+    }
+    CAKeyframeAnimation *flicker = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale.y"];
+    flicker.values = @[@1, @1.05, @0.97, @1.03, @1];
+    flicker.duration = 1.6;
+    flicker.repeatCount = HUGE_VALF;
+    flicker.calculationMode = kCAAnimationCubic;
+    flicker.removedOnCompletion = NO;
+    [_life addAnimation:flicker forKey:@"vacillement"];
+    CAKeyframeAnimation *sway = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
+    sway.values = @[@0, @0.035, @(-0.025), @0.02, @0];
+    sway.duration = 2.3;
+    sway.repeatCount = HUGE_VALF;
+    sway.calculationMode = kCAAnimationCubic;
+    sway.removedOnCompletion = NO;
+    [_life addAnimation:sway forKey:@"balancement"];
+    CABasicAnimation *breath = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    breath.fromValue = @1;
+    breath.toValue = @0.72;
+    breath.duration = 1.1;
+    breath.autoreverses = YES;
+    breath.repeatCount = HUGE_VALF;
+    breath.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    breath.removedOnCompletion = NO;
+    [_glowHolder addAnimation:breath forKey:@"respiration"];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window != nil) {
+        [self bureauStartLife];
+    }
+}
+
+// Follows the finger: no animation of its own
+- (void)bureauSetProgress:(CGFloat)progress {
+    CGFloat p = MAX(0, MIN(1, progress));
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _arc.strokeEnd = p;
+    [CATransaction commit];
+    [self bureauApplyPhase:p];
+    if (p > 0.2) {
+        [self bureauStartLife];   // put back after the background, if iOS removed it
+    }
+}
+
+// Full: the fire flares, the ring swells a little, the halo flashes. Back under: the pull alone
+// takes it down again.
 - (void)bureauSetArmed:(BOOL)armed {
     if (armed == _armed) {
         return;
     }
     _armed = armed;
-    BOOL still = UIAccessibilityIsReduceMotionEnabled();
-    [CATransaction begin];
-    [CATransaction setAnimationDuration:(still ? 0.15 : 0.22)];
-    _fire.opacity = armed ? 1 : 0;
-    _fire.transform = armed || still ? CATransform3DIdentity : CATransform3DMakeScale(0.3, 0.3, 1);
-    [CATransaction commit];
-    if (armed && !still) {
-        CAKeyframeAnimation *swell = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-        swell.values = @[@1, @1.14, @1];
-        swell.keyTimes = @[@0, @0.4, @1];
-        swell.duration = 0.32;
-        swell.timingFunctions = @[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
-                                  [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
-        [self.layer addAnimation:swell forKey:@"swell"];
+    if (!armed || UIAccessibilityIsReduceMotionEnabled()) {
+        return;
     }
+    CAKeyframeAnimation *flare = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    flare.values = @[@1, @1.18, @0.96, @1];
+    flare.keyTimes = @[@0, @0.35, @0.7, @1];
+    flare.duration = 0.45;
+    flare.timingFunctions = @[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+                              [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+                              [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
+    [_hearth addAnimation:flare forKey:@"embrasement"];
+    CAKeyframeAnimation *swell = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
+    swell.values = @[@1, @1.06, @1];
+    swell.keyTimes = @[@0, @0.4, @1];
+    swell.duration = 0.32;
+    swell.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [self.layer addAnimation:swell forKey:@"gonflement"];
+    CAKeyframeAnimation *flash = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+    flash.values = @[@0, @0.4, @0];
+    flash.keyTimes = @[@0, @0.3, @1];
+    flash.duration = 0.5;
+    flash.additive = YES;
+    [_glow addAnimation:flash forKey:@"eclat"];
 }
 
-// The search runs: an arc turns around the flame (also with Reduce Motion, like the system spinner)
+// The search runs: the fire stays full and an arc turns around it (also with Reduce Motion, like
+// the system spinner)
 - (void)bureauStartSpinning {
+    [_outLink invalidate];
+    _outLink = nil;
+    _outDone = nil;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    _arc.transform = CATransform3DIdentity;
     _arc.strokeStart = 0;
     _arc.strokeEnd = 0.28;
-    _fire.opacity = 1;
-    _fire.transform = CATransform3DIdentity;
+    _hearth.opacity = 1;
     [CATransaction commit];
+    [self bureauApplyPhase:1];
+    [self bureauStartLife];
     _armed = YES;
     CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
     turn.fromValue = @0;
     turn.toValue = @(2 * M_PI);
     turn.duration = 0.9;
     turn.repeatCount = HUGE_VALF;
+    turn.removedOnCompletion = NO;
     [_arc addAnimation:turn forKey:@"turn"];
 }
 
-- (void)bureauStopSpinning {
+// Found: the arc stops where it is and draws back into its tail, the fire goes out in the reverse
+// order of its growth (core, flame lowering into the ember, ember) with a wisp of smoke, then `done`
+- (void)bureauExtinguishThen:(void (^)(void))done {
+    CALayer *shown = _arc.presentationLayer;
+    CATransform3D at = shown != nil ? shown.transform : _arc.transform;
     [_arc removeAnimationForKey:@"turn"];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _arc.strokeEnd = 0;
-    _fire.opacity = 0;
-    _fire.transform = CATransform3DMakeScale(0.3, 0.3, 1);
+    _arc.transform = at;
     [CATransaction commit];
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:0.32];
+    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn]];
+    _arc.strokeEnd = 0;
+    [CATransaction commit];
+    _outDone = [done copy];
+    _smoked = NO;
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        [CATransaction begin];
+        [CATransaction setAnimationDuration:0.25];
+        [CATransaction setCompletionBlock:^{
+            void (^finish)(void) = self->_outDone;
+            self->_outDone = nil;
+            if (finish != nil) {
+                finish();
+            }
+        }];
+        _hearth.opacity = 0;
+        [CATransaction commit];
+        return;
+    }
+    [_outLink invalidate];
+    _outStart = CACurrentMediaTime();
+    _outLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(bureauOutTick:)];
+    if (@available(iOS 15.0, *)) {
+        _outLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+    }
+    [_outLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)bureauOutTick:(CADisplayLink *)link {
+    CGFloat t = MIN(1, (CACurrentMediaTime() - _outStart) / BureauRingOutDuration);
+    CGFloat eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2;
+    CGFloat p = 1 - eased;
+    [self bureauApplyPhase:p];
+    if (!_smoked && p < 0.3) {
+        // As the flame sinks into the ember, its smoke rises from where it was
+        _smoked = YES;
+        BureauSmokeWisp(self.layer, CGPointMake(16, BureauRingFlameBaseY - 3), 13, BureauSmoke());
+    }
+    if (t >= 1) {
+        [_outLink invalidate];
+        _outLink = nil;
+        _armed = NO;
+        void (^finish)(void) = _outDone;
+        _outDone = nil;
+        if (finish != nil) {
+            finish();
+        }
+    }
+}
+
+// Back to nothing, ready for the next pull (the ring is hidden by then)
+- (void)bureauResetToRest {
+    [_outLink invalidate];
+    _outLink = nil;
+    _outDone = nil;
+    [_arc removeAnimationForKey:@"turn"];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _arc.transform = CATransform3DIdentity;
+    _arc.strokeStart = 0;
+    _arc.strokeEnd = 0;
+    _hearth.opacity = 1;
+    [CATransaction commit];
+    [self bureauApplyPhase:0];
     _armed = NO;
 }
 @end
@@ -4342,10 +4563,18 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     BureauDiagEvent(@"refresh_done", @{@"all": @(everyPCChecked),
                                        @"ms": @(round(([NSProcessInfo processInfo].systemUptime - _bureauRefreshStart) * 1000))});
     [self bureauReloadList];
+    // The fire goes out while the list stays open, then the list closes
+    _bureauRefreshClosing = YES;
+    __weak typeof(self) weakSelf = self;
+    [_bureauRefreshRing bureauExtinguishThen:^{
+        [weakSelf bureauCloseRefresh];
+    }];
+}
+
+- (void)bureauCloseRefresh {
     UICollectionView *cv = self.collectionView;
     BureauRefreshRing *ring = _bureauRefreshRing;
     BOOL atTop = cv.contentOffset.y <= -(cv.safeAreaInsets.top + 1);
-    _bureauRefreshClosing = YES;
     BureauSpring(0.35, ^{
         ring.alpha = 0;
         UIEdgeInsets insets = cv.contentInset;
@@ -4355,7 +4584,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
             cv.contentOffset = CGPointMake(0, -cv.safeAreaInsets.top);
         }
     }, ^(BOOL finished) {
-        [ring bureauStopSpinning];
+        [ring bureauResetToRest];
         self->_bureauRefreshClosing = NO;
         self->_bureauRefreshing = NO;
         [self bureauRefreshTrack];
