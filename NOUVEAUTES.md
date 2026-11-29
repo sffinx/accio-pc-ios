@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.1.1-alpha
+
+- Menu du bouton rond : « Coller de l'iPhone » tient en entier sur deux lignes, même en grand texte (il était coupé).
+
 ## 0.1.0-alpha
 
 Première version numérotée.

@@ -4022,7 +4022,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                     symbol:(keyboardOpen ? @"keyboard.chevron.compact.down" : @"keyboard")
                    handler:^{ [weakSelf bureauToggleKeyboard]; }],
         [self bureauAction:@"Écrire…" symbol:@"square.and.pencil" handler:^{ [weakSelf bureauShowComposer]; }],
-        [self bureauAction:@"Coller depuis l'iPhone" image:[self bureauSymbol:[self bureauSymbolToPC]]
+        // Two short lines in a large button, even with large text ("Coller de" / "l'iPhone"): a
+        // longer title was cut ("Coller depuis l'iP...", 0.1.0-alpha)
+        [self bureauAction:@"Coller de l'iPhone" image:[self bureauSymbol:[self bureauSymbolToPC]]
                    handler:^{ [weakSelf bureauPasteFromPhone]; }],
     ]];
     if (@available(iOS 16.0, *)) {
@@ -4208,7 +4210,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
     UIButton *close = [self bureauButtonWithSymbol:@"keyboard.chevron.compact.down" title:@"Fermer le clavier" action:@selector(bureauHideKeyboard)];
     UIButton *corrected = [self bureauButtonWithSymbol:@"square.and.pencil" title:@"Écrire avec correction" action:@selector(bureauShowComposer)];
-    UIButton *paste = [self bureauButtonWithSymbol:[self bureauSymbolName:[self bureauSymbolToPC]] title:@"Coller depuis l'iPhone" action:@selector(bureauPasteFromPhone)];
+    UIButton *paste = [self bureauButtonWithSymbol:[self bureauSymbolName:[self bureauSymbolToPC]] title:@"Coller de l'iPhone" action:@selector(bureauPasteFromPhone)];
     NSArray *keys = @[
         @[@"Échap", @(BUREAU_VK_ESCAPE), @0], @[@"Tab", @(BUREAU_VK_TAB), @0], @[@"⊞", @(BUREAU_VK_LWIN), @0],
         @[@"←", @(BUREAU_VK_LEFT), @0], @[@"↑", @(BUREAU_VK_UP), @0], @[@"↓", @(BUREAU_VK_DOWN), @0], @[@"→", @(BUREAU_VK_RIGHT), @0],
