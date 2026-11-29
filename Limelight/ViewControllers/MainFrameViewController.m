@@ -3501,19 +3501,9 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         }
     }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSMutableArray *addresses = [NSMutableArray array];
-        for (NSString *a in @[host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @""]) {
-            if ([a hasPrefix:@"127.0.0.1:"]) {
-                [addresses addObject:a];
-            }
-        }
-        if (addresses.count == 0) {
-            for (NSString *a in @[host.localAddress ?: @"", host.address ?: @"", host.externalAddress ?: @""]) {
-                if (a.length > 0 && ![addresses containsObject:a]) {
-                    [addresses addObject:a];
-                }
-            }
-        }
+        // Same order as the search: the relay while it reaches the PC, its home-network address
+        // when the iPhone is on that network (first with Tailscale paused or off), then the others
+        NSArray *addresses = [DiscoveryWorker bureauAddressesForHost:host];
         BOOL answered = NO, closed = NO;
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:25];
         while (host != nil && !answered && [deadline timeIntervalSinceNow] > 0) {
@@ -5188,22 +5178,17 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         BureauAddIssue(issues, @"ts_err", @"w", [NSString stringWithFormat:@"Tailscale : %@", ts[@"error"]]);
     }
 
-    NSMutableArray *addresses = [NSMutableArray array];
-    for (NSString *a in @[host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @"", host.ipv6Address ?: @""]) {
-        if (a.length > 0 && ![addresses containsObject:a]) {
-            if ([a hasPrefix:@"127.0.0.1:"]) {
-                [addresses insertObject:a atIndex:0];
-            } else {
-                [addresses addObject:a];
-            }
-        }
-    }
+    // Same order as the search (so the report reaches the PC the way the app does)
+    NSArray *addresses = [DiscoveryWorker bureauAddressesForHost:host];
     NSMutableArray *masked = [NSMutableArray array];
     for (NSString *a in addresses) {
         [masked addObject:BureauMaskAddress(a)];
     }
+    NSArray *lanKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][host.uuid] : nil;
+    NSString *tailnetKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauTailnetIP"][host.uuid] : nil;
     report[@"host"] = @{@"name": host.name ?: @"", @"paired": @(host.pairState == PairStatePaired), @"state": @(host.state),
-                        @"addr": masked, @"apps": @(host.appList.count)};
+                        @"addr": masked, @"apps": @(host.appList.count),
+                        @"lan": [lanKnown isKindOfClass:[NSArray class]] ? lanKnown : @[], @"tailnet": tailnetKnown ?: @""};
     if (host == nil) {
         BureauAddIssue(issues, @"no_host", @"e", @"Aucun PC enregistré dans l'appli.");
     } else if (host.pairState != PairStatePaired) {

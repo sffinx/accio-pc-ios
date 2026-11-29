@@ -17,5 +17,8 @@
 // Moonlight Bureau: whether the in-app Tailscale relay reaches a PC now (set by the PC list).
 // When it does not (Tailscale paused, off or starting), a PC's home-network address goes first.
 + (void)bureauSetRelayUp:(BOOL)up;
+// The addresses of a PC in the order to try them: the relay while it reaches the PC, its home-network
+// addresses when the iPhone is on that network (first when the relay is down), then the others
++ (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
 
 @end

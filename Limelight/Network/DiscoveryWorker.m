@@ -78,20 +78,25 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     }
 }
 
-- (NSArray*) getHostAddressList {
+// The addresses of a PC, in the order to try them (also used for closing a session and for the
+// diagnostic, so they reach the PC the same way)
++ (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host {
+    if (host == nil) {
+        return @[];
+    }
     NSMutableArray *array = [[NSMutableArray alloc] initWithCapacity:3];
 
-    if (_host.localAddress != nil) {
-        [array addObject:_host.localAddress];
+    if (host.localAddress != nil) {
+        [array addObject:host.localAddress];
     }
-    if (_host.address != nil) {
-        [array addObject:_host.address];
+    if (host.address != nil) {
+        [array addObject:host.address];
     }
-    if (_host.externalAddress != nil) {
-        [array addObject:_host.externalAddress];
+    if (host.externalAddress != nil) {
+        [array addObject:host.externalAddress];
     }
-    if (_host.ipv6Address != nil) {
-        [array addObject:_host.ipv6Address];
+    if (host.ipv6Address != nil) {
+        [array addObject:host.ipv6Address];
     }
     
     // Remove duplicate addresses from the list.
@@ -122,10 +127,10 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     // the iPhone is on that network. Reached through Tailscale, the PC gives its Tailscale address
     // as its local one, so without them a paused or cut Tailscale left it "Hors ligne" at home.
     NSMutableArray *home = [NSMutableArray array];
-    NSArray *known = _host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][_host.uuid] : nil;
+    NSArray *known = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][host.uuid] : nil;
     if ([known isKindOfClass:[NSArray class]]) {
         unsigned short port = 0;
-        for (NSString *a in @[_host.address ?: @"", _host.localAddress ?: @""]) {
+        for (NSString *a in @[host.address ?: @"", host.localAddress ?: @""]) {
             if ([a containsString:@":"]) {
                 port = [Utils addressPortStringToPort:a];
                 break;
@@ -162,6 +167,10 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     }
     [ordered addObjectsFromArray:rest];
     return ordered;
+}
+
+- (NSArray*) getHostAddressList {
+    return [DiscoveryWorker bureauAddressesForHost:_host];
 }
 
 - (void) discoverHost {
