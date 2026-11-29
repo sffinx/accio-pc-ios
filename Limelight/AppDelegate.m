@@ -38,7 +38,7 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     // ports of the PC's phone instance (Sunshine Tel, 48984-49010) from 127.0.0.1 to the PC
     // "pc-maison". Its login is kept in Application Support/tailscale.
     NSURL *support = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    NSString *tsDir = [support.path stringByAppendingPathComponent:@"tailscale"];
+    NSURL *tsDir = [support URLByAppendingPathComponent:@"tailscale" isDirectory:YES];
     NSError *stateError = nil;
     if (![[NSFileManager defaultManager] createDirectoryAtURL:tsDir withIntermediateDirectories:YES attributes:nil error:&stateError] ||
         ![tsDir setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&stateError]) {
