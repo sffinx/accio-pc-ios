@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.4.3-alpha
+
+- Diagnostic hors de chez toi : « Même réseau : non testé (autre réseau) ».
+
 ## 0.4.2-alpha
 
 - Le diagnostic teste l'accès partout et le même réseau à chaque fois, même avec l'accès partout en pause, et affiche le résultat de chacun.

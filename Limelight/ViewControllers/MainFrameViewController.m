@@ -5337,7 +5337,10 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             MBTailscaleProbe(0);
             BureauDiagEvent(@"probe", @{@"on": @NO, @"ready_ms": @(probeReadyMs)});
         }
-        NSString *localR = lanAddress == nil ? @"untested" : (sameNetwork ? @"ok" : @"other_net");
+        // Away from home the PC's home addresses are left out of the list (DiscoveryWorker): the
+        // ones learnt there say the iPhone is on another network
+        BOOL homeKnown = [lanKnown isKindOfClass:[NSArray class]] && lanKnown.count > 0;
+        NSString *localR = lanAddress != nil ? (sameNetwork ? @"ok" : @"other_net") : (homeKnown ? @"other_net" : @"untested");
         NSDictionary *local = testPath(lanAddress, localR);
         tests[@"paths"] = @{@"partout": partout, @"local": local};
         BOOL noPcIssue = NO;
