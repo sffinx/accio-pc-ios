@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tsnet"
 )
@@ -46,6 +47,10 @@ var (
 	account    string
 	forwarding bool
 	loggedOut  bool
+	// "Accès partout" suspended on this iPhone: Tailscale stops (WantRunning off) but stays signed
+	// in, so it comes back at once. Kept across launches by the file "pause" in the state folder.
+	paused   bool
+	stateDir string
 	// Path to the PC: direct (peer to peer) or through a Tailscale relay (DERP), bytes exchanged
 	pathDirect bool
 	pathRelay  string
@@ -101,6 +106,7 @@ func MBTailscaleStatus() *C.char {
 		"targetName": targetName,
 		"account":    account,
 		"forwarding": forwarding,
+		"paused":     paused,
 		"direct":     pathDirect,
 		"relay":      pathRelay,
 		"rx":         pathRx,
@@ -138,8 +144,66 @@ func MBTailscaleLogout() {
 	forwarding = false
 	targetIP, targetName, account, authURL = "", "", "", ""
 	state = "NeedsLogin"
+	// Signed out: a pause means nothing any more; at the next login it is on
+	paused = false
+	dir := stateDir
 	mu.Unlock()
+	if dir != "" {
+		os.Remove(filepath.Join(dir, "pause"))
+	}
 	addLog("déconnecté de Tailscale")
+}
+
+// MBTailscaleSuspend stops Tailscale without signing out ("Accès partout" off): the PCs are then
+// reachable on the same network only. Returns at once; the state follows in the status.
+//
+//export MBTailscaleSuspend
+func MBTailscaleSuspend() {
+	mu.Lock()
+	s := server
+	paused = true
+	forwarding = false
+	targetIP, targetName = "", ""
+	dir := stateDir
+	mu.Unlock()
+	if dir != "" {
+		os.WriteFile(filepath.Join(dir, "pause"), []byte("1"), 0o600)
+	}
+	addLog("accès partout suspendu")
+	if s != nil {
+		go setWantRunning(s, false)
+	}
+}
+
+// MBTailscaleResume starts Tailscale again after a pause, without a new login. Returns at once.
+//
+//export MBTailscaleResume
+func MBTailscaleResume() {
+	mu.Lock()
+	s := server
+	paused = false
+	dir := stateDir
+	mu.Unlock()
+	if dir != "" {
+		os.Remove(filepath.Join(dir, "pause"))
+	}
+	addLog("accès partout repris")
+	if s != nil {
+		go setWantRunning(s, true)
+	}
+}
+
+func setWantRunning(s *tsnet.Server, on bool) {
+	lc, err := s.LocalClient()
+	if err != nil {
+		setError(err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := lc.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{WantRunning: on}, WantRunningSet: true}); err != nil {
+		setError(err)
+	}
 }
 
 // MBTailscaleLogin asks Tailscale for a fresh login link and returns it (empty when already
@@ -240,6 +304,13 @@ func run(dir string, hostname string, _ int, _ int) {
 		setError(err)
 		return
 	}
+	_, pauseErr := os.Stat(filepath.Join(dir, "pause"))
+	mu.Lock()
+	stateDir = dir
+	if pauseErr == nil {
+		paused = true
+	}
+	mu.Unlock()
 	s := &tsnet.Server{
 		Dir:      dir,
 		Hostname: hostname,
@@ -259,6 +330,14 @@ func run(dir string, hostname string, _ int, _ int) {
 		return
 	}
 	addLog("nœud Tailscale démarré")
+	// tsnet always starts running: a pause chosen before is applied again
+	mu.Lock()
+	keepPaused := paused
+	mu.Unlock()
+	if keepPaused {
+		setWantRunning(s, false)
+		addLog("accès partout toujours suspendu")
+	}
 
 	// Local ports open at once: a request made while Tailscale is still starting waits for the
 	// PC (waitTarget) instead of failing, so the app finds the PC as soon as the tailnet is up
@@ -291,16 +370,17 @@ func run(dir string, hostname string, _ int, _ int) {
 		if st.Self != nil && len(st.Self.TailscaleIPs) > 0 {
 			selfIP = st.Self.TailscaleIPs[0].String()
 		}
-		account = ""
+		// The account stays known during a pause (Tailscale stopped, still signed in)
 		if st.Self != nil {
 			if u, ok := st.User[st.Self.UserID]; ok {
 				account = u.LoginName
 			}
 		}
 		current := targetIP
+		isPaused := paused
 		mu.Unlock()
 
-		if st.BackendState == "Running" {
+		if st.BackendState == "Running" && !isPaused {
 			if current == "" && cached != "" {
 				if name, online := peerInfo(st, cached); online {
 					mu.Lock()
@@ -344,7 +424,7 @@ func run(dir string, hostname string, _ int, _ int) {
 				}
 			}
 		}
-		ready := st.BackendState == "Running" && targetIP != ""
+		ready := st.BackendState == "Running" && targetIP != "" && !paused
 		justReady := ready && !forwarding
 		forwarding = ready
 		mu.Unlock()
@@ -355,7 +435,7 @@ func run(dir string, hostname string, _ int, _ int) {
 		}
 
 		// Fast while starting, then every 2 s (also while waiting for a login: nothing to rush)
-		if ready || st.BackendState == "NeedsLogin" {
+		if ready || isPaused || st.BackendState == "NeedsLogin" || st.BackendState == "Stopped" {
 			time.Sleep(2 * time.Second)
 		} else {
 			time.Sleep(300 * time.Millisecond)
@@ -380,12 +460,12 @@ func waitTarget(port int) (string, bool) {
 	deadline := time.Now().Add(12 * time.Second)
 	for {
 		mu.Lock()
-		ip, st, out := targetIP, state, loggedOut
+		ip, st, out, off := targetIP, state, loggedOut, paused
 		mu.Unlock()
-		if ip != "" {
+		if ip != "" && !off {
 			return net.JoinHostPort(ip, strconv.Itoa(port)), true
 		}
-		if st == "NeedsLogin" || out || time.Now().After(deadline) {
+		if st == "NeedsLogin" || out || off || time.Now().After(deadline) {
 			return "", false
 		}
 		time.Sleep(100 * time.Millisecond)

@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.3.0-alpha
+
+- Réglages › Accès partout : l'interrupteur met l'accès partout en pause ou le réactive tout de suite, sans se reconnecter.
+- « Se déconnecter de Tailscale » est à part, pour quitter le compte.
+- Foyer entouré du mur : la bulle propose « Réactiver » quand l'accès partout est en pause.
+
 ## 0.2.0-alpha
 
 - Écran « Mes PC » refait : une carte par PC, avec un gros bouton pour ce qu'on peut faire maintenant (« Se connecter », « Reprendre », « Réveiller », « Appairer »).

@@ -19,3 +19,8 @@ char *MBTailscaleLogin(void);
 
 // Signs this device out of Tailscale. Blocks up to 10 s.
 void MBTailscaleLogout(void);
+
+// "Accès partout" off without signing out (Tailscale stopped, kept across launches), and on
+// again at once. Both return at once; "paused" in the status says which.
+void MBTailscaleSuspend(void);
+void MBTailscaleResume(void);

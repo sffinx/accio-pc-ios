@@ -50,6 +50,9 @@
 + (void)bureauRestartSessionForNewResolution;
 // Remote access (Tailscale) window, also opened from the settings sheet
 - (void)bureauShowTailscale;
+// "Accès partout" on or off (a pause keeps the Tailscale login), and signing out of Tailscale
+- (void)bureauSetRemoteOn:(BOOL)on;
+- (void)bureauConfirmTailscaleLogout;
 // Accio PC: soft tap when the closing session lands in its row (chosen disconnection)
 + (void)bureauExpectLanding;
 // Small confirmation with a check mark that draws itself

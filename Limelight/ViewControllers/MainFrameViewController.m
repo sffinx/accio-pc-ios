@@ -125,6 +125,13 @@ static UIVisualEffect *BureauGlassEffect(void) {
 @implementation BureauSettingsViewController {
     TemporarySettings *_s;
     NSArray<NSDictionary *> *_sections;
+    id _remoteObserver;
+}
+
+- (void)dealloc {
+    if (_remoteObserver != nil) {
+        [[NSNotificationCenter defaultCenter] removeObserver:_remoteObserver];
+    }
 }
 
 - (void)viewDidLoad {
@@ -134,6 +141,12 @@ static UIVisualEffect *BureauGlassEffect(void) {
                                                                              target:self action:@selector(bureauClose)];
     _s = [[[DataManager alloc] init] getSettings];
     [self bureauBuild];
+    __weak typeof(self) weakSelf = self;
+    _remoteObserver = [[NSNotificationCenter defaultCenter] addObserverForName:@"MoonlightBureauRemoteChanged" object:nil
+                                                                          queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+        [weakSelf bureauBuild];
+        [weakSelf.tableView reloadData];
+    }];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -196,11 +209,22 @@ static UIVisualEffect *BureauGlassEffect(void) {
     }
 
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
+    // Accès partout: the switch pauses it (signed in, back at once); signing out is apart
     NSDictionary *ts = [self bureauTailscale];
     NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
-    NSString *tsText = [ts[@"forwarding"] boolValue] ? @"Activé" :
-        ([tsState isEqualToString:@"NeedsLogin"] ? @"Désactivé" :
-         ([tsState isEqualToString:@"Running"] ? @"Aucun PC relié" : @"Démarrage…"));
+    NSString *tsAccount = [ts[@"account"] isKindOfClass:[NSString class]] ? ts[@"account"] : @"";
+    BOOL tsPaused = [ts[@"paused"] boolValue];
+    BOOL tsSignedIn = ![tsState isEqualToString:@"NeedsLogin"] && (tsAccount.length > 0 || tsPaused);
+    NSMutableArray *remoteRows = [NSMutableArray array];
+    [remoteRows addObject:@{@"t": @"Accès partout", @"k": @"switch", @"v": @(tsSignedIn && !tsPaused),
+                            @"set": BureauCopy(^(NSNumber *v) { [BureauMainFrame bureauSetRemoteOn:[v boolValue]]; })}];
+    if (tsSignedIn) {
+        if (tsAccount.length > 0) {
+            [remoteRows addObject:@{@"t": @"Compte", @"k": @"value", @"val": tsAccount}];
+        }
+        [remoteRows addObject:@{@"t": @"Se déconnecter de Tailscale", @"k": @"action", @"red": @YES,
+                                @"run": BureauCopy(^{ [BureauMainFrame bureauConfirmTailscaleLogout]; })}];
+    }
 
     _sections = @[
         @{@"h": @"Image",
@@ -246,10 +270,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
                 @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:@"MoonlightBureauQuitOnKill"]; })},
           ]},
         @{@"h": @"Accès partout",
-          @"r": @[
-              @{@"t": @"Accès partout", @"k": @"value", @"val": tsText,
-                @"run": BureauCopy(^{ [BureauMainFrame bureauShowTailscale]; })},
-          ]},
+          @"r": remoteRows},
         @{@"h": @"Dépannage",
           @"f": [NSString stringWithFormat:@"Accio PC %@ (%@)",
                  info[@"CFBundleShortVersionString"] ?: @"", info[@"CFBundleVersion"] ?: @""],
@@ -360,8 +381,9 @@ static UIVisualEffect *BureauGlassEffect(void) {
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if ([kind isEqualToString:@"value"]) {
         content.secondaryText = row[@"val"];
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        BOOL acts = row[@"run"] != nil;
+        cell.accessoryType = acts ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+        cell.selectionStyle = acts ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     }
     cell.contentConfiguration = content;
     return cell;
@@ -2949,8 +2971,14 @@ static NSMutableSet* hostList;
         BureauDiagEvent(@"ts_path", @{@"direct": ts[@"direct"], @"relay": ts[@"relay"] ?: @""});
     }
     if (![ts[@"state"] isEqual:_bureauTailscale[@"state"]] || ![ts[@"forwarding"] isEqual:_bureauTailscale[@"forwarding"]] ||
-        ![ts[@"target"] isEqual:_bureauTailscale[@"target"]]) {
-        BureauDiagEvent(@"ts", @{@"s": ts[@"state"] ?: @"", @"f": ts[@"forwarding"] ?: @NO, @"pc": ts[@"targetName"] ?: @""});
+        ![ts[@"target"] isEqual:_bureauTailscale[@"target"]] || ![ts[@"paused"] isEqual:_bureauTailscale[@"paused"]] ||
+        ![ts[@"account"] isEqual:_bureauTailscale[@"account"]]) {
+        BureauDiagEvent(@"ts", @{@"s": ts[@"state"] ?: @"", @"f": ts[@"forwarding"] ?: @NO, @"pc": ts[@"targetName"] ?: @"",
+                                 @"pause": ts[@"paused"] ?: @NO});
+        // The settings sheet, if open, shows it
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+        });
     }
     if ([ts[@"state"] isEqual:@"Running"] && ![_bureauTailscale[@"state"] isEqual:@"Running"]) {
         _bureauTsRunningSince = CACurrentMediaTime();
@@ -3024,6 +3052,9 @@ static NSMutableSet* hostList;
 
 // Always a fresh link: an old one stays stuck on the error of a failed attempt (wrong account)
 - (void)bureauOpenFreshTailscaleLogin {
+    if ([_bureauTailscale[@"paused"] boolValue]) {
+        MBTailscaleResume();
+    }
     // A few seconds while Tailscale prepares the link: say so, with a spinner
     UIAlertController *wait = [UIAlertController alertControllerWithTitle:@"Ouverture de la connexion…"
                                                                   message:@"La page de connexion Tailscale s'ouvre dans quelques secondes.\n\n\n"
@@ -3054,56 +3085,83 @@ static NSMutableSet* hostList;
     });
 }
 
-// "Accès partout" window (settings, first launch): where the PCs can be reached from, the account,
-// and turning it on or off. Tailscale is named only where the person has to deal with it.
+// "Accès partout" window (first launch, settings): where the PCs can be reached from, the account,
+// pausing it (back at once) or signing out of Tailscale (a new login is then needed). Tailscale is
+// named only where the person has to deal with it.
 - (void)bureauShowTailscale {
     NSDictionary *ts = _bureauTailscale ?: @{};
     NSString *state = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
     NSString *account = [ts[@"account"] isKindOfClass:[NSString class]] ? ts[@"account"] : @"";
-    BOOL connected = [state isEqualToString:@"Running"];
+    BOOL paused = [ts[@"paused"] boolValue];
+    BOOL needsLogin = [state isEqualToString:@"NeedsLogin"];
     BOOL ready = [ts[@"forwarding"] boolValue];
     [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauRemoteAsked"];
 
     NSString *title;
     NSString *message;
-    if (ready) {
-        title = @"Accessible partout";
-        message = [NSString stringWithFormat:@"PC : %@\nCompte : %@", [self bureauRelayPCName], account];
-    } else if (connected) {
-        title = @"Aucun PC relié";
-        message = [NSString stringWithFormat:@"Sur le PC, connecte Tailscale au compte %@.", account];
-    } else if ([state isEqualToString:@"NeedsLogin"]) {
+    if (needsLogin) {
         title = @"Accès partout désactivé";
         message = @"Tes PC ne sont accessibles que sur le même réseau.";
+    } else if (paused) {
+        title = @"Accès partout en pause";
+        message = @"Tes PC ne sont accessibles que sur le même réseau.";
+    } else if (ready) {
+        title = @"Accessible partout";
+        message = [NSString stringWithFormat:@"PC : %@\nCompte : %@", [self bureauRelayPCName], account];
+    } else if ([state isEqualToString:@"Running"]) {
+        title = @"Aucun PC relié";
+        message = [NSString stringWithFormat:@"Sur le PC, connecte Tailscale au compte %@.", account];
     } else {
         title = @"Accès partout";
         message = @"Démarrage…";
     }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    if ([state isEqualToString:@"NeedsLogin"]) {
-        UIAlertAction *on = [UIAlertAction actionWithTitle:@"Activer partout" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    if (needsLogin) {
+        UIAlertAction *on = [UIAlertAction actionWithTitle:@"Se connecter" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self bureauOpenFreshTailscaleLogin];
         }];
         [alert addAction:on];
         [alert addAction:[UIAlertAction actionWithTitle:@"Plus tard" style:UIAlertActionStyleCancel handler:nil]];
         alert.preferredAction = on;
     } else {
-        if (connected) {
-            [alert addAction:[UIAlertAction actionWithTitle:@"Couper l'accès partout" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-                [self bureauConfirmTailscaleLogout];
-            }]];
-        }
+        UIAlertAction *toggle = [UIAlertAction actionWithTitle:(paused ? @"Réactiver" : @"Suspendre") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [self bureauSetRemoteOn:paused];
+        }];
+        [alert addAction:toggle];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter de Tailscale" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [self bureauConfirmTailscaleLogout];
+        }]];
         [alert addAction:[UIAlertAction actionWithTitle:@"Fermer" style:UIAlertActionStyleCancel handler:nil]];
+        if (paused) {
+            alert.preferredAction = toggle;
+        }
     }
     [[self activeViewController] presentViewController:alert animated:YES completion:nil];
 }
 
+// "Accès partout" switched on or off: a pause keeps the Tailscale login, so it comes back at once.
+// Signed out, switching it on opens the login.
+- (void)bureauSetRemoteOn:(BOOL)on {
+    NSString *state = [_bureauTailscale[@"state"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"state"] : @"";
+    BureauDiagEvent(@"remote", @{@"on": @(on), @"s": state});
+    if (on && [state isEqualToString:@"NeedsLogin"]) {
+        [self bureauOpenFreshTailscaleLogin];
+        return;
+    }
+    if (on) {
+        MBTailscaleResume();
+    } else {
+        MBTailscaleSuspend();
+    }
+    [self bureauPollTailscale];
+}
+
 - (void)bureauConfirmTailscaleLogout {
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Couper l'accès partout ?"
-                                                                    message:@"Tes PC ne seront accessibles que sur le même réseau."
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Se déconnecter de Tailscale ?"
+                                                                    message:@"Pour rendre tes PC accessibles partout, il faudra te reconnecter au compte."
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"Couper" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             MBTailscaleLogout();
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -3864,7 +3922,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     }
     NSString *key = BureauHostKey(host);
     NSString *state = [_bureauTailscale[@"state"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"state"] : @"";
-    if ([state isEqualToString:@"NeedsLogin"]) {
+    if ([state isEqualToString:@"NeedsLogin"] || [_bureauTailscale[@"paused"] boolValue]) {
         return BureauReachOff;       // shown even on a PC off: it may be why it cannot be found
     }
     if (![state isEqualToString:@"Running"] || host.state == StateUnknown) {
@@ -4633,11 +4691,19 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
             break;
         }
         case BureauReachOff: {
-            detail = @"Accès partout désactivé sur cet iPhone";
-            action = @"Activer partout";
-            handler = ^{
-                [weakSelf bureauOpenFreshTailscaleLogin];
-            };
+            if ([_bureauTailscale[@"paused"] boolValue]) {
+                detail = @"Accès partout en pause sur cet iPhone";
+                action = @"Réactiver";
+                handler = ^{
+                    [weakSelf bureauSetRemoteOn:YES];
+                };
+            } else {
+                detail = @"Cet iPhone n'est plus connecté à Tailscale";
+                action = @"Se connecter";
+                handler = ^{
+                    [weakSelf bureauOpenFreshTailscaleLogin];
+                };
+            }
             break;
         }
         case BureauReachNotLinked: {
