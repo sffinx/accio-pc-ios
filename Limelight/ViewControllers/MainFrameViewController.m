@@ -51,6 +51,40 @@
 
 static __weak MainFrameViewController *BureauMainFrame;
 static NSString *BureauClosingHostUUID; // PC whose session is being closed: its row says so
+
+// When each PC last answered (CACurrentMediaTime), by key. A search that fails just after (the PC
+// busy closing its session, the app back from the background, a path that changes) does not show it
+// "Hors ligne" at once: only once it has really stopped answering. Read from the discovery thread too.
+static NSMutableDictionary<NSString *, NSNumber *> *BureauAliveAt;
+static CFTimeInterval BureauFrontSince;          // the app came to the front: the search starts again
+static const CFTimeInterval BureauAliveGrace = 15;
+static const CFTimeInterval BureauFrontGrace = 10;
+
+static void BureauNoteAlive(NSString *key) {
+    if (key.length == 0) {
+        return;
+    }
+    @synchronized ([TemporaryHost class]) {
+        if (BureauAliveAt == nil) {
+            BureauAliveAt = [NSMutableDictionary dictionary];
+        }
+        BureauAliveAt[key] = @(CACurrentMediaTime());
+    }
+}
+
+static BOOL BureauRecentlyAlive(NSString *key) {
+    if (key.length == 0) {
+        return NO;
+    }
+    @synchronized ([TemporaryHost class]) {
+        NSNumber *at = BureauAliveAt[key];
+        return at != nil && CACurrentMediaTime() - at.doubleValue < BureauAliveGrace;
+    }
+}
+
+// "Accès partout" being changed: @"on", @"off" or @"logout" until the new state is confirmed
+static NSString *BureauRemoteGoal;
+static CFTimeInterval BureauRemoteGoalSince;
 static BOOL BureauLandingExpected;      // chosen disconnection: a soft tap when the screen lands in its row
 static CFTimeInterval BureauLandedAt;   // when a session last landed back in its row
 static void (^BureauLandingWaiter)(void); // the PC's answer, waiting for the session to land in its row
@@ -216,14 +250,21 @@ static UIVisualEffect *BureauGlassEffect(void) {
     NSString *tsAccount = [ts[@"account"] isKindOfClass:[NSString class]] ? ts[@"account"] : @"";
     BOOL tsPaused = [ts[@"paused"] boolValue];
     BOOL tsSignedIn = ![tsState isEqualToString:@"NeedsLogin"] && (tsAccount.length > 0 || tsPaused);
+    // While a change applies, the switch keeps the chosen position beside a spinner, and the
+    // section waits: the rows show the new state only once it is confirmed
+    NSString *goal = BureauRemoteGoal;
+    BOOL applying = goal != nil;
+    BOOL switchOn = [goal isEqualToString:@"on"] ? YES : ([goal isEqualToString:@"off"] ? NO : (tsSignedIn && !tsPaused));
     NSMutableArray *remoteRows = [NSMutableArray array];
-    [remoteRows addObject:@{@"t": @"Accès partout", @"k": @"switch", @"v": @(tsSignedIn && !tsPaused),
+    [remoteRows addObject:@{@"t": @"Accès partout", @"k": @"switch", @"v": @(switchOn),
+                            @"busy": @([goal isEqualToString:@"on"] || [goal isEqualToString:@"off"]), @"off": @(applying),
                             @"set": BureauCopy(^(NSNumber *v) { [BureauMainFrame bureauSetRemoteOn:[v boolValue]]; })}];
-    if (tsSignedIn) {
+    if (tsSignedIn || [goal isEqualToString:@"logout"]) {
         if (tsAccount.length > 0) {
             [remoteRows addObject:@{@"t": @"Compte", @"k": @"value", @"val": tsAccount}];
         }
         [remoteRows addObject:@{@"t": @"Se déconnecter de Tailscale", @"k": @"action", @"red": @YES,
+                                @"busy": @([goal isEqualToString:@"logout"]), @"off": @(applying),
                                 @"run": BureauCopy(^{ [BureauMainFrame bureauConfirmTailscaleLogout]; })}];
     }
 
@@ -369,6 +410,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
     } else if ([kind isEqualToString:@"switch"]) {
         UISwitch *toggle = [[UISwitch alloc] init];
         toggle.on = [row[@"v"] boolValue];
+        toggle.enabled = ![row[@"off"] boolValue];
         void (^set)(NSNumber *) = row[@"set"];
         __weak typeof(self) weakSelf = self;
         __weak UISwitch *weakToggle = toggle;
@@ -376,10 +418,30 @@ static UIVisualEffect *BureauGlassEffect(void) {
             set(@(weakToggle.on));
             [weakSelf bureauChanged];
         }] forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = toggle;
+        if ([row[@"busy"] boolValue]) {
+            // The chosen position stays visible, the spinner says it is being applied
+            UIView *spinner = [self bureauSpinner];
+            UIStackView *pair = [[UIStackView alloc] initWithArrangedSubviews:@[spinner, toggle]];
+            pair.axis = UILayoutConstraintAxisHorizontal;
+            pair.alignment = UIStackViewAlignmentCenter;
+            pair.spacing = 10;
+            CGSize toggleSize = [toggle sizeThatFits:CGSizeZero];
+            CGSize spinnerSize = spinner.intrinsicContentSize;
+            pair.frame = CGRectMake(0, 0, spinnerSize.width + 10 + toggleSize.width, MAX(spinnerSize.height, toggleSize.height));
+            cell.accessoryView = pair;
+            cell.accessibilityValue = toggle.on ? @"Activation en cours" : @"Mise en pause en cours";
+        } else {
+            cell.accessoryView = toggle;
+        }
     } else if ([kind isEqualToString:@"action"]) {
-        content.textProperties.color = [row[@"red"] boolValue] ? UIColor.systemRedColor : self.view.tintColor;
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        BOOL off = [row[@"off"] boolValue];
+        content.textProperties.color = off ? UIColor.tertiaryLabelColor
+            : ([row[@"red"] boolValue] ? UIColor.systemRedColor : self.view.tintColor);
+        cell.selectionStyle = off ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
+        if ([row[@"busy"] boolValue]) {
+            cell.accessoryView = [self bureauSpinner];
+            cell.accessibilityValue = @"En cours";
+        }
     } else if ([kind isEqualToString:@"value"]) {
         content.secondaryText = row[@"val"];
         BOOL acts = row[@"run"] != nil;
@@ -394,9 +456,15 @@ static UIVisualEffect *BureauGlassEffect(void) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSDictionary *row = _sections[indexPath.section][@"r"][indexPath.row];
     void (^run)(void) = row[@"run"];
-    if (run != nil) {
+    if (run != nil && ![row[@"off"] boolValue]) {
         run();
     }
+}
+
+- (UIView *)bureauSpinner {
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorViewStyle:UIActivityIndicatorViewStyleMedium];
+    [spinner startAnimating];
+    return spinner;
 }
 @end
 #endif
@@ -1461,9 +1529,24 @@ static UIColor *BureauTipColor(void) {
 
 // No PC at all: a large hearth whose ember glows very slowly
 @interface BureauEmptyCell : UICollectionViewCell
++ (CGFloat)bureauNeededHeightForWidth:(CGFloat)width;
 @end
 
 @implementation BureauEmptyCell
+
+static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sunshine apparaissent ici.";
+
+// Height the message needs at this width (hearth, title, text, and its 20 pt lift above the middle)
++ (CGFloat)bureauNeededHeightForWidth:(CGFloat)width {
+    UIFont *titleFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[UIFont systemFontOfSize:22 weight:UIFontWeightSemibold]];
+    UIFont *detailFont = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    CGFloat textWidth = MAX(100, MIN(320, width - 40));
+    CGRect detail = [BureauEmptyDetail boundingRectWithSize:CGSizeMake(textWidth, CGFLOAT_MAX)
+                                                    options:NSStringDrawingUsesLineFragmentOrigin
+                                                 attributes:@{NSFontAttributeName: detailFont} context:nil];
+    CGFloat stack = 108 + 16 + ceil(titleFont.lineHeight) + 10 + ceil(detail.size.height);
+    return ceil(stack + 2 * 20 + 24);
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -1477,7 +1560,7 @@ static UIColor *BureauTipColor(void) {
         title.adjustsFontForContentSizeCategory = YES;
         title.textAlignment = NSTextAlignmentCenter;
         UILabel *detail = [[UILabel alloc] init];
-        detail.text = @"Les PC du même réseau qui ont Sunshine apparaissent ici.";
+        detail.text = BureauEmptyDetail;
         detail.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
         detail.adjustsFontForContentSizeCategory = YES;
         detail.textColor = UIColor.secondaryLabelColor;
@@ -1510,9 +1593,16 @@ static UIColor *BureauTipColor(void) {
 // Top of the screen: the large title and the gear, on one line
 @interface BureauTitleCell : UICollectionViewCell
 @property (nonatomic, readonly) UIButton *bureauGear;
++ (CGFloat)bureauHeight;
 @end
 
 @implementation BureauTitleCell
+
+// Its height: the title on one line, 6 pt above and 2 pt below
++ (CGFloat)bureauHeight {
+    UIFont *font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleLargeTitle] scaledFontForFont:[UIFont systemFontOfSize:34 weight:UIFontWeightBold]];
+    return 6 + ceil(font.lineHeight) + 2;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -1758,7 +1848,10 @@ static UIColor *BureauTipColor(void) {
     BOOL _bureauPendingFetch;                  // the wait for a PC has started its search
     CFTimeInterval _bureauTsRunningSince;      // Tailscale up since (the PC may not be found yet)
     UIView *_bureauAddBar;
+    UIButton *_bureauAddButton;
     BureauGradientView *_bureauAddFade;
+    UIView *_bureauRemoteBusy;                 // working box while "Accès partout" changes from the list
+    NSTimer *_bureauRemoteFastPoll;            // quicker checks until the change is confirmed
     NSLayoutConstraint *_bureauAddBottom;
     UIVisualEffectView *_bureauTopShade;
     NSLayoutConstraint *_bureauTopShadeHeight;
@@ -2148,8 +2241,14 @@ static NSMutableSet* hostList;
                 sleep(1);
             }
             
-            // Don't bother polling if the server is already offline
-            if (host.state == StateOffline) {
+            // Don't bother polling if the server is already offline (unless it answered moments
+            // ago: a search that failed while the PC closed its session, the app in the background)
+#if !TARGET_OS_TV
+            BOOL giveUp = host.state == StateOffline && !BureauRecentlyAlive(BureauHostKey(host));
+#else
+            BOOL giveUp = host.state == StateOffline;
+#endif
+            if (giveUp) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     [self hideLoadingFrame:^{
                         [self showHostSelectionView];
@@ -2758,6 +2857,7 @@ static NSMutableSet* hostList;
     [super viewDidLoad];
 #if !TARGET_OS_TV
     BureauMainFrame = self;
+    BureauFrontSince = CACurrentMediaTime();
     self.navigationController.delegate = self;
 #endif
         
@@ -2985,6 +3085,7 @@ static NSMutableSet* hostList;
         _bureauTsRunningSince = CACurrentMediaTime();
     }
     _bureauTailscale = ts;
+    [self bureauCheckRemoteGoal];
     [DiscoveryWorker bureauSetRelayUp:[ts[@"forwarding"] boolValue]];
     [self bureauLearnLanAddresses];
     [self bureauReloadList];
@@ -3243,6 +3344,10 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
         [self bureauOpenFreshTailscaleLogin];
         return;
     }
+    if (BureauRemoteGoal != nil) {
+        return;   // a change is being applied: its controls are off meanwhile
+    }
+    [self bureauBeginRemoteGoal:(on ? @"on" : @"off")];
     if (on) {
         MBTailscaleResume();
     } else {
@@ -3251,16 +3356,81 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     [self bureauPollTailscale];
 }
 
+// A change of "Accès partout" is shown as being applied until the new state is confirmed: the cards
+// keep what they show, the settings row turns a spinner, and from the list a working box shows.
+- (void)bureauBeginRemoteGoal:(NSString *)goal {
+    BureauRemoteGoal = goal;
+    BureauRemoteGoalSince = CACurrentMediaTime();
+    [self bureauHoldOtherRowsExcept:nil];
+    if (![self bureauSettingsShown] && _bureauRemoteBusy == nil) {
+        NSString *text = [goal isEqualToString:@"on"] ? @"Réactivation…" : ([goal isEqualToString:@"off"] ? @"Mise en pause…" : @"Déconnexion du compte…");
+        _bureauRemoteBusy = [MainFrameViewController bureauShowBusy:text];
+    }
+    [_bureauRemoteFastPoll invalidate];
+    if (![goal isEqualToString:@"logout"]) {
+        _bureauRemoteFastPoll = [NSTimer scheduledTimerWithTimeInterval:0.3 target:self selector:@selector(bureauPollTailscale) userInfo:nil repeats:YES];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+}
+
+- (BOOL)bureauSettingsShown {
+    UIViewController *shown = self.presentedViewController;
+    if ([shown isKindOfClass:[UINavigationController class]]) {
+        shown = ((UINavigationController *)shown).viewControllers.firstObject;
+    }
+    return [shown isKindOfClass:[BureauSettingsViewController class]];
+}
+
+// Confirmed: paused (Tailscale stopped), on (the relay reaches a PC, or a login is needed), or
+// signed out. 15 s at most: the state reached then is shown (for example no PC linked).
+- (void)bureauCheckRemoteGoal {
+    NSString *goal = BureauRemoteGoal;
+    if (goal == nil || [goal isEqualToString:@"logout"]) {
+        return;
+    }
+    NSString *state = [_bureauTailscale[@"state"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"state"] : @"";
+    BOOL paused = [_bureauTailscale[@"paused"] boolValue];
+    BOOL done = [goal isEqualToString:@"on"]
+        ? (!paused && ([_bureauTailscale[@"forwarding"] boolValue] || [state isEqualToString:@"NeedsLogin"]))
+        : (paused && ![state isEqualToString:@"Running"]);
+    if (done || CACurrentMediaTime() - BureauRemoteGoalSince > 15) {
+        [self bureauEndRemoteGoal:done];
+    }
+}
+
+- (void)bureauEndRemoteGoal:(BOOL)confirmed {
+    BureauDiagEvent(@"remote_done", @{@"goal": BureauRemoteGoal ?: @"", @"ok": @(confirmed),
+                                      @"ms": @(round((CACurrentMediaTime() - BureauRemoteGoalSince) * 1000))});
+    BureauRemoteGoal = nil;
+    [_bureauRemoteFastPoll invalidate];
+    _bureauRemoteFastPoll = nil;
+    [MainFrameViewController bureauHideBusy:_bureauRemoteBusy];
+    _bureauRemoteBusy = nil;
+    // The paths to the PCs change: none of them is shown off for a search that fails meanwhile
+    for (TemporaryHost *h in _bureauHostRows) {
+        if (h.state == StateOnline) {
+            BureauNoteAlive(BureauHostKey(h));
+        }
+    }
+    [self bureauReleaseRowsAfter:0];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+}
+
 - (void)bureauConfirmTailscaleLogout {
     UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Se déconnecter de Tailscale ?"
                                                                     message:@"Pour rendre tes PC accessibles partout, il faudra te reconnecter au compte."
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        if (BureauRemoteGoal != nil) {
+            return;
+        }
+        [self bureauBeginRemoteGoal:@"logout"];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             MBTailscaleLogout();
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self bureauPollTailscale];
+                [self bureauEndRemoteGoal:YES];
             });
         });
     }]];
@@ -3542,6 +3712,12 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 // once the PC has answered: the fire calms down to the pilot light with a wisp of smoke. When the
 // session is flying back into the row, the answer waits for it to land. The working box is drawn
 // only without the list.
+// The stream reached the PC (connected, or left on purpose): it answers
++ (void)bureauNoteLastHostAlive {
+    NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+    BureauNoteAlive(uuid);
+}
+
 + (void)bureauCloseSessionOnPC {
     NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
     MainFrameViewController *list = BureauMainFrame;
@@ -3551,6 +3727,9 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     UIView *busy = (list == nil || uuid == nil) ? [self bureauShowBusy:@"Déconnexion…"] : nil;
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
         BureauDiagEvent(@"quit_answer", @{@"ok": @(answered), @"closed": @(closed)});
+        if (answered) {
+            BureauNoteAlive(uuid);
+        }
         BureauAfterLanding(^{
             BureauClosingHostUUID = nil;
             [BureauMainFrame bureauReleaseRowsAfter:2.5];
@@ -3674,8 +3853,16 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     CGFloat side = MAX(20, floor((area.width - 600) / 2));
     BOOL empty = [sid isEqualToString:BureauSectionEmpty];
     BOOL title = [sid isEqualToString:BureauSectionTitle];
+    CGFloat emptyHeight = 0;
+    if (empty) {
+        // The visible height under the title, at least what the message needs: in landscape it no
+        // longer runs under "Ajouter un PC" (300 pt at least before)
+        UICollectionView *cv = self.collectionView;
+        CGFloat visible = cv.bounds.size.height - cv.adjustedContentInset.top - cv.adjustedContentInset.bottom;
+        emptyHeight = MAX([BureauEmptyCell bureauNeededHeightForWidth:area.width - 2 * side], floor(visible - [BureauTitleCell bureauHeight] - 8));
+    }
     NSCollectionLayoutDimension *height = empty
-        ? [NSCollectionLayoutDimension absoluteDimension:MAX(300, area.height - 160)]
+        ? [NSCollectionLayoutDimension absoluteDimension:emptyHeight]
         : [NSCollectionLayoutDimension estimatedDimension:(title ? 52 : 142)];
     NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:height];
     NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:size];
@@ -3768,6 +3955,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     [bar addSubview:add];
     [cv addSubview:bar];
     _bureauAddBar = bar;
+    _bureauAddButton = add;
     _bureauAddFade = fade;
     _bureauAddBottom = [add.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor constant:-4];
     [NSLayoutConstraint activateConstraints:@[
@@ -3808,6 +3996,16 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     }
     _bureauAddBottom.constant = -(cv.safeAreaInsets.bottom + 4);
     _bureauTopShadeHeight.constant = cv.safeAreaInsets.top;
+    // Room under the last card for the whole bar above the safe area (fade, button, which grows with
+    // the text size) and the gap between two cards: in landscape the list is longer than the screen,
+    // and with 64 pt its last card stopped partly under the bar (0.4.3-alpha and before)
+    CGFloat button = MAX(52, ceil(_bureauAddButton.intrinsicContentSize.height));
+    CGFloat room = 20 + button + 4 + 12;
+    if (fabs(cv.contentInset.bottom - room) > 0.5) {
+        cv.contentInset = UIEdgeInsetsMake(0, 0, room, 0);
+        cv.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0, 0, room - 12, 0);
+        [cv.collectionViewLayout invalidateLayout];
+    }
     // Touches follow the order of the subviews (not zPosition): above any card the list adds
     [cv bringSubviewToFront:_bureauTopShade];
     [cv bringSubviewToFront:_bureauAddBar];
@@ -4017,8 +4215,11 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     if (![state isEqualToString:@"Running"] || host.state == StateUnknown) {
         return [self bureauStoredReach:key];   // not known yet: what it showed last time
     }
-    if (host.state != StateOnline) {
+    if (![self bureauHostShownOnline:host]) {
         return BureauReachUnknown;   // off: nothing can be said
+    }
+    if (host.state != StateOnline) {
+        return [self bureauStoredReach:key];   // answered moments ago: what it showed
     }
     if ([_bureauTailscale[@"forwarding"] boolValue]) {
         return [self bureauHostIsRelayTarget:host strict:NO] ? BureauReachEverywhere : BureauReachOtherPC;
@@ -4039,6 +4240,17 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 
 #pragma mark Moonlight Bureau: cards
 
+// Shown online: it answers, or it answered moments ago and one search failed since
+- (BOOL)bureauHostShownOnline:(TemporaryHost *)host {
+    return host.state == StateOnline || (host.state == StateOffline && BureauRecentlyAlive(BureauHostKey(host)));
+}
+
+// Shown off only once it has really stopped answering, and not while the search starts again
+- (BOOL)bureauHostShownOffline:(TemporaryHost *)host {
+    return host.state == StateOffline && !BureauRecentlyAlive(BureauHostKey(host)) &&
+        CACurrentMediaTime() - BureauFrontSince >= BureauFrontGrace;
+}
+
 // What the card of a PC shows (state, fire, button, wall)
 - (BureauCardModel *)bureauModelForHost:(TemporaryHost *)host {
     NSString *key = BureauHostKey(host);
@@ -4053,7 +4265,8 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     m.name = BureauDisplayName(host);
     BOOL paired = BureauHostIsPaired(host);
     BOOL closing = [self bureauHostIsClosing:host];
-    BOOL waking = !closing && host.state != StateOnline && [self bureauHostIsWaking:host];
+    BOOL online = [self bureauHostShownOnline:host];
+    BOOL waking = !closing && !online && [self bureauHostIsWaking:host];
     BOOL pending = [self bureauHostIsPending:host];
     m.closing = closing;
     m.waking = waking;
@@ -4063,12 +4276,12 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         m.flame = BureauFlameSession;
         m.section = BureauSectionAvailable;
         m.button = BureauCardButtonBusy;
-    } else if (host.state == StateOnline && host.pairState != PairStatePaired) {
+    } else if (online && host.pairState != PairStatePaired) {
         m.status = @"Non appairé";
         m.flame = BureauFlameUnpaired;
         m.section = BureauSectionUnpaired;
         m.button = BureauCardButtonPair;
-    } else if (host.state == StateOnline) {
+    } else if (online) {
         BOOL session = [self bureauSessionOpen:host];
         m.status = session ? @"Session ouverte" : @"En ligne";
         m.statusOn = YES;
@@ -4080,13 +4293,14 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         m.flame = host.state == StateOffline ? BureauFlameOffline : BureauFlameSearching;
         m.section = BureauSectionOffline;
         m.button = pending ? BureauCardButtonWait : BureauCardButtonConnect;
-    } else if (host.state == StateOffline) {
+    } else if ([self bureauHostShownOffline:host]) {
         m.status = @"Hors ligne";
         m.flame = BureauFlameOffline;
         m.section = BureauSectionOffline;
         m.button = (paired && BureauHostCanWake(host)) ? BureauCardButtonWake : BureauCardButtonNone;
     } else {
-        // Being looked for: it stays where it was the last time, so nothing jumps at launch
+        // Being looked for (also while the search starts again after the background): it stays
+        // where it was the last time, so nothing jumps at launch
         m.status = @"Recherche…";
         m.flame = BureauFlameSearching;
         NSString *last = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauSections"][key];
@@ -4106,7 +4320,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         _bureauPendingFetch = NO;
     }
     TemporaryHost *host = _selectedHost;
-    if (![self bureauHostIsPending:host] || host.state != StateOffline) {
+    if (![self bureauHostIsPending:host] || ![self bureauHostShownOffline:host]) {
         return;
     }
     if ([self bureauHostIsWaking:host]) {
@@ -4149,6 +4363,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     NSMutableDictionary *reaches = [[defaults dictionaryForKey:@"MoonlightBureauReach"] mutableCopy] ?: [NSMutableDictionary dictionary];
     BOOL sectionsChanged = NO, reachesChanged = NO;
     for (TemporaryHost *host in hosts) {
+        if (host.state == StateOnline) {
+            BureauNoteAlive(BureauHostKey(host));
+        }
         BureauCardModel *m = [self bureauModelForHost:host];
         if (models[m.key] != nil) {
             continue;
@@ -4540,7 +4757,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     void (^dismissThen)(BureauPanelPage *, void (^)(void)) = ^(BureauPanelPage *page, void (^then)(void)) {
         [page.navigationController dismissViewControllerAnimated:YES completion:then];
     };
-    BOOL online = host.state == StateOnline;
+    BOOL online = [self bureauHostShownOnline:host];
     BOOL paired = host.pairState == PairStatePaired;
     NSMutableArray *visibleApps = [NSMutableArray array];
     for (TemporaryApp *app in [[host.appList allObjects] sortedArrayUsingSelector:@selector(compareName:)]) {
@@ -4958,6 +5175,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
         [MainFrameViewController bureauHideBusy:busy];
         BureauDiagEvent(@"relaunch", @{@"ok": @(answered)});
+        if (answered) {
+            BureauNoteAlive([[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"]);
+        }
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRelaunch" object:nil];
     }];
 }
@@ -5556,6 +5776,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 -(void)handleReturnToForeground
 {
     _background = NO;
+#if !TARGET_OS_TV
+    BureauFrontSince = CACurrentMediaTime();
+#endif
     [self bureauTakeResumeRequest];
     
     [self beginForegroundRefresh];

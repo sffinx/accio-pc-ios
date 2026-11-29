@@ -2384,6 +2384,7 @@ static id BureauSheetBlock(id block) {
 - (void) connectionStarted {
     Log(LOG_I, @"Connection started");
     BureauDiagEvent(@"connected", @{@"ms": @([self bureauSinceStart])});
+    [MainFrameViewController bureauNoteLastHostAlive];
     dispatch_async(dispatch_get_main_queue(), ^{
         // Leave the spinner spinning until it's obscured by
         // the first frame of video.
@@ -4336,6 +4337,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         Log(LOG_I, @"Moonlight Bureau: disconnect, closing the PC session");
         BureauDiagEvent(@"disconnect", nil);
+        [MainFrameViewController bureauNoteLastHostAlive];
         [MainFrameViewController bureauCancelResume];
         // Accio PC: the session goes back into the flame of its PC's row (BureauHearthAnimator)
         [MainFrameViewController bureauExpectLanding];
@@ -4673,6 +4675,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     BOOL toFull = ![DataManager bureauImageIsFullScreen];
     [DataManager bureauSetImageFullScreen:toFull];
     BureauDiagEvent(@"image", @{@"full": @(toFull)});
+    [MainFrameViewController bureauNoteLastHostAlive];
     [MainFrameViewController bureauCancelResume];
     [self returnToMainFrame];
     [MainFrameViewController bureauRestartSessionForNewResolution];
@@ -4684,6 +4687,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // app reconnects to it at once (same path as coming back from the background)
 - (void)bureauReconnect {
     BureauDiagEvent(@"reconnect", nil);
+    [MainFrameViewController bureauNoteLastHostAlive];
     [BureauHearthCover showWithText:@"Reconnexion…" relight:YES];
     [MainFrameViewController bureauRequestResume];
     [self returnToMainFrame];

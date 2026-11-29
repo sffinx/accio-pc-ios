@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.4.4-alpha
+
+- « Mes PC » en paysage : la liste défile jusqu'au bout, la dernière carte n'est plus cachée sous « Ajouter un PC ».
+- Un PC ne s'affiche plus « Hors ligne » juste après une déconnexion, un changement de réglage ou un retour dans l'appli : seulement s'il ne répond vraiment plus.
+- Accès partout : pendant une mise en pause, une réactivation ou une déconnexion du compte, un chargement s'affiche jusqu'à ce que le nouvel état soit confirmé.
+
 ## 0.4.3-alpha
 
 - Diagnostic hors de chez toi : « Même réseau : non testé (autre réseau) ».
