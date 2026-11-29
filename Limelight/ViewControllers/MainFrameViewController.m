@@ -5164,7 +5164,6 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }
     [ts removeObjectForKey:@"authURL"];
     [ts removeObjectForKey:@"account"];
-    [ts removeObjectsForKeys:@[@"log", @"selfIP", @"target", @"lan"]];
     report[@"ts"] = ts;
     NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
     if ([tsState isEqualToString:@"NeedsLogin"]) {
@@ -5185,8 +5184,14 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     for (NSString *a in addresses) {
         [masked addObject:BureauMaskAddress(a)];
     }
+    // The report only goes to the user's own PC, over mutual TLS: keep the addresses the
+    // app learnt (they explain how the PC is reached when "partout" is paused)
+    NSArray *lanKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][host.uuid] : nil;
+    NSString *tailnetKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauTailnetIP"][host.uuid] : nil;
     report[@"host"] = @{@"name": host.name ?: @"", @"paired": @(host.pairState == PairStatePaired), @"state": @(host.state),
-                        @"addr": masked, @"apps": @(host.appList.count)};
+                        @"addr": masked, @"apps": @(host.appList.count),
+                        @"lan": [lanKnown isKindOfClass:[NSArray class]] ? lanKnown : @[],
+                        @"tailnet": [tailnetKnown isKindOfClass:[NSString class]] ? tailnetKnown : @""};
     if (host == nil) {
         BureauAddIssue(issues, @"no_host", @"e", @"Aucun PC enregistré dans l'appli.");
     } else if (host.pairState != PairStatePaired) {

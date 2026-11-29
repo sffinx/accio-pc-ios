@@ -4377,7 +4377,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [self bureauPasteText:text];
 }
 
-// The PC clipboard helper: same address as the stream, port = Sunshine HTTP port - 2
+// The PC clipboard helper (mutual TLS): same address as the stream, port = Sunshine HTTP port - 3
 - (NSString *)bureauHelperAddress:(unsigned short *)port {
     NSString *active = self.streamConfig.host ?: @"";
     *port = (unsigned short)([Utils addressPortStringToPort:active] - 3);

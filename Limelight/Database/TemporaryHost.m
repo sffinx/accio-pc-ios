@@ -79,7 +79,12 @@
     parentHost.name = self.name;
     parentHost.uuid = self.uuid;
     parentHost.serverCodecModeSupport = self.serverCodecModeSupport;
-    parentHost.pairState = [NSNumber numberWithInt:self.pairState];
+    // A PC found by mDNS is polled over HTTP, without the pinned certificate: the PC then always
+    // answers "not paired". Keep the saved pair state in that case; a poll made with the
+    // certificate (HTTPS, then HTTP after a 401) still records a real unpairing.
+    if (self.serverCert != nil || parentHost.serverCert == nil) {
+        parentHost.pairState = [NSNumber numberWithInt:self.pairState];
+    }
 }
 
 - (NSComparisonResult)compareName:(TemporaryHost *)other {
