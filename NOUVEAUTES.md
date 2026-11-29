@@ -2,6 +2,17 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.2.0-alpha
+
+- Écran « Mes PC » refait : une carte par PC, avec un gros bouton pour ce qu'on peut faire maintenant (« Se connecter », « Reprendre », « Réveiller », « Appairer »).
+- Sections « Disponible », « Hors ligne » et « À appairer », masquées quand elles sont vides.
+- Foyer entouré d'un mur de briques : PC accessible seulement sur le même réseau. Toucher le foyer l'explique.
+- Bouton ⋯ ou appui long sur une carte : Renommer…, Dépannage, Retirer ce PC… et, selon le cas, Ouvrir une appli et Déconnecter le PC….
+- « Renommer… » : le nom reste sur cet iPhone.
+- PC pas encore trouvé : « Connexion… », puis la connexion part dès qu'il répond (✕ pour arrêter).
+- « Ajouter un PC » en bas de l'écran.
+- « Accès partout » remplace « Accès à distance » dans les réglages.
+
 ## 0.1.2-alpha
 
 - Menu du bouton rond : « Clavier direct » (chaque touche part tout de suite) et « Rédiger… » (tu écris et corriges sur l'iPhone, puis tu envoies) remplacent « Clavier » et « Écrire… ».

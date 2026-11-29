@@ -198,9 +198,9 @@ static UIVisualEffect *BureauGlassEffect(void) {
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
     NSDictionary *ts = [self bureauTailscale];
     NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
-    NSString *tsText = [ts[@"forwarding"] boolValue] ? @"Actif" :
-        ([tsState isEqualToString:@"NeedsLogin"] ? @"Connexion requise" :
-         ([tsState isEqualToString:@"Running"] ? @"Aucun PC joignable" : @"Démarrage…"));
+    NSString *tsText = [ts[@"forwarding"] boolValue] ? @"Activé" :
+        ([tsState isEqualToString:@"NeedsLogin"] ? @"Désactivé" :
+         ([tsState isEqualToString:@"Running"] ? @"Aucun PC relié" : @"Démarrage…"));
 
     _sections = @[
         @{@"h": @"Image",
@@ -245,9 +245,9 @@ static UIVisualEffect *BureauGlassEffect(void) {
                 @"v": @([[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauQuitOnKill"]),
                 @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:@"MoonlightBureauQuitOnKill"]; })},
           ]},
-        @{@"h": @"Accès à distance",
+        @{@"h": @"Accès partout",
           @"r": @[
-              @{@"t": @"Tailscale", @"k": @"value", @"val": tsText,
+              @{@"t": @"Accès partout", @"k": @"value", @"val": tsText,
                 @"run": BureauCopy(^{ [BureauMainFrame bureauShowTailscale]; })},
           ]},
         @{@"h": @"Dépannage",
@@ -799,107 +799,645 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
 
 @end
 
-@interface MainFrameViewController () <UINavigationControllerDelegate>
+@interface MainFrameViewController () <UINavigationControllerDelegate, UIGestureRecognizerDelegate>
 @end
 
-// Transparent image that keeps the place of the live hearth in a PC row
-static UIImage *BureauRowPlaceholder(void) {
-    static UIImage *image;
+#pragma mark - Accio PC: "Mes PC", one card per PC
+
+static NSString *const BureauSectionTitle = @"titre";
+static NSString *const BureauSectionAvailable = @"dispo";
+static NSString *const BureauSectionOffline = @"horsligne";
+static NSString *const BureauSectionUnpaired = @"apairer";
+static NSString *const BureauSectionEmpty = @"vide";
+static NSString *const BureauItemTitle = @"titre";
+static NSString *const BureauItemEmpty = @"vide";
+// Tag of the hearth of a card: touching it opens its bubble (not the tap that closes bubbles)
+static const NSInteger BureauHearthBoxTag = 7071;
+
+// Where a PC can be reached from. Only paired PCs have one.
+typedef NS_ENUM(NSInteger, BureauReach) {
+    BureauReachUnknown = 0,  // nothing to show: not paired, off, not known yet
+    BureauReachEverywhere,   // through the in-app Tailscale relay too
+    BureauReachOff,          // Tailscale off on this iPhone: same network only
+    BureauReachNotLinked,    // Tailscale on, but this PC is not on it
+    BureauReachOtherPC,      // the relay reaches another PC (one at a time)
+};
+
+static inline BOOL BureauReachIsWalled(BureauReach reach) {
+    return reach == BureauReachOff || reach == BureauReachNotLinked || reach == BureauReachOtherPC;
+}
+
+typedef NS_ENUM(NSInteger, BureauCardButton) {
+    BureauCardButtonNone = 0,
+    BureauCardButtonConnect,   // "Se connecter"
+    BureauCardButtonResume,    // "Reprendre"
+    BureauCardButtonWait,      // "Connexion…" and ✕: the PC has not answered yet
+    BureauCardButtonWake,      // "Réveiller"
+    BureauCardButtonPair,      // "Appairer"
+    BureauCardButtonBusy,      // "Se connecter" greyed while the session closes
+};
+
+// Identity of a PC in the list (its row survives a rename or a new address)
+static NSString *BureauHostKey(TemporaryHost *host) {
+    if (host.uuid.length > 0) {
+        return host.uuid;
+    }
+    return [@"adresse:" stringByAppendingString:host.address ?: host.activeAddress ?: @"?"];
+}
+
+// Name given on this iPhone ("Renommer…"), else the PC's own name
+static NSString *BureauDisplayName(TemporaryHost *host) {
+    NSDictionary *names = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauNames"];
+    id custom = host.uuid.length > 0 ? names[host.uuid] : nil;
+    if ([custom isKindOfClass:[NSString class]] && [custom length] > 0) {
+        return custom;
+    }
+    return host.name.length > 0 ? host.name : @"PC";
+}
+
+static void BureauSetDisplayName(TemporaryHost *host, NSString *name) {
+    if (host.uuid.length == 0) {
+        return;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *names = [[defaults dictionaryForKey:@"MoonlightBureauNames"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSString *clean = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (clean.length == 0 || [clean isEqualToString:host.name]) {
+        [names removeObjectForKey:host.uuid];
+    } else {
+        names[host.uuid] = clean;
+    }
+    [defaults setObject:names forKey:@"MoonlightBureauNames"];
+}
+
+// What a PC card shows; compared as a signature so only what changed is redrawn
+@interface BureauCardModel : NSObject
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, strong) TemporaryHost *host;
+@property (nonatomic, copy) NSString *section;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSString *status;
+@property (nonatomic) BOOL statusOn;
+@property (nonatomic) BureauFlameState flame;
+@property (nonatomic) BOOL closing;
+@property (nonatomic) BOOL waking;
+@property (nonatomic) BureauCardButton button;
+@property (nonatomic) BureauReach reach;
+- (NSString *)signature;
+@end
+
+@implementation BureauCardModel
+- (NSString *)signature {
+    return [NSString stringWithFormat:@"%@|%@|%@|%@|%d|%ld|%d|%d|%ld|%ld", self.key, self.section, self.name, self.status,
+            self.statusOn, (long)self.flame, self.closing, self.waking, (long)self.button, (long)self.reach];
+}
+@end
+
+// The wall around a hearth whose PC is reachable on the same network only: 11 voussoirs with a
+// keystone on top and 3 bricks on each side, resting on a wider floor; joints of constant width.
+// Same space as the hearth (1024, lifted 20); design/mur_briques.py draws the same bricks. Order:
+// left side from the floor up, the arch from left to right, right side down to the floor.
+static NSArray<UIBezierPath *> *BureauWallBricks(void) {
+    static NSArray *bricks;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        image = BureauClearImage(36);
+        const CGFloat cx = 512, cy = 500, ri = 280, ro = 336, joint = 30, soft = 8, floorTop = 762;
+        const NSInteger arcCount = 11, legCount = 3;
+        const CGFloat d = joint / 2;
+        CGPoint (^corner)(CGFloat, CGFloat, CGFloat) = ^CGPoint(CGFloat phi, CGFloat rho, CGFloat side) {
+            CGFloat s = sqrt(rho * rho - d * d);
+            return CGPointMake(cx + s * cos(phi) + side * d * sin(phi), cy - s * sin(phi) + side * d * cos(phi));
+        };
+        CGFloat top = cy + d;
+        CGFloat height = (floorTop - soft / 2 - top - (legCount - 1) * joint) / legCount;
+        NSMutableArray *left = [NSMutableArray array];
+        NSMutableArray *right = [NSMutableArray array];
+        for (NSInteger k = 0; k < legCount; k++) {
+            CGFloat y0 = top + k * (height + joint);
+            // The bottom brick runs under the floor line, drawn over it
+            CGFloat y1 = (k == legCount - 1) ? floorTop + 10 : y0 + height;
+            [left addObject:[UIBezierPath bezierPathWithRect:CGRectMake(cx - ro, y0, ro - ri, y1 - y0)]];
+            [right addObject:[UIBezierPath bezierPathWithRect:CGRectMake(cx + ri, y0, ro - ri, y1 - y0)]];
+        }
+        NSMutableArray *list = [NSMutableArray array];
+        for (NSInteger k = legCount - 1; k >= 0; k--) {
+            [list addObject:left[k]];
+        }
+        CGFloat step = M_PI / arcCount;
+        CGPoint center = CGPointMake(cx, cy);
+        for (NSInteger i = 0; i < arcCount; i++) {
+            CGFloat pa = M_PI - i * step;
+            CGFloat pb = M_PI - (i + 1) * step;
+            CGPoint aIn = corner(pa, ri, 1), aOut = corner(pa, ro, 1);
+            CGPoint bIn = corner(pb, ri, -1), bOut = corner(pb, ro, -1);
+            UIBezierPath *p = [UIBezierPath bezierPath];
+            [p moveToPoint:aIn];
+            [p addLineToPoint:aOut];
+            [p addArcWithCenter:center radius:ro startAngle:atan2(aOut.y - cy, aOut.x - cx) endAngle:atan2(bOut.y - cy, bOut.x - cx) clockwise:YES];
+            [p addLineToPoint:bIn];
+            [p addArcWithCenter:center radius:ri startAngle:atan2(bIn.y - cy, bIn.x - cx) endAngle:atan2(aIn.y - cy, aIn.x - cx) clockwise:NO];
+            [p closePath];
+            [list addObject:p];
+        }
+        for (NSInteger k = 0; k < legCount; k++) {
+            [list addObject:right[k]];
+        }
+        for (UIBezierPath *p in list) {
+            [p applyTransform:CGAffineTransformMakeTranslation(0, BureauHearthShift)];
+        }
+        bricks = [list copy];
     });
-    return image;
+    return bricks;
 }
 
-// A row of the list. A live view (hearth of a PC, globe of the remote access) sits exactly where
-// the row's image is: the row keeps an invisible image of the same size, so iOS lays it out as
-// before, and the live view can light up, go out or breathe. It is inside the content view, so
-// it follows a swipe.
-@interface BureauListCell : UICollectionViewListCell
-@property (nonatomic, copy) NSString *bureauRowID;        // what the cell shows: "pc:<uuid>", "remote", "add"
-@property (nonatomic, copy) NSString *bureauGlyphState;   // last state shown by the globe
-@property (nonatomic, strong) UIView *bureauOverlay;      // live view over the row's image, or nil
-@property (nonatomic, readonly) BureauRowHearthView *bureauHearth;
-@property (nonatomic, readonly) UIImageView *bureauGlyph;
+@interface BureauBrickWallView : UIView
+@property (nonatomic, readonly) BOOL shown;
+- (void)setShown:(BOOL)shown animated:(BOOL)animated;
 @end
 
-@implementation BureauListCell {
-    BureauRowHearthView *_hearthView;
-    UIImageView *_glyphView;
+@implementation BureauBrickWallView {
+    NSMutableArray<CAShapeLayer *> *_bricks;
+    CAShapeLayer *_floor;
+    NSUInteger _generation;
 }
 
-- (BureauRowHearthView *)bureauHearth {
-    if (_hearthView == nil) {
-        _hearthView = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 36, 36)];
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.userInteractionEnabled = NO;
+        self.isAccessibilityElement = NO;
+        self.hidden = YES;
+        _floor = [CAShapeLayer layer];
+        _floor.fillColor = nil;
+        _floor.lineCap = kCALineCapRound;
+        [self.layer addSublayer:_floor];
+        _bricks = [NSMutableArray array];
+        for (NSUInteger i = 0; i < BureauWallBricks().count; i++) {
+            CAShapeLayer *brick = [CAShapeLayer layer];
+            brick.lineJoin = kCALineJoinRound;
+            [self.layer addSublayer:brick];
+            [_bricks addObject:brick];
+        }
+        [self bureauApplyColors];
     }
-    return _hearthView;
+    return self;
 }
 
-- (UIImageView *)bureauGlyph {
-    if (_glyphView == nil) {
-        _glyphView = [[UIImageView alloc] init];
-        _glyphView.contentMode = UIViewContentModeCenter;
-        _glyphView.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular];
-        _glyphView.isAccessibilityElement = NO;
+- (void)bureauApplyColors {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    CGColorRef stone = (dark ? BureauListStoneDark() : BureauListStoneLight()).CGColor;
+    _floor.strokeColor = stone;
+    for (CAShapeLayer *brick in _bricks) {
+        brick.fillColor = stone;
+        brick.strokeColor = stone;
     }
-    return _glyphView;
 }
 
-- (void)setBureauOverlay:(UIView *)overlay {
-    if (_bureauOverlay != overlay) {
-        [_bureauOverlay removeFromSuperview];
-        _bureauOverlay = overlay;
-    }
-    [self setNeedsLayout];
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [self bureauApplyColors];
+    [CATransaction commit];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    UIView *overlay = self.bureauOverlay;
-    if (overlay == nil) {
+    CGFloat side = MIN(self.bounds.size.width, self.bounds.size.height);
+    if (side < 1) {
         return;
     }
-    UIView *content = self.contentView;
-    if (overlay.superview != content) {
-        [overlay removeFromSuperview];
-        [content addSubview:overlay];
-    } else {
-        [content bringSubviewToFront:overlay];
+    CGFloat k = side / 1024.0;
+    CGFloat ox = (self.bounds.size.width - side) / 2;
+    CGFloat oy = (self.bounds.size.height - side) / 2;
+    CGAffineTransform place = CGAffineTransformConcat(CGAffineTransformMakeScale(k, k), CGAffineTransformMakeTranslation(ox, oy));
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    // The floor widens under the wall (same line as the hearth's: thicker when small)
+    UIBezierPath *floor = [UIBezierPath bezierPath];
+    [floor moveToPoint:CGPointMake(176, 790 + BureauHearthShift)];
+    [floor addLineToPoint:CGPointMake(848, 790 + BureauHearthShift)];
+    [floor applyTransform:place];
+    _floor.frame = self.bounds;
+    _floor.path = floor.CGPath;
+    _floor.lineWidth = (side < 60 ? 56 : 40) * k;
+    NSArray<UIBezierPath *> *paths = BureauWallBricks();
+    for (NSUInteger i = 0; i < _bricks.count; i++) {
+        UIBezierPath *p = [paths[i] copy];
+        [p applyTransform:place];
+        CGRect box = CGPathGetBoundingBox(p.CGPath);
+        [p applyTransform:CGAffineTransformMakeTranslation(-box.origin.x, -box.origin.y)];
+        CAShapeLayer *brick = _bricks[i];
+        brick.bounds = CGRectMake(0, 0, box.size.width, box.size.height);
+        brick.position = CGPointMake(CGRectGetMidX(box), CGRectGetMidY(box));
+        brick.path = p.CGPath;
+        // Softens the corners as much as the round ends of the stone line
+        brick.lineWidth = 8 * k;
     }
-    [content layoutIfNeeded];
-    CGRect place = CGRectNull;
-    if ([content isKindOfClass:[UIListContentView class]]) {
-        UILayoutGuide *guide = ((UIListContentView *)content).imageLayoutGuide;
-        if (guide != nil && guide.layoutFrame.size.width > 1) {
-            place = guide.layoutFrame;
-        }
-    }
-    if (CGRectIsNull(place)) {
-        place = CGRectMake(content.layoutMargins.left, CGRectGetMidY(content.bounds) - 18, 36, 36);
-    }
-    CGSize size = overlay == _hearthView ? CGSizeMake(36, 36) : place.size;
-    overlay.bounds = CGRectMake(0, 0, size.width, size.height);
-    overlay.center = CGPointMake(CGRectGetMidX(place), CGRectGetMidY(place));
+    [CATransaction commit];
 }
 
-- (void)setHighlighted:(BOOL)highlighted {
-    [super setHighlighted:highlighted];
-    if (self.bureauOverlay != nil && self.bureauOverlay == _hearthView) {
-        [_hearthView setPressed:highlighted];
+// The bricks are laid one by one around the hearth (0.4 s), or taken away in the reverse order
+- (void)setShown:(BOOL)shown animated:(BOOL)animated {
+    if (shown == _shown && self.hidden == !shown) {
+        return;
+    }
+    _shown = shown;
+    NSUInteger generation = ++_generation;
+    for (CAShapeLayer *brick in _bricks) {
+        [brick removeAnimationForKey:@"pose"];
+    }
+    [_floor removeAnimationForKey:@"pose"];
+    self.alpha = 1;
+    if (!animated || self.window == nil) {
+        self.hidden = !shown;
+        return;
+    }
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        if (shown) {
+            self.alpha = 0;
+            self.hidden = NO;
+        }
+        BureauFade(BureauMotionQuick, ^{
+            self.alpha = shown ? 1 : 0;
+        }, ^(BOOL finished) {
+            if (self->_generation == generation) {
+                self.hidden = !self->_shown;
+                self.alpha = 1;
+            }
+        });
+        return;
+    }
+    self.hidden = NO;
+    CFTimeInterval now = CACurrentMediaTime();
+    CFTimeInterval each = 0.16, total = 0.4;
+    NSUInteger count = _bricks.count;
+    CFTimeInterval gap = (total - each) / MAX(1, (NSInteger)count - 1);
+    CAMediaTimingFunction *curve = [CAMediaTimingFunction functionWithControlPoints:0.4 :0 :0.2 :1];
+    for (NSUInteger i = 0; i < count; i++) {
+        NSUInteger order = shown ? i : count - 1 - i;
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @(shown ? 0 : 1);
+        fade.toValue = @(shown ? 1 : 0);
+        CABasicAnimation *grow = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        grow.fromValue = @(shown ? 0.4 : 1);
+        grow.toValue = @(shown ? 1 : 0.6);
+        CAAnimationGroup *group = [CAAnimationGroup animation];
+        group.animations = @[fade, grow];
+        group.duration = each;
+        group.beginTime = now + order * gap;
+        group.timingFunction = curve;
+        group.fillMode = kCAFillModeBoth;
+        group.removedOnCompletion = NO;
+        [_bricks[i] addAnimation:group forKey:@"pose"];
+    }
+    CABasicAnimation *floorFade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    floorFade.fromValue = @(shown ? 0 : 1);
+    floorFade.toValue = @(shown ? 1 : 0);
+    floorFade.duration = total / 2;
+    floorFade.beginTime = shown ? now : now + total / 2;
+    floorFade.fillMode = kCAFillModeBoth;
+    floorFade.removedOnCompletion = NO;
+    [_floor addAnimation:floorFade forKey:@"pose"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((total + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self->_generation != generation) {
+            return;
+        }
+        self.hidden = !self->_shown;
+        for (CAShapeLayer *brick in self->_bricks) {
+            [brick removeAnimationForKey:@"pose"];
+        }
+        [self->_floor removeAnimationForKey:@"pose"];
+    });
+}
+@end
+
+// Bubble that tells what a hearth means, with an arrow to it; closes on the next touch, after a
+// few seconds, or when the list moves
+@interface BureauTipView : UIView
+@property (nonatomic, copy) void (^onClose)(void);
+- (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail action:(NSString *)action handler:(void (^)(void))handler;
+- (void)showPointingAt:(UIView *)anchor inView:(UIView *)host visible:(CGRect)visible;
+- (void)close;
+@end
+
+@implementation BureauTipView {
+    UIView *_bubble;
+    CAShapeLayer *_arrow;
+    UIStackView *_stack;
+    void (^_handler)(void);
+    BOOL _closing;
+}
+
+static UIColor *BureauTipColor(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            return [UIColor.systemGray4Color resolvedColorWithTraitCollection:traits];
+        }
+        return UIColor.whiteColor;
+    }];
+}
+
+- (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail action:(NSString *)action handler:(void (^)(void))handler {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        _handler = [handler copy];
+        self.layer.shadowColor = UIColor.blackColor.CGColor;
+        self.layer.shadowOpacity = 0.22;
+        self.layer.shadowRadius = 16;
+        self.layer.shadowOffset = CGSizeMake(0, 8);
+        _arrow = [CAShapeLayer layer];
+        [self.layer addSublayer:_arrow];
+        _bubble = [[UIView alloc] init];
+        _bubble.backgroundColor = BureauTipColor();
+        _bubble.layer.cornerRadius = 16;
+        _bubble.layer.cornerCurve = kCACornerCurveContinuous;
+        [self addSubview:_bubble];
+        _stack = [[UIStackView alloc] init];
+        _stack.axis = UILayoutConstraintAxisVertical;
+        _stack.alignment = UIStackViewAlignmentLeading;
+        _stack.spacing = 2;
+        [_bubble addSubview:_stack];
+        UILabel *titleLabel = [[UILabel alloc] init];
+        titleLabel.text = title;
+        titleLabel.numberOfLines = 0;
+        titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]];
+        titleLabel.adjustsFontForContentSizeCategory = YES;
+        titleLabel.textColor = UIColor.labelColor;
+        [_stack addArrangedSubview:titleLabel];
+        if (detail.length > 0) {
+            UILabel *detailLabel = [[UILabel alloc] init];
+            detailLabel.text = detail;
+            detailLabel.numberOfLines = 0;
+            detailLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+            detailLabel.adjustsFontForContentSizeCategory = YES;
+            detailLabel.textColor = UIColor.secondaryLabelColor;
+            [_stack addArrangedSubview:detailLabel];
+        }
+        if (action.length > 0) {
+            UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
+            c.title = action;
+            c.baseForegroundColor = BureauAccent();
+            c.contentInsets = NSDirectionalEdgeInsetsMake(10, 0, 10, 0);
+            c.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
+                NSMutableDictionary *attributes = [incoming mutableCopy];
+                attributes[NSFontAttributeName] = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]];
+                return attributes;
+            };
+            UIButton *button = [UIButton buttonWithConfiguration:c primaryAction:nil];
+            [button addTarget:self action:@selector(bureauAction) forControlEvents:UIControlEventTouchUpInside];
+            [_stack setCustomSpacing:0 afterView:_stack.arrangedSubviews.lastObject];
+            [_stack addArrangedSubview:button];
+            [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+        }
+        self.accessibilityViewIsModal = NO;
+    }
+    return self;
+}
+
+- (void)bureauAction {
+    void (^handler)(void) = _handler;
+    [self close];
+    if (handler != nil) {
+        handler();
+    }
+}
+
+- (void)showPointingAt:(UIView *)anchor inView:(UIView *)host visible:(CGRect)visible {
+    const CGFloat arrowWidth = 16, arrowHeight = 8, padH = 14, padV = 12, margin = 16;
+    CGFloat maxWidth = MIN(300, visible.size.width - 2 * margin);
+    for (UIView *view in _stack.arrangedSubviews) {
+        if ([view isKindOfClass:[UILabel class]]) {
+            ((UILabel *)view).preferredMaxLayoutWidth = maxWidth - 2 * padH;
+        }
+    }
+    CGSize content = [_stack systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+    CGFloat width = MIN(maxWidth, ceil(content.width) + 2 * padH);
+    CGFloat height = ceil(content.height) + 2 * padV;
+    CGRect spot = [anchor convertRect:anchor.bounds toView:host];
+    BOOL below = CGRectGetMaxY(spot) + arrowHeight + height + 4 <= CGRectGetMaxY(visible);
+    CGFloat x = CGRectGetMidX(spot) - 34;
+    x = MAX(CGRectGetMinX(visible) + margin, MIN(x, CGRectGetMaxX(visible) - margin - width));
+    CGFloat y = below ? CGRectGetMaxY(spot) + 2 : CGRectGetMinY(spot) - 2 - arrowHeight - height;
+    self.frame = CGRectMake(x, y, width, height + arrowHeight);
+    _bubble.frame = CGRectMake(0, below ? arrowHeight : 0, width, height);
+    _stack.frame = CGRectMake(padH, padV, width - 2 * padH, height - 2 * padV);
+    CGFloat ax = MAX(18, MIN(CGRectGetMidX(spot) - x, width - 18));
+    UIBezierPath *arrow = [UIBezierPath bezierPath];
+    if (below) {
+        [arrow moveToPoint:CGPointMake(ax - arrowWidth / 2, arrowHeight + 0.5)];
+        [arrow addLineToPoint:CGPointMake(ax, 0)];
+        [arrow addLineToPoint:CGPointMake(ax + arrowWidth / 2, arrowHeight + 0.5)];
+    } else {
+        [arrow moveToPoint:CGPointMake(ax - arrowWidth / 2, height - 0.5)];
+        [arrow addLineToPoint:CGPointMake(ax, height + arrowHeight)];
+        [arrow addLineToPoint:CGPointMake(ax + arrowWidth / 2, height - 0.5)];
+    }
+    [arrow closePath];
+    _arrow.path = arrow.CGPath;
+    _arrow.fillColor = [BureauTipColor() resolvedColorWithTraitCollection:host.traitCollection].CGColor;
+    // Grows from its arrow
+    self.layer.anchorPoint = CGPointMake(ax / width, below ? 0 : 1);
+    self.layer.position = CGPointMake(x + ax, below ? y : y + height + arrowHeight);
+    self.layer.zPosition = 60;
+    [host addSubview:self];
+    self.alpha = 0;
+    self.transform = CGAffineTransformMakeScale(0.9, 0.9);
+    BureauSpring(0.3, ^{
+        self.alpha = 1;
+        self.transform = CGAffineTransformIdentity;
+    }, nil);
+    NSMutableArray *spoken = [NSMutableArray array];
+    for (UIView *view in _stack.arrangedSubviews) {
+        if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length > 0) {
+            [spoken addObject:((UILabel *)view).text];
+        }
+    }
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, [spoken componentsJoinedByString:@". "]);
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    _arrow.fillColor = [BureauTipColor() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+}
+
+- (void)close {
+    if (_closing) {
+        return;
+    }
+    _closing = YES;
+    void (^onClose)(void) = self.onClose;
+    self.onClose = nil;
+    BureauFade(0.15, ^{
+        self.alpha = 0;
+        self.transform = CGAffineTransformMakeScale(0.95, 0.95);
+    }, ^(BOOL finished) {
+        [self removeFromSuperview];
+    });
+    if (onClose != nil) {
+        onClose();
+    }
+}
+@end
+
+// Card of a PC: its live hearth (and the wall when it is reachable on the same network only),
+// its name and state, the ⋯ button, and one big button for what can be done now
+@interface BureauPCCardCell : UICollectionViewCell
+@property (nonatomic, copy) NSString *bureauKey;
+@property (nonatomic, copy) NSString *bureauSignature;
+@property (nonatomic, readonly) BureauRowHearthView *bureauHearth;
+@property (nonatomic, readonly) BureauBrickWallView *bureauWall;
+@property (nonatomic, readonly) UIView *bureauHearthBox;
+@property (nonatomic, readonly) UILabel *bureauName;
+@property (nonatomic, readonly) UILabel *bureauStatus;
+@property (nonatomic, readonly) UIButton *bureauMore;
+@property (nonatomic, readonly) UIButton *bureauMain;
+@property (nonatomic, readonly) UIButton *bureauCancel;
+@property (nonatomic, readonly) UIStackView *bureauButtons;
+@property (nonatomic, copy) void (^onMain)(void);
+@property (nonatomic, copy) void (^onCancel)(void);
+@property (nonatomic, copy) void (^onMore)(void);
+@property (nonatomic, copy) void (^onHearth)(void);
+@property (nonatomic, copy) void (^onLongPress)(void);
+@end
+
+@implementation BureauPCCardCell
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        UIView *content = self.contentView;
+        content.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+        content.layer.cornerRadius = 26;
+        content.layer.cornerCurve = kCACornerCurveContinuous;
+
+        _bureauHearthBox = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+        _bureauHearthBox.translatesAutoresizingMaskIntoConstraints = NO;
+        _bureauWall = [[BureauBrickWallView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+        _bureauWall.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _bureauHearth = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+        _bureauHearth.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _bureauHearth.userInteractionEnabled = NO;
+        [_bureauHearthBox addSubview:_bureauWall];
+        [_bureauHearthBox addSubview:_bureauHearth];
+        _bureauHearthBox.tag = BureauHearthBoxTag;
+        _bureauHearthBox.isAccessibilityElement = YES;
+        _bureauHearthBox.accessibilityTraits = UIAccessibilityTraitButton;
+        [_bureauHearthBox addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bureauHearthTapped)]];
+
+        _bureauName = [[UILabel alloc] init];
+        _bureauName.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        _bureauName.adjustsFontForContentSizeCategory = YES;
+        _bureauName.numberOfLines = 2;
+        _bureauName.textColor = UIColor.labelColor;
+        _bureauName.isAccessibilityElement = NO;
+        _bureauStatus = [[UILabel alloc] init];
+        _bureauStatus.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        _bureauStatus.adjustsFontForContentSizeCategory = YES;
+        _bureauStatus.numberOfLines = 2;
+        _bureauStatus.isAccessibilityElement = NO;
+        UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[_bureauName, _bureauStatus]];
+        labels.axis = UILayoutConstraintAxisVertical;
+        labels.spacing = 1;
+
+        _bureauMore = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_bureauMore setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+        _bureauMore.tintColor = UIColor.secondaryLabelColor;
+        [_bureauMore addTarget:self action:@selector(bureauMoreTapped) forControlEvents:UIControlEventTouchUpInside];
+
+        UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[_bureauHearthBox, labels, _bureauMore]];
+        top.axis = UILayoutConstraintAxisHorizontal;
+        top.alignment = UIStackViewAlignmentCenter;
+        top.spacing = 12;
+
+        _bureauMain = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_bureauMain addTarget:self action:@selector(bureauMainTapped) forControlEvents:UIControlEventTouchUpInside];
+        _bureauCancel = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIButtonConfiguration *cancel = [UIButtonConfiguration grayButtonConfiguration];
+        cancel.image = [UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightBold]];
+        cancel.baseForegroundColor = UIColor.labelColor;
+        cancel.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+        cancel.background.cornerRadius = 12;
+        _bureauCancel.configuration = cancel;
+        _bureauCancel.accessibilityLabel = @"Annuler la connexion";
+        [_bureauCancel addTarget:self action:@selector(bureauCancelTapped) forControlEvents:UIControlEventTouchUpInside];
+        _bureauButtons = [[UIStackView alloc] initWithArrangedSubviews:@[_bureauMain, _bureauCancel]];
+        _bureauButtons.axis = UILayoutConstraintAxisHorizontal;
+        _bureauButtons.spacing = 8;
+
+        UIStackView *outer = [[UIStackView alloc] initWithArrangedSubviews:@[top, _bureauButtons]];
+        outer.axis = UILayoutConstraintAxisVertical;
+        outer.spacing = 14;
+        outer.translatesAutoresizingMaskIntoConstraints = NO;
+        [content addSubview:outer];
+
+        NSLayoutConstraint *bottom = [outer.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-14];
+        bottom.priority = UILayoutPriorityRequired - 1;
+        [NSLayoutConstraint activateConstraints:@[
+            [outer.topAnchor constraintEqualToAnchor:content.topAnchor constant:14],
+            [outer.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
+            [outer.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-14],
+            bottom,
+            [_bureauHearthBox.widthAnchor constraintEqualToConstant:44],
+            [_bureauHearthBox.heightAnchor constraintEqualToConstant:44],
+            [_bureauMore.widthAnchor constraintEqualToConstant:44],
+            [_bureauMore.heightAnchor constraintEqualToConstant:44],
+            [_bureauMain.heightAnchor constraintGreaterThanOrEqualToConstant:50],
+            [_bureauCancel.widthAnchor constraintEqualToConstant:50],
+            [_bureauCancel.heightAnchor constraintEqualToAnchor:_bureauMain.heightAnchor],
+        ]];
+        [labels setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [_bureauMore setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+        UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(bureauPressed:)];
+        press.minimumPressDuration = 0.45;
+        [content addGestureRecognizer:press];
+    }
+    return self;
+}
+
+- (void)bureauHearthTapped {
+    if (self.onHearth != nil) {
+        self.onHearth();
+    }
+}
+
+- (void)bureauMoreTapped {
+    if (self.onMore != nil) {
+        self.onMore();
+    }
+}
+
+- (void)bureauMainTapped {
+    if (self.onMain != nil) {
+        self.onMain();
+    }
+}
+
+- (void)bureauCancelTapped {
+    if (self.onCancel != nil) {
+        self.onCancel();
+    }
+}
+
+- (void)bureauPressed:(UILongPressGestureRecognizer *)press {
+    if (press.state == UIGestureRecognizerStateBegan && self.onLongPress != nil) {
+        self.onLongPress();
     }
 }
 
 - (void)prepareForReuse {
     [super prepareForReuse];
-    _hearthView.alpha = 1;
-    _hearthView.hidden = NO;
-    [_hearthView setPressed:NO];
+    _bureauHearth.alpha = 1;
+    _bureauHearth.hidden = NO;
+    [_bureauHearth setPressed:NO];
+    [_bureauWall setShown:NO animated:NO];
+    self.bureauSignature = nil;
 }
 @end
 
-// Empty list: a large hearth whose ember glows very slowly, above the "Ajouter un PC" row
-@interface BureauEmptyCell : UICollectionViewListCell
+// No PC at all: a large hearth whose ember glows very slowly
+@interface BureauEmptyCell : UICollectionViewCell
 @end
 
 @implementation BureauEmptyCell
@@ -910,83 +1448,249 @@ static UIImage *BureauRowPlaceholder(void) {
         BureauRowHearthView *hearth = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 108, 108)];
         hearth.translatesAutoresizingMaskIntoConstraints = NO;
         hearth.dormant = YES;
-        [self.contentView addSubview:hearth];
-        NSLayoutConstraint *height = [self.contentView.heightAnchor constraintEqualToConstant:156];
-        height.priority = UILayoutPriorityRequired - 1;
+        UILabel *title = [[UILabel alloc] init];
+        title.text = @"Aucun PC";
+        title.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[UIFont systemFontOfSize:22 weight:UIFontWeightSemibold]];
+        title.adjustsFontForContentSizeCategory = YES;
+        title.textAlignment = NSTextAlignmentCenter;
+        UILabel *detail = [[UILabel alloc] init];
+        detail.text = @"Les PC du même réseau qui ont Sunshine apparaissent ici.";
+        detail.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        detail.adjustsFontForContentSizeCategory = YES;
+        detail.textColor = UIColor.secondaryLabelColor;
+        detail.textAlignment = NSTextAlignmentCenter;
+        detail.numberOfLines = 0;
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[hearth, title, detail]];
+        stack.axis = UILayoutConstraintAxisVertical;
+        stack.alignment = UIStackViewAlignmentCenter;
+        stack.spacing = 10;
+        [stack setCustomSpacing:16 afterView:hearth];
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:stack];
         [NSLayoutConstraint activateConstraints:@[
-            height,
-            [hearth.centerXAnchor constraintEqualToAnchor:self.contentView.centerXAnchor],
-            [hearth.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
             [hearth.widthAnchor constraintEqualToConstant:108],
             [hearth.heightAnchor constraintEqualToConstant:108],
+            [stack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor constant:-20],
+            [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.leadingAnchor constant:20],
+            [stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.trailingAnchor constant:-20],
+            [stack.centerXAnchor constraintEqualToAnchor:self.contentView.centerXAnchor],
+            [detail.widthAnchor constraintLessThanOrEqualToConstant:320],
         ]];
         self.isAccessibilityElement = YES;
-        self.accessibilityLabel = @"Aucun PC";
+        self.accessibilityLabel = @"Aucun PC. Les PC du même réseau qui ont Sunshine apparaissent ici.";
         self.accessibilityTraits = UIAccessibilityTraitStaticText;
     }
     return self;
 }
 @end
 
-// Long press on a PC: a preview of its hearth (alive when the PC is on), its name and state;
-// touching the preview opens the PC
-@interface BureauHostPreviewController : UIViewController
-- (instancetype)initWithName:(NSString *)name status:(NSString *)status flame:(BureauFlameState)flame;
+// Top of the screen: the large title and the gear, on one line
+@interface BureauTitleCell : UICollectionViewCell
+@property (nonatomic, readonly) UIButton *bureauGear;
 @end
 
-@implementation BureauHostPreviewController {
-    NSString *_name;
-    NSString *_status;
-    BureauFlameState _flame;
-}
+@implementation BureauTitleCell
 
-- (instancetype)initWithName:(NSString *)name status:(NSString *)status flame:(BureauFlameState)flame {
-    self = [super initWithNibName:nil bundle:nil];
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
     if (self) {
-        _name = [name copy];
-        _status = [status copy];
-        _flame = flame;
-        self.preferredContentSize = CGSizeMake(280, 236);
+        UILabel *title = [[UILabel alloc] init];
+        title.text = @"Mes PC";
+        title.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleLargeTitle] scaledFontForFont:[UIFont systemFontOfSize:34 weight:UIFontWeightBold]];
+        title.adjustsFontForContentSizeCategory = YES;
+        title.accessibilityTraits = UIAccessibilityTraitHeader;
+        title.translatesAutoresizingMaskIntoConstraints = NO;
+        UIButtonConfiguration *c = nil;
+        if (@available(iOS 26.0, *)) {
+            c = [UIButtonConfiguration glassButtonConfiguration];
+        }
+        if (c == nil) {
+            c = [UIButtonConfiguration grayButtonConfiguration];
+        }
+        c.image = [UIImage systemImageNamed:@"gearshape" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium]];
+        c.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        c.baseForegroundColor = UIColor.labelColor;
+        c.contentInsets = NSDirectionalEdgeInsetsZero;
+        _bureauGear = [UIButton buttonWithConfiguration:c primaryAction:nil];
+        _bureauGear.accessibilityLabel = @"Réglages";
+        _bureauGear.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:title];
+        [self.contentView addSubview:_bureauGear];
+        NSLayoutConstraint *bottom = [title.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-2];
+        bottom.priority = UILayoutPriorityRequired - 1;
+        [NSLayoutConstraint activateConstraints:@[
+            [title.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:6],
+            [title.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
+            [title.trailingAnchor constraintLessThanOrEqualToAnchor:_bureauGear.leadingAnchor constant:-12],
+            bottom,
+            [_bureauGear.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
+            [_bureauGear.centerYAnchor constraintEqualToAnchor:title.centerYAnchor],
+            [_bureauGear.widthAnchor constraintEqualToConstant:44],
+            [_bureauGear.heightAnchor constraintEqualToConstant:44],
+        ]];
+    }
+    return self;
+}
+@end
+
+// Title of a section ("Disponible", "Hors ligne", "À appairer"), small capitals like iOS lists
+@interface BureauSectionHeaderView : UICollectionReusableView
+@property (nonatomic, readonly) UILabel *bureauLabel;
+- (void)bureauSetTitle:(NSString *)title;
+@end
+
+@implementation BureauSectionHeaderView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _bureauLabel = [[UILabel alloc] init];
+        _bureauLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];
+        _bureauLabel.adjustsFontForContentSizeCategory = YES;
+        _bureauLabel.textColor = UIColor.secondaryLabelColor;
+        _bureauLabel.accessibilityTraits = UIAccessibilityTraitHeader;
+        _bureauLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:_bureauLabel];
+        NSLayoutConstraint *bottom = [_bureauLabel.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-7];
+        bottom.priority = UILayoutPriorityRequired - 1;
+        [NSLayoutConstraint activateConstraints:@[
+            [_bureauLabel.topAnchor constraintEqualToAnchor:self.topAnchor constant:22],
+            [_bureauLabel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16],
+            [_bureauLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-16],
+            bottom,
+        ]];
     }
     return self;
 }
 
+- (void)bureauSetTitle:(NSString *)title {
+    NSString *upper = [title uppercaseStringWithLocale:[NSLocale localeWithLocaleIdentifier:@"fr_FR"]];
+    self.bureauLabel.attributedText = [[NSAttributedString alloc] initWithString:upper attributes:@{NSKernAttributeName: @0.4}];
+    self.bureauLabel.accessibilityLabel = title;
+}
+@end
+
+// Sheet of the ⋯ button (and of a long press on a card): a page of grouped rows. The first page
+// starts with the PC (hearth, name, state); the others ("Dépannage", "Ouvrir une appli") have a bar.
+@interface BureauPanelPage : UITableViewController
+@property (nonatomic, strong) UIView *bureauHeader;
+@property (nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *bureauRows;
+@property (nonatomic, readonly) CGFloat bureauFitHeight;
+@end
+
+@implementation BureauPanelPage {
+    CGFloat _fitHeight;
+}
+
+- (instancetype)init {
+    return [super initWithStyle:UITableViewStyleInsetGrouped];
+}
+
+- (CGFloat)bureauFitHeight {
+    return _fitHeight;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = BureauHearth();
-    BureauHearthView *hearth = [[BureauHearthView alloc] initWithFrame:CGRectZero];
-    hearth.translatesAutoresizingMaskIntoConstraints = NO;
-    UILabel *name = [[UILabel alloc] init];
-    name.translatesAutoresizingMaskIntoConstraints = NO;
-    name.text = _name;
-    name.textColor = UIColor.whiteColor;
-    name.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
-    name.textAlignment = NSTextAlignmentCenter;
-    UILabel *status = [[UILabel alloc] init];
-    status.translatesAutoresizingMaskIntoConstraints = NO;
-    status.text = _status;
-    status.textColor = [UIColor colorWithWhite:1 alpha:0.6];
-    status.font = [UIFont systemFontOfSize:15];
-    status.textAlignment = NSTextAlignmentCenter;
-    [self.view addSubview:hearth];
-    [self.view addSubview:name];
-    [self.view addSubview:status];
-    [NSLayoutConstraint activateConstraints:@[
-        [hearth.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [hearth.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:22],
-        [hearth.widthAnchor constraintEqualToConstant:112],
-        [hearth.heightAnchor constraintEqualToConstant:112],
-        [name.topAnchor constraintEqualToAnchor:hearth.bottomAnchor constant:12],
-        [name.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
-        [name.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
-        [status.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:4],
-        [status.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
-        [status.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
-    ]];
-    if (_flame == BureauFlameOnline || _flame == BureauFlameSession) {
-        [hearth bureauStartFlicker];
-    } else {
-        [hearth bureauSetBanked];
+    self.tableView.sectionHeaderHeight = 6;
+    self.tableView.sectionFooterHeight = 6;
+    if (@available(iOS 15.0, *)) {
+        self.tableView.sectionHeaderTopPadding = 0;
+    }
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 52;
+    [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"Row"];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.navigationController setNavigationBarHidden:(self.bureauHeader != nil) animated:animated];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (self.bureauHeader == nil) {
+        return;
+    }
+    // The PC above the rows, as wide as the table (its text follows the text size)
+    CGFloat width = self.tableView.bounds.size.width;
+    if (width > 1 && (self.tableView.tableHeaderView != self.bureauHeader || fabs(self.bureauHeader.frame.size.width - width) > 0.5)) {
+        CGSize size = [self.bureauHeader systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
+                                       withHorizontalFittingPriority:UILayoutPriorityRequired
+                                             verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        self.bureauHeader.frame = CGRectMake(0, 0, width, MAX(76, ceil(size.height)));
+        self.tableView.tableHeaderView = self.bureauHeader;
+    }
+    // The sheet takes the height of the first page
+    CGFloat height = ceil(self.tableView.contentSize.height + 12);
+    if (fabs(height - _fitHeight) > 1) {
+        _fitHeight = height;
+        if (@available(iOS 16.0, *)) {
+            UISheetPresentationController *sheet = self.navigationController.sheetPresentationController;
+            [sheet animateChanges:^{
+                [sheet invalidateDetents];
+            }];
+        }
+    }
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return self.bureauRows.count;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.bureauRows[section].count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *row = self.bureauRows[indexPath.section][indexPath.row];
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"Row" forIndexPath:indexPath];
+    UIListContentConfiguration *c = [cell defaultContentConfiguration];
+    c.text = row[@"t"];
+    BOOL red = [row[@"red"] boolValue];
+    if (row[@"i"] != nil) {
+        c.image = [UIImage systemImageNamed:row[@"i"]];
+        c.imageProperties.tintColor = red ? UIColor.systemRedColor : UIColor.labelColor;
+    }
+    if (red) {
+        c.textProperties.color = UIColor.systemRedColor;
+    }
+    if ([row[@"center"] boolValue]) {
+        c.textProperties.alignment = UIListContentTextAlignmentCenter;
+        c.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    }
+    c.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(14, c.directionalLayoutMargins.leading, 14, c.directionalLayoutMargins.trailing);
+    cell.contentConfiguration = c;
+    cell.accessoryType = [row[@"chevron"] boolValue] ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+    cell.accessoryView = nil;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    BOOL (^isOn)(void) = row[@"on"];
+    if (isOn != nil) {
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.on = isOn();
+        toggle.onTintColor = BureauAccent();
+        toggle.tag = indexPath.section * 1000 + indexPath.row;
+        [toggle addTarget:self action:@selector(bureauToggled:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
+    return cell;
+}
+
+- (void)bureauToggled:(UISwitch *)toggle {
+    NSDictionary *row = self.bureauRows[toggle.tag / 1000][toggle.tag % 1000];
+    void (^set)(BOOL) = row[@"set"];
+    if (set != nil) {
+        set(toggle.on);
+    }
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *row = self.bureauRows[indexPath.section][indexPath.row];
+    void (^run)(BureauPanelPage *) = row[@"run"];
+    if (run != nil) {
+        run(self);
     }
 }
 @end
@@ -1020,10 +1724,25 @@ static UIImage *BureauRowPlaceholder(void) {
     BOOL _bureauTailscaleWasForwarding;
     NSMutableDictionary<NSString*, NSString*>* _bureauRowSignatures; // what each visible row shows
     NSString* _bureauSessionHostUUID;   // PC of the open session: its row takes the screen back
-    NSDictionary<NSString *, NSArray *> *_bureauHeldRows; // other PCs' rows, held while a session closes
+    NSDictionary<NSString *, BureauCardModel *> *_bureauHeldRows; // other PCs' cards, held while a session closes
     NSMutableSet<NSString *> *_bureauQuietRows;            // rows let go: their change shows quietly
     NSUInteger _bureauHoldGeneration;
     NSMutableDictionary<NSString*, NSDate*>* _bureauWakeUntil; // PCs being woken up, until when
+    UICollectionViewDiffableDataSource<NSString *, NSString *> *_bureauDataSource; // "Mes PC": sections and cards
+    NSDictionary<NSString *, BureauCardModel *> *_bureauModels; // what each card shows, by PC
+    NSArray<NSString *> *_bureauSectionIds;   // sections shown, in order
+    NSUInteger _bureauAvailableCount;          // "Disponible" or "Disponibles"
+    BOOL _bureauPendingFetch;                  // the wait for a PC has started its search
+    CFTimeInterval _bureauTsRunningSince;      // Tailscale up since (the PC may not be found yet)
+    UIView *_bureauAddBar;
+    BureauGradientView *_bureauAddFade;
+    NSLayoutConstraint *_bureauAddBottom;
+    UIVisualEffectView *_bureauTopShade;
+    NSLayoutConstraint *_bureauTopShadeHeight;
+    BureauTipView *_bureauTip;                 // bubble of a hearth, if open
+    NSString *_bureauTipKey;
+    UITapGestureRecognizer *_bureauTipTap;
+    BOOL _bureauTipScheduled;
 #endif
 #if !TARGET_OS_TV
     CAGradientLayer* _bureauBackground;
@@ -1039,10 +1758,15 @@ static NSMutableSet* hostList;
     // Needs to be synchronous to ensure the alert is shown before any potential
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
-        self->_pairAlert = [UIAlertController alertControllerWithTitle:@"Appairage"
-                                                               message:[NSString stringWithFormat:@"Code à saisir sur le PC : %@\n\nAvec Sunshine : dans son interface web (page PIN), ou par l'agent sur le PC.", PIN]
+#if !TARGET_OS_TV
+        NSString *pairTitle = self->_selectedHost != nil ? [NSString stringWithFormat:@"Appairer %@", BureauDisplayName(self->_selectedHost)] : @"Appairer";
+#else
+        NSString *pairTitle = @"Appairer";
+#endif
+        self->_pairAlert = [UIAlertController alertControllerWithTitle:pairTitle
+                                                               message:[NSString stringWithFormat:@"Sur le PC, saisis ce code dans Sunshine : %@", PIN]
                                                         preferredStyle:UIAlertControllerStyleAlert];
-        [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
+        [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:^(UIAlertAction* action) {
             self->_pairAlert = nil;
             [self->_discMan startDiscovery];
             [self hideLoadingFrame: ^{
@@ -2228,6 +2952,9 @@ static NSMutableSet* hostList;
         ![ts[@"target"] isEqual:_bureauTailscale[@"target"]]) {
         BureauDiagEvent(@"ts", @{@"s": ts[@"state"] ?: @"", @"f": ts[@"forwarding"] ?: @NO, @"pc": ts[@"targetName"] ?: @""});
     }
+    if ([ts[@"state"] isEqual:@"Running"] && ![_bureauTailscale[@"state"] isEqual:@"Running"]) {
+        _bureauTsRunningSince = CACurrentMediaTime();
+    }
     _bureauTailscale = ts;
     [self bureauReloadList];
     BOOL forwarding = [ts[@"forwarding"] boolValue];
@@ -2327,13 +3054,12 @@ static NSMutableSet* hostList;
     });
 }
 
-// Remote access window, written for anyone: what it does, what to do on the phone and on the
-// PC, who is connected, and how to sign out.
+// "Accès partout" window (settings, first launch): where the PCs can be reached from, the account,
+// and turning it on or off. Tailscale is named only where the person has to deal with it.
 - (void)bureauShowTailscale {
     NSDictionary *ts = _bureauTailscale ?: @{};
-    NSString *state = ts[@"state"] ?: @"";
-    NSString *account = ts[@"account"] ?: @"";
-    NSString *pcName = ts[@"targetName"] ?: @"";
+    NSString *state = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
+    NSString *account = [ts[@"account"] isKindOfClass:[NSString class]] ? ts[@"account"] : @"";
     BOOL connected = [state isEqualToString:@"Running"];
     BOOL ready = [ts[@"forwarding"] boolValue];
     [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauRemoteAsked"];
@@ -2341,27 +3067,29 @@ static NSMutableSet* hostList;
     NSString *title;
     NSString *message;
     if (ready) {
-        title = @"Accès à distance activé";
-        message = [NSString stringWithFormat:@"PC : %@\nCompte : %@", pcName, account];
+        title = @"Accessible partout";
+        message = [NSString stringWithFormat:@"PC : %@\nCompte : %@", [self bureauRelayPCName], account];
     } else if (connected) {
-        title = @"Accès à distance";
-        message = [NSString stringWithFormat:@"Aucun PC joignable avec le compte %@.\nSur le PC : allumé, Tailscale connecté au même compte, Sunshine lancé.", account];
+        title = @"Aucun PC relié";
+        message = [NSString stringWithFormat:@"Sur le PC, connecte Tailscale au compte %@.", account];
     } else if ([state isEqualToString:@"NeedsLogin"]) {
-        title = @"Accès à distance";
-        message = @"Utilise le même compte Tailscale que sur le PC (tailscale.com/download).";
+        title = @"Accès partout désactivé";
+        message = @"Tes PC ne sont accessibles que sur le même réseau.";
     } else {
-        title = @"Accès à distance";
-        message = @"Démarrage en cours…";
+        title = @"Accès partout";
+        message = @"Démarrage…";
     }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     if ([state isEqualToString:@"NeedsLogin"]) {
-        [alert addAction:[UIAlertAction actionWithTitle:@"Se connecter" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        UIAlertAction *on = [UIAlertAction actionWithTitle:@"Activer partout" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self bureauOpenFreshTailscaleLogin];
-        }]];
+        }];
+        [alert addAction:on];
         [alert addAction:[UIAlertAction actionWithTitle:@"Plus tard" style:UIAlertActionStyleCancel handler:nil]];
+        alert.preferredAction = on;
     } else {
         if (connected) {
-            [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [alert addAction:[UIAlertAction actionWithTitle:@"Couper l'accès partout" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
                 [self bureauConfirmTailscaleLogout];
             }]];
         }
@@ -2371,11 +3099,11 @@ static NSMutableSet* hostList;
 }
 
 - (void)bureauConfirmTailscaleLogout {
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Se déconnecter ?"
-                                                                    message:@"Tu ne pourras plus joindre ton PC hors de chez toi tant que tu ne te reconnectes pas."
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Couper l'accès partout ?"
+                                                                    message:@"Tes PC ne seront accessibles que sur le même réseau."
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
-    [confirm addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Couper" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             MBTailscaleLogout();
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -2752,78 +3480,267 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 
 #pragma mark Moonlight Bureau: native PC list
 
-// The main screen is an iOS list (inset grouped, like Settings): one row per PC with its state,
-// one row to add a PC, one row for remote access. iOS lays it out (rotation, safe areas, text
-// size): no hand-placed cards any more, so nothing can overlap or leave the screen.
+// "Mes PC": the title with the gear, then one card per PC in sections ("Disponible(s)",
+// "Hors ligne", "À appairer", each hidden when empty) and "Ajouter un PC" at the bottom, within
+// reach of the thumb. Each card has one big button for what can be done now; the rest is behind
+// ⋯ (or a long press). A diffable data source moves the cards between sections; a card whose
+// content changes is redrawn in place, so its live hearth shows the change.
 - (void)bureauSetupList {
-    UICollectionLayoutListConfiguration *config = [[UICollectionLayoutListConfiguration alloc] initWithAppearance:UICollectionLayoutListAppearanceInsetGrouped];
-    config.footerMode = UICollectionLayoutListFooterModeNone;
+    UICollectionView *cv = self.collectionView;
     __weak typeof(self) weakSelf = self;
-    config.trailingSwipeActionsConfigurationProvider = ^UISwipeActionsConfiguration *(NSIndexPath *indexPath) {
-        return [weakSelf bureauSwipeActionsAt:indexPath];
+    cv.collectionViewLayout = [[UICollectionViewCompositionalLayout alloc] initWithSectionProvider:^NSCollectionLayoutSection *(NSInteger index, id<NSCollectionLayoutEnvironment> environment) {
+        return [weakSelf bureauLayoutSection:index environment:environment];
+    }];
+    [cv registerClass:[BureauPCCardCell class] forCellWithReuseIdentifier:@"BureauCard"];
+    [cv registerClass:[BureauEmptyCell class] forCellWithReuseIdentifier:@"BureauEmpty"];
+    [cv registerClass:[BureauTitleCell class] forCellWithReuseIdentifier:@"BureauTitle"];
+    [cv registerClass:[BureauSectionHeaderView class] forSupplementaryViewOfKind:UICollectionElementKindSectionHeader withReuseIdentifier:@"BureauSection"];
+    cv.backgroundView = nil;
+    cv.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    // Still screen: no rubber band (the list moves only when it is longer than the screen)
+    cv.alwaysBounceVertical = NO;
+    cv.alwaysBounceHorizontal = NO;
+    cv.allowsSelection = NO;
+    cv.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
+    // Room for "Ajouter un PC" at the bottom
+    cv.contentInset = UIEdgeInsetsMake(0, 0, 64, 0);
+    cv.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0, 0, 64, 0);
+    _bureauDataSource = [[UICollectionViewDiffableDataSource<NSString *, NSString *> alloc] initWithCollectionView:cv cellProvider:^UICollectionViewCell *(UICollectionView *collectionView, NSIndexPath *indexPath, NSString *key) {
+        return [weakSelf bureauCellIn:collectionView at:indexPath key:key];
+    }];
+    _bureauDataSource.supplementaryViewProvider = ^UICollectionReusableView *(UICollectionView *collectionView, NSString *kind, NSIndexPath *indexPath) {
+        BureauSectionHeaderView *header = [collectionView dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:@"BureauSection" forIndexPath:indexPath];
+        [header bureauSetTitle:[weakSelf bureauTitleForSection:indexPath.section]];
+        return header;
     };
-    self.collectionView.collectionViewLayout = [UICollectionViewCompositionalLayout layoutWithListConfiguration:config];
-    [self.collectionView registerClass:[BureauListCell class] forCellWithReuseIdentifier:@"BureauRow"];
-    [self.collectionView registerClass:[BureauEmptyCell class] forCellWithReuseIdentifier:@"BureauEmpty"];
-    [self.collectionView registerClass:[UICollectionViewListCell class] forSupplementaryViewOfKind:UICollectionElementKindSectionFooter withReuseIdentifier:@"BureauFooter"];
-    self.collectionView.backgroundView = nil;
-    self.collectionView.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    // Still screen: no rubber band (the list moves only when it is longer than the screen), no
-    // sideways offset (the old 20 pt insets of Moonlight's grid shifted it), small fixed title
-    self.collectionView.alwaysBounceVertical = NO;
-    self.collectionView.alwaysBounceHorizontal = NO;
-    self.collectionView.contentInset = UIEdgeInsetsZero;
-    self.collectionView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-    self.navigationController.navigationBar.prefersLargeTitles = NO;
-    // Gear on the right, nothing else: remote access and the PC list are in the page itself
+    // The title and the gear are in the page itself: no bar at the top
     _settingsButton.target = self;
     _settingsButton.action = @selector(bureauShowSettings);
     self.navigationItem.leftBarButtonItems = @[];
     self.navigationItem.rightBarButtonItems = @[_settingsButton];
+    [self.navigationController setNavigationBarHidden:YES animated:NO];
     [hostScrollView removeFromSuperview];
+    [self bureauSetupBars];
     [self bureauReloadList];
 }
 
+// One column of cards, 600 pt wide at most (landscape, large phones), centered
+- (NSCollectionLayoutSection *)bureauLayoutSection:(NSInteger)index environment:(id<NSCollectionLayoutEnvironment>)environment {
+    NSString *sid = index < (NSInteger)_bureauSectionIds.count ? _bureauSectionIds[index] : BureauSectionAvailable;
+    CGSize area = environment.container.effectiveContentSize;
+    CGFloat side = MAX(20, floor((area.width - 600) / 2));
+    BOOL empty = [sid isEqualToString:BureauSectionEmpty];
+    BOOL title = [sid isEqualToString:BureauSectionTitle];
+    NSCollectionLayoutDimension *height = empty
+        ? [NSCollectionLayoutDimension absoluteDimension:MAX(300, area.height - 160)]
+        : [NSCollectionLayoutDimension estimatedDimension:(title ? 52 : 142)];
+    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:height];
+    NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:size];
+    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[item]];
+    NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
+    section.interGroupSpacing = 12;
+    section.contentInsets = NSDirectionalEdgeInsetsMake(0, side, 0, side);
+    if (!empty && !title) {
+        NSCollectionLayoutSize *headerSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
+                                                                            heightDimension:[NSCollectionLayoutDimension estimatedDimension:48]];
+        section.boundarySupplementaryItems = @[[NSCollectionLayoutBoundarySupplementaryItem boundarySupplementaryItemWithLayoutSize:headerSize
+                                                                                                                       elementKind:UICollectionElementKindSectionHeader
+                                                                                                                         alignment:NSRectAlignmentTop]];
+    }
+    return section;
+}
+
+- (NSString *)bureauTitleForSection:(NSInteger)index {
+    NSString *sid = index < (NSInteger)_bureauSectionIds.count ? _bureauSectionIds[index] : @"";
+    if ([sid isEqualToString:BureauSectionAvailable]) {
+        return _bureauAvailableCount > 1 ? @"Disponibles" : @"Disponible";
+    }
+    if ([sid isEqualToString:BureauSectionOffline]) {
+        return @"Hors ligne";
+    }
+    if ([sid isEqualToString:BureauSectionUnpaired]) {
+        return @"À appairer";
+    }
+    return @"";
+}
+
+- (UICollectionViewCell *)bureauCellIn:(UICollectionView *)cv at:(NSIndexPath *)indexPath key:(NSString *)key {
+    if ([key isEqualToString:BureauItemTitle]) {
+        BureauTitleCell *cell = [cv dequeueReusableCellWithReuseIdentifier:@"BureauTitle" forIndexPath:indexPath];
+        [cell.bureauGear removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
+        [cell.bureauGear addTarget:self action:@selector(bureauGearTapped:) forControlEvents:UIControlEventTouchUpInside];
+        return cell;
+    }
+    if ([key isEqualToString:BureauItemEmpty]) {
+        return [cv dequeueReusableCellWithReuseIdentifier:@"BureauEmpty" forIndexPath:indexPath];
+    }
+    BureauPCCardCell *cell = [cv dequeueReusableCellWithReuseIdentifier:@"BureauCard" forIndexPath:indexPath];
+    BureauCardModel *model = _bureauModels[key];
+    if (model != nil) {
+        [self bureauConfigureCard:cell model:model animated:NO];
+    }
+    return cell;
+}
+
+// "Ajouter un PC" stays at the bottom (the list fades under it); a blur appears under the status
+// bar only when the list goes under it. Both are pinned to the frame of the list, not its content.
+- (void)bureauSetupBars {
+    UICollectionView *cv = self.collectionView;
+    UIVisualEffectView *shade = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial]];
+    shade.translatesAutoresizingMaskIntoConstraints = NO;
+    shade.userInteractionEnabled = NO;
+    shade.alpha = 0;
+    shade.layer.zPosition = 50;
+    [cv addSubview:shade];
+    _bureauTopShade = shade;
+    _bureauTopShadeHeight = [shade.heightAnchor constraintEqualToConstant:0];
+
+    UIView *bar = [[UIView alloc] init];
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    bar.layer.zPosition = 50;
+    BureauGradientView *fade = [[BureauGradientView alloc] init];
+    fade.translatesAutoresizingMaskIntoConstraints = NO;
+    fade.userInteractionEnabled = NO;
+    UIView *solid = [[UIView alloc] init];
+    solid.translatesAutoresizingMaskIntoConstraints = NO;
+    solid.userInteractionEnabled = NO;
+    solid.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
+    c.title = @"Ajouter un PC";
+    c.image = [UIImage systemImageNamed:@"plus"];
+    c.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleHeadline scale:UIImageSymbolScaleMedium];
+    c.imagePadding = 8;
+    c.baseForegroundColor = BureauAccent();
+    c.contentInsets = NSDirectionalEdgeInsetsMake(14, 20, 14, 20);
+    c.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
+        NSMutableDictionary *attributes = [incoming mutableCopy];
+        attributes[NSFontAttributeName] = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        return attributes;
+    };
+    UIButton *add = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    add.translatesAutoresizingMaskIntoConstraints = NO;
+    [add addTarget:self action:@selector(addHostClicked) forControlEvents:UIControlEventTouchUpInside];
+    [bar addSubview:fade];
+    [bar addSubview:solid];
+    [bar addSubview:add];
+    [cv addSubview:bar];
+    _bureauAddBar = bar;
+    _bureauAddFade = fade;
+    _bureauAddBottom = [add.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor constant:-4];
+    [NSLayoutConstraint activateConstraints:@[
+        [shade.topAnchor constraintEqualToAnchor:cv.frameLayoutGuide.topAnchor],
+        [shade.leadingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.leadingAnchor],
+        [shade.trailingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.trailingAnchor],
+        _bureauTopShadeHeight,
+        [bar.leadingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.leadingAnchor],
+        [bar.trailingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.trailingAnchor],
+        [bar.bottomAnchor constraintEqualToAnchor:cv.frameLayoutGuide.bottomAnchor],
+        [fade.topAnchor constraintEqualToAnchor:bar.topAnchor],
+        [fade.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor],
+        [fade.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor],
+        [fade.heightAnchor constraintEqualToConstant:20],
+        [solid.topAnchor constraintEqualToAnchor:fade.bottomAnchor],
+        [solid.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor],
+        [solid.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor],
+        [solid.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor],
+        [add.topAnchor constraintEqualToAnchor:solid.topAnchor],
+        [add.centerXAnchor constraintEqualToAnchor:bar.centerXAnchor],
+        [add.heightAnchor constraintGreaterThanOrEqualToConstant:52],
+        [add.widthAnchor constraintLessThanOrEqualToAnchor:bar.widthAnchor constant:-40],
+        _bureauAddBottom,
+    ]];
+    [self bureauApplyBarColors];
+}
+
+- (void)bureauApplyBarColors {
+    UIColor *ground = [UIColor.systemGroupedBackgroundColor resolvedColorWithTraitCollection:self.traitCollection];
+    CAGradientLayer *gradient = (CAGradientLayer *)_bureauAddFade.layer;
+    gradient.colors = @[(id)[ground colorWithAlphaComponent:0].CGColor, (id)ground.CGColor];
+}
+
+- (void)bureauLayoutBars {
+    UICollectionView *cv = self.collectionView;
+    if (_bureauAddBar == nil) {
+        return;
+    }
+    _bureauAddBottom.constant = -(cv.safeAreaInsets.bottom + 4);
+    _bureauTopShadeHeight.constant = cv.safeAreaInsets.top;
+    // Touches follow the order of the subviews (not zPosition): above any card the list adds
+    [cv bringSubviewToFront:_bureauTopShade];
+    [cv bringSubviewToFront:_bureauAddBar];
+    if (_bureauTip.superview == cv) {
+        [cv bringSubviewToFront:_bureauTip];
+    }
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self bureauApplyBarColors];
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (scrollView != self.collectionView || _bureauTopShade == nil) {
+        return;
+    }
+    CGFloat alpha = scrollView.contentOffset.y + scrollView.adjustedContentInset.top > 2 ? 1 : 0;
+    if (_bureauTopShade.alpha != alpha) {
+        UIView *shade = _bureauTopShade;
+        BureauFade(BureauMotionQuick, ^{
+            shade.alpha = alpha;
+        }, nil);
+    }
+}
+
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    [self bureauCloseTip];
+}
+
+- (void)bureauGearTapped:(UIButton *)gear {
+    // The gear turns as the settings open (symbol effect of iOS 18, looked up at run time)
+    if (@available(iOS 18.0, *)) {
+        Class rotate = NSClassFromString(@"NSSymbolRotateEffect");
+        SEL make = NSSelectorFromString(@"effect");
+        SEL add = NSSelectorFromString(@"addSymbolEffect:");
+        UIImageView *icon = gear.imageView;
+        if (rotate != nil && [rotate respondsToSelector:make] && [icon respondsToSelector:add]) {
+            id effect = ((id (*)(id, SEL))[rotate methodForSelector:make])(rotate, make);
+            if (effect != nil) {
+                ((void (*)(id, SEL, id))[icon methodForSelector:add])(icon, add, effect);
+            }
+        }
+    }
+    [self bureauShowSettings];
+}
+
 - (void)bureauShowSettings {
-    [self bureauTurnGear];
+    [self bureauCloseTip];
     BureauSettingsViewController *settings = [[BureauSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     [self presentViewController:nav animated:YES completion:nil];
 }
 
-- (void)bureauPullToRefresh:(UIRefreshControl *)refresh {
-    [_discMan resetDiscoveryState];
-    [_discMan startDiscovery];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [refresh endRefreshing];
-        [self bureauReloadList];
-    });
-}
-
-// What the rows show; when it changes, only the rows that changed are redrawn, each one fading
-// into its new state (an open menu or a swipe in progress is not interrupted by a full reload)
-// A session closes: the rows of the other PCs keep what they show until the PC has answered, and a
+// A session closes: the cards of the other PCs keep what they show until the PC has answered, and a
 // little after. The search for PCs that starts again then can make them go out and light up again
-// (build 74), which looked as if they were part of it: only the PC's own row reacts.
+// (build 74), which looked as if they were part of it: only the PC's own card reacts.
 - (void)bureauHoldOtherRowsExcept:(NSString *)uuid {
-    NSMutableDictionary<NSString *, NSArray *> *held = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, BureauCardModel *> *held = [NSMutableDictionary dictionary];
     for (TemporaryHost *h in _bureauHostRows) {
-        if (h.uuid.length == 0 || [h.uuid isEqualToString:uuid]) {
+        NSString *key = BureauHostKey(h);
+        if (uuid != nil && [key isEqualToString:uuid]) {
             continue;
         }
-        NSString *status = nil;
-        BureauFlameState flame = [self bureauFlameForHost:h status:&status];
-        held[h.uuid] = @[status ?: @"", @(flame)];
+        BureauCardModel *model = _bureauModels[key] ?: [self bureauModelForHost:h];
+        if (model != nil) {
+            held[key] = model;
+        }
     }
-    // Set even when empty: the globe of the remote access holds its bounce too
     _bureauHeldRows = held;
     // Never held for long, whatever happens to the answer
     [self bureauReleaseRowsAfter:12];
 }
 
-// Lets the held rows go after `delay` (the latest call wins); what changed meanwhile shows quietly
+// Lets the held cards go after `delay` (the latest call wins); what changed meanwhile shows quietly
 - (void)bureauReleaseRowsAfter:(NSTimeInterval)delay {
     if (_bureauHeldRows == nil) {
         return;
@@ -2848,18 +3765,12 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     return BureauClosingHostUUID != nil && [h.uuid isEqualToString:BureauClosingHostUUID];
 }
 
-- (NSString *)bureauRowSignature:(TemporaryHost *)h {
-    return [NSString stringWithFormat:@"%@|%@|%d|%d|%@|%d|%d|%d", h.uuid ?: @"", h.name ?: @"", h.state, h.pairState,
-            h.currentGame ?: @"", [self bureauHostIsClosing:h], [self bureauHostIsWaking:h],
-            h.uuid != nil && _bureauHeldRows[h.uuid] != nil];
-}
-
 - (BOOL)bureauHostIsWaking:(TemporaryHost *)h {
     NSDate *until = h.uuid != nil ? _bureauWakeUntil[h.uuid] : nil;
     return until != nil && [until timeIntervalSinceNow] > 0;
 }
 
-// "Réveiller le PC": the row says "Réveil…" and its ember is blown on until the PC answers (90 s at most)
+// "Réveiller": the card says "Réveil…" and its ember is blown on until the PC answers (90 s at most)
 - (void)bureauStartWaking:(TemporaryHost *)host {
     if (host.uuid == nil) {
         return;
@@ -2875,223 +3786,446 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     });
 }
 
-// State of a PC as its row shows it (text and fire)
-- (BureauFlameState)bureauFlameForHost:(TemporaryHost *)host status:(NSString **)status {
-    // Another PC's row while a session closes: what it showed
-    NSArray *held = host.uuid != nil ? _bureauHeldRows[host.uuid] : nil;
-    if (held != nil) {
-        if (status != NULL) {
-            *status = held[0];
-        }
-        return (BureauFlameState)[held[1] integerValue];
-    }
-    BOOL closing = [self bureauHostIsClosing:host];
-    BOOL waking = !closing && host.state != StateOnline && [self bureauHostIsWaking:host];
-    NSString *text;
-    BureauFlameState flame;
-    if (closing) {
-        // The session burns until the PC has closed it: then the fire calms down, with smoke
-        text = @"Déconnexion…";
-        flame = BureauFlameSession;
-    } else if (waking) {
-        text = @"Réveil…";
-        flame = host.state == StateOffline ? BureauFlameOffline : BureauFlameSearching;
-    } else if (host.state == StateOnline && host.pairState != PairStatePaired) {
-        text = @"Non appairé";
-        flame = BureauFlameUnpaired;
-    } else if (host.state == StateOnline && [self bureauSessionOpen:host]) {
-        text = @"Session ouverte";
-        flame = BureauFlameSession;
-    } else if (host.state == StateOnline) {
-        text = @"En ligne";
-        flame = BureauFlameOnline;
-    } else if (host.state == StateOffline) {
-        text = @"Hors ligne";
-        flame = BureauFlameOffline;
-    } else {
-        text = @"Recherche…";
-        flame = BureauFlameSearching;
-    }
-    if (status != NULL) {
-        *status = text;
-    }
-    return flame;
+- (void)bureauWakeHost:(TemporaryHost *)host {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [WakeOnLanManager wakeHost:host];
+    });
+    BureauHaptic(BureauHapticTap);
+    BureauDiagEvent(@"wake", @{@"pc": host.name ?: @""});
+    [self bureauStartWaking:host];
 }
 
-// Visible row of a PC, if any
-- (BureauListCell *)bureauCellForHost:(TemporaryHost *)host {
-    NSUInteger index = [_bureauHostRows indexOfObjectIdenticalTo:host];
-    if (index == NSNotFound) {
-        return nil;
-    }
-    UICollectionViewCell *cell = [self.collectionView cellForItemAtIndexPath:[NSIndexPath indexPathForItem:index inSection:0]];
-    return [cell isKindOfClass:[BureauListCell class]] ? (BureauListCell *)cell : nil;
+- (BOOL)bureauSessionOpen:(TemporaryHost *)host {
+    return host.currentGame.length > 0 && ![host.currentGame isEqualToString:@"0"];
 }
 
-- (BOOL)bureauIsEmptyCard:(NSIndexPath *)path {
-    return path.section == 0 && path.item == 0 && _bureauHostRows.count == 0;
+static BOOL BureauHostIsPaired(TemporaryHost *host) {
+    return host.pairState == PairStatePaired || host.serverCert != nil;
 }
 
-// The gear turns as the settings open (symbol effect of iOS 18, looked up at run time)
-- (void)bureauTurnGear {
-    if (@available(iOS 18.0, *)) {
-        Class rotate = NSClassFromString(@"NSSymbolRotateEffect");
-        SEL make = NSSelectorFromString(@"effect");
-        SEL add = NSSelectorFromString(@"addSymbolEffect:");
-        if (rotate != nil && [rotate respondsToSelector:make] && [_settingsButton respondsToSelector:add]) {
-            id effect = ((id (*)(id, SEL))[rotate methodForSelector:make])(rotate, make);
-            if (effect != nil) {
-                ((void (*)(id, SEL, id))[_settingsButton methodForSelector:add])(_settingsButton, add, effect);
+static BOOL BureauHostCanWake(TemporaryHost *host) {
+    return host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"];
+}
+
+// Waiting to connect to this PC (it has not answered yet, or its apps are being fetched)
+- (BOOL)bureauHostIsPending:(TemporaryHost *)host {
+    return host != nil && _selectedHost != nil && [BureauHostKey(host) isEqualToString:BureauHostKey(_selectedHost)]
+        && _bureauAutoLaunchUntil != nil && [_bureauAutoLaunchUntil timeIntervalSinceNow] > 0;
+}
+
+#pragma mark Moonlight Bureau: reachable everywhere or on the same network only
+
+// Is this PC the one the in-app Tailscale relay reaches? (it reaches one PC at a time)
+- (BOOL)bureauHostIsRelayTarget:(TemporaryHost *)host strict:(BOOL)strict {
+    NSString *target = [_bureauTailscale[@"target"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"target"] : @"";
+    if (target.length > 0) {
+        NSString *withPort = [target stringByAppendingString:@":"];
+        for (NSString *a in @[host.activeAddress ?: @"", host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @"", host.ipv6Address ?: @""]) {
+            if ([a isEqualToString:target] || [a hasPrefix:withPort]) {
+                return YES;
             }
         }
     }
-}
-
-
-- (NSString *)bureauRemoteSignature {
-    return [NSString stringWithFormat:@"ts:%@|%@", _bureauTailscale[@"state"] ?: @"", _bureauTailscale[@"forwarding"] ?: @""];
-}
-
-- (NSString *)bureauListSignature {
-    NSMutableString *sig = [NSMutableString string];
+    // Answering through the relay right now
+    if ([host.activeAddress hasPrefix:@"127.0.0.1:"] && host.state == StateOnline) {
+        return YES;
+    }
+    if (strict) {
+        return NO;
+    }
+    // A single paired PC: the relay can only be reaching it
+    NSUInteger paired = 0;
     for (TemporaryHost *h in _bureauHostRows) {
-        [sig appendFormat:@"%@;", [self bureauRowSignature:h]];
+        if (BureauHostIsPaired(h)) {
+            paired++;
+        }
     }
-    [sig appendString:[self bureauRemoteSignature]];
-    return sig;
+    return paired == 1;
 }
 
-- (NSString *)bureauSignatureAt:(NSIndexPath *)path {
-    if (path.section == 1) {
-        return [self bureauRemoteSignature];
+- (NSString *)bureauRelayPCName {
+    for (TemporaryHost *h in _bureauHostRows) {
+        if (BureauHostIsPaired(h) && [self bureauHostIsRelayTarget:h strict:YES]) {
+            return BureauDisplayName(h);
+        }
     }
-    if (path.item < (NSInteger)_bureauHostRows.count) {
-        return [self bureauRowSignature:_bureauHostRows[path.item]];
-    }
-    return @"add";
+    NSString *name = [_bureauTailscale[@"targetName"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"targetName"] : @"";
+    return name.length > 0 ? name : @"un autre PC";
 }
 
-- (NSString *)bureauRowKey:(NSIndexPath *)path {
-    return [NSString stringWithFormat:@"%ld.%ld", (long)path.section, (long)path.item];
+- (BureauReach)bureauStoredReach:(NSString *)key {
+    id value = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauReach"][key];
+    return [value isKindOfClass:[NSNumber class]] ? (BureauReach)[value integerValue] : BureauReachUnknown;
 }
 
-- (void)bureauConfigureCell:(UICollectionViewListCell *)cell at:(NSIndexPath *)indexPath {
-    if (indexPath.section == 1) {
-        [self bureauConfigureRemoteRow:cell];
-    } else if (indexPath.item < (NSInteger)_bureauHostRows.count) {
-        [self bureauConfigureHostRow:cell host:_bureauHostRows[indexPath.item]];
+- (BureauReach)bureauReachForHost:(TemporaryHost *)host {
+    if (!BureauHostIsPaired(host)) {
+        return BureauReachUnknown;   // pairing is always done on the same network
+    }
+    NSString *key = BureauHostKey(host);
+    NSString *state = [_bureauTailscale[@"state"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"state"] : @"";
+    if ([state isEqualToString:@"NeedsLogin"]) {
+        return BureauReachOff;       // shown even on a PC off: it may be why it cannot be found
+    }
+    if (![state isEqualToString:@"Running"] || host.state == StateUnknown) {
+        return [self bureauStoredReach:key];   // not known yet: what it showed last time
+    }
+    if (host.state != StateOnline) {
+        return BureauReachUnknown;   // off: nothing can be said
+    }
+    if ([_bureauTailscale[@"forwarding"] boolValue]) {
+        return [self bureauHostIsRelayTarget:host strict:NO] ? BureauReachEverywhere : BureauReachOtherPC;
+    }
+    // Tailscale just started: the PC may not be found yet
+    if (CACurrentMediaTime() - _bureauTsRunningSince < 20) {
+        return [self bureauStoredReach:key];
+    }
+    return BureauReachNotLinked;
+}
+
+- (NSString *)bureauReachText:(BureauReach)reach {
+    if (reach == BureauReachEverywhere) {
+        return @"accessible partout";
+    }
+    return BureauReachIsWalled(reach) ? @"seulement sur le même réseau" : nil;
+}
+
+#pragma mark Moonlight Bureau: cards
+
+// What the card of a PC shows (state, fire, button, wall)
+- (BureauCardModel *)bureauModelForHost:(TemporaryHost *)host {
+    NSString *key = BureauHostKey(host);
+    // Another PC's card while a session closes: what it showed
+    BureauCardModel *held = _bureauHeldRows[key];
+    if ([held isKindOfClass:[BureauCardModel class]]) {
+        return held;
+    }
+    BureauCardModel *m = [[BureauCardModel alloc] init];
+    m.key = key;
+    m.host = host;
+    m.name = BureauDisplayName(host);
+    BOOL paired = BureauHostIsPaired(host);
+    BOOL closing = [self bureauHostIsClosing:host];
+    BOOL waking = !closing && host.state != StateOnline && [self bureauHostIsWaking:host];
+    BOOL pending = [self bureauHostIsPending:host];
+    m.closing = closing;
+    m.waking = waking;
+    if (closing) {
+        // The session burns until the PC has closed it: then the fire calms down, with smoke
+        m.status = @"Déconnexion…";
+        m.flame = BureauFlameSession;
+        m.section = BureauSectionAvailable;
+        m.button = BureauCardButtonBusy;
+    } else if (host.state == StateOnline && host.pairState != PairStatePaired) {
+        m.status = @"Non appairé";
+        m.flame = BureauFlameUnpaired;
+        m.section = BureauSectionUnpaired;
+        m.button = BureauCardButtonPair;
+    } else if (host.state == StateOnline) {
+        BOOL session = [self bureauSessionOpen:host];
+        m.status = session ? @"Session ouverte" : @"En ligne";
+        m.statusOn = YES;
+        m.flame = session ? BureauFlameSession : BureauFlameOnline;
+        m.section = BureauSectionAvailable;
+        m.button = pending ? BureauCardButtonWait : (session ? BureauCardButtonResume : BureauCardButtonConnect);
+    } else if (waking) {
+        m.status = @"Réveil…";
+        m.flame = host.state == StateOffline ? BureauFlameOffline : BureauFlameSearching;
+        m.section = BureauSectionOffline;
+        m.button = pending ? BureauCardButtonWait : BureauCardButtonConnect;
+    } else if (host.state == StateOffline) {
+        m.status = @"Hors ligne";
+        m.flame = BureauFlameOffline;
+        m.section = BureauSectionOffline;
+        m.button = (paired && BureauHostCanWake(host)) ? BureauCardButtonWake : BureauCardButtonNone;
     } else {
-        [self bureauConfigureAddRow:cell];
+        // Being looked for: it stays where it was the last time, so nothing jumps at launch
+        m.status = @"Recherche…";
+        m.flame = BureauFlameSearching;
+        NSString *last = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauSections"][key];
+        BOOL known = [last isKindOfClass:[NSString class]] && ([last isEqualToString:BureauSectionAvailable] ||
+                     [last isEqualToString:BureauSectionOffline] || [last isEqualToString:BureauSectionUnpaired]);
+        m.section = known ? last : (paired ? BureauSectionAvailable : BureauSectionUnpaired);
+        m.button = paired ? (pending ? BureauCardButtonWait : BureauCardButtonConnect) : BureauCardButtonNone;
     }
-    if (_bureauRowSignatures == nil) {
-        _bureauRowSignatures = [NSMutableDictionary dictionary];
-    }
-    _bureauRowSignatures[[self bureauRowKey:indexPath]] = [self bureauSignatureAt:indexPath];
+    m.reach = [self bureauReachForHost:host];
+    return m;
 }
 
-// Visible rows whose content changed fade into their new state (state, flame, accessories)
-- (void)bureauRefreshVisibleRows {
-    for (NSIndexPath *path in self.collectionView.indexPathsForVisibleItems) {
-        if ([self bureauIsEmptyCard:path] || [_bureauRowSignatures[[self bureauRowKey:path]] isEqualToString:[self bureauSignatureAt:path]]) {
-            continue;
-        }
-        UICollectionViewListCell *cell = (UICollectionViewListCell *)[self.collectionView cellForItemAtIndexPath:path];
-        if (![cell isKindOfClass:[BureauListCell class]]) {
-            continue;
-        }
-        // The live hearth (or globe) of the row shows the change itself; the text follows
-        [self bureauConfigureCell:cell at:path];
+// Waiting for a PC that turned out to be off: stop waiting (unless it is being woken up)
+- (void)bureauTidyPending {
+    if (_bureauAutoLaunchUntil != nil && [_bureauAutoLaunchUntil timeIntervalSinceNow] <= 0) {
+        _bureauAutoLaunchUntil = nil;
+        _bureauPendingFetch = NO;
     }
-}
-
-// PCs that appear or leave slide in and out like in any iOS list, when the others keep their
-// order; NO when it cannot be done safely (then a plain reload)
-- (BOOL)bureauAnimateRowsFrom:(NSArray *)old to:(NSArray *)hosts {
-    if (old.count == 0 || hosts.count == 0 || _bureauListSignature == nil || self.collectionView.window == nil || self.collectionView.numberOfSections < 1
-        || [self.collectionView numberOfItemsInSection:0] != (NSInteger)old.count + 1) {
-        return NO;
+    TemporaryHost *host = _selectedHost;
+    if (![self bureauHostIsPending:host] || host.state != StateOffline) {
+        return;
     }
-    NSMutableArray<NSIndexPath *> *deleted = [NSMutableArray array];
-    NSMutableArray<NSIndexPath *> *inserted = [NSMutableArray array];
-    NSMutableArray *keptOld = [NSMutableArray array];
-    NSMutableArray *keptNew = [NSMutableArray array];
-    for (NSUInteger i = 0; i < old.count; i++) {
-        if ([hosts indexOfObjectIdenticalTo:old[i]] == NSNotFound) {
-            [deleted addObject:[NSIndexPath indexPathForItem:i inSection:0]];
-        } else {
-            [keptOld addObject:old[i]];
-        }
+    if ([self bureauHostIsWaking:host]) {
+        _bureauPendingFetch = NO;
+        return;
     }
-    for (NSUInteger i = 0; i < hosts.count; i++) {
-        if ([old indexOfObjectIdenticalTo:hosts[i]] == NSNotFound) {
-            [inserted addObject:[NSIndexPath indexPathForItem:i inSection:0]];
-        } else {
-            [keptNew addObject:hosts[i]];
-        }
-    }
-    if (keptOld.count != keptNew.count) {
-        return NO;
-    }
-    for (NSUInteger i = 0; i < keptOld.count; i++) {
-        if (keptOld[i] != keptNew[i]) {
-            return NO;
-        }
-    }
-    // Kept rows are not redrawn by the update: forgotten here, they fade into their state after it
-    [_bureauRowSignatures removeAllObjects];
-    [self.collectionView performBatchUpdates:^{
-        self->_bureauHostRows = hosts;
-        [self.collectionView deleteItemsAtIndexPaths:deleted];
-        [self.collectionView insertItemsAtIndexPaths:inserted];
-    } completion:^(BOOL finished) {
-        [self bureauRefreshVisibleRows];
-    }];
-    return YES;
+    _bureauAutoLaunchUntil = nil;
+    _bureauPendingFetch = NO;
+    BureauHaptic(BureauHapticWarning);
 }
 
 - (void)bureauReloadList {
-    NSArray *hosts;
-    @synchronized (hostList) {
-        hosts = [[hostList allObjects] sortedArrayUsingSelector:@selector(compareName:)];
-    }
-    NSArray *old = _bureauHostRows ?: @[];
-    BOOL sameRows = hosts.count == old.count;
-    for (NSUInteger i = 0; sameRows && i < hosts.count; i++) {
-        sameRows = hosts[i] == old[i];
-    }
-    if (!sameRows) {
-        if (![self bureauAnimateRowsFrom:old to:hosts]) {
-            _bureauHostRows = hosts;
-            [_bureauRowSignatures removeAllObjects];
-            [self.collectionView reloadData];
-        }
-        _bureauListSignature = [self bureauListSignature];
+    if (_bureauDataSource == nil) {
         return;
     }
-    NSString *sig = [self bureauListSignature];
-    if (_bureauListSignature == nil) {
-        _bureauListSignature = sig;
-        [self.collectionView reloadData];
-    } else if (![sig isEqualToString:_bureauListSignature]) {
-        _bureauListSignature = sig;
-        [self bureauRefreshVisibleRows];
+    NSArray *all;
+    @synchronized (hostList) {
+        all = [hostList allObjects];
     }
-}
+    NSArray *hosts = [all sortedArrayUsingComparator:^NSComparisonResult(TemporaryHost *a, TemporaryHost *b) {
+        return [BureauDisplayName(a) localizedStandardCompare:BureauDisplayName(b)];
+    }];
+    _bureauHostRows = hosts;
+    [self bureauTidyPending];
 
-// Visible row of a PC by its identifier, if any
-- (BureauListCell *)bureauCellForHostUUID:(NSString *)uuid {
-    if (uuid == nil) {
-        return nil;
+    NSMutableDictionary<NSString *, BureauCardModel *> *models = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSMutableArray *> *bySection = [NSMutableDictionary dictionary];
+    NSArray *order = @[BureauSectionAvailable, BureauSectionOffline, BureauSectionUnpaired];
+    for (NSString *sid in order) {
+        bySection[sid] = [NSMutableArray array];
     }
-    for (TemporaryHost *h in _bureauHostRows) {
-        if ([h.uuid isEqualToString:uuid]) {
-            return [self bureauCellForHost:h];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *sections = [[defaults dictionaryForKey:@"MoonlightBureauSections"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *reaches = [[defaults dictionaryForKey:@"MoonlightBureauReach"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    BOOL sectionsChanged = NO, reachesChanged = NO;
+    for (TemporaryHost *host in hosts) {
+        BureauCardModel *m = [self bureauModelForHost:host];
+        if (models[m.key] != nil) {
+            continue;
+        }
+        models[m.key] = m;
+        [bySection[m.section] addObject:m.key];
+        // Remembered for the next launch, while the PCs are looked for again
+        if (host.state != StateUnknown && ![sections[m.key] isEqual:m.section]) {
+            sections[m.key] = m.section;
+            sectionsChanged = YES;
+        }
+        if (m.reach != BureauReachUnknown && ![reaches[m.key] isEqual:@(m.reach)]) {
+            reaches[m.key] = @(m.reach);
+            reachesChanged = YES;
         }
     }
-    return nil;
+    if (sectionsChanged) {
+        [defaults setObject:sections forKey:@"MoonlightBureauSections"];
+    }
+    if (reachesChanged) {
+        [defaults setObject:reaches forKey:@"MoonlightBureauReach"];
+    }
+
+    NSDiffableDataSourceSnapshot<NSString *, NSString *> *snapshot = [[NSDiffableDataSourceSnapshot alloc] init];
+    NSMutableArray *sectionIds = [NSMutableArray arrayWithObject:BureauSectionTitle];
+    [snapshot appendSectionsWithIdentifiers:@[BureauSectionTitle]];
+    [snapshot appendItemsWithIdentifiers:@[BureauItemTitle] intoSectionWithIdentifier:BureauSectionTitle];
+    if (models.count == 0) {
+        [sectionIds addObject:BureauSectionEmpty];
+        [snapshot appendSectionsWithIdentifiers:@[BureauSectionEmpty]];
+        [snapshot appendItemsWithIdentifiers:@[BureauItemEmpty] intoSectionWithIdentifier:BureauSectionEmpty];
+    }
+    for (NSString *sid in order) {
+        if (bySection[sid].count == 0) {
+            continue;
+        }
+        [sectionIds addObject:sid];
+        [snapshot appendSectionsWithIdentifiers:@[sid]];
+        [snapshot appendItemsWithIdentifiers:bySection[sid] intoSectionWithIdentifier:sid];
+    }
+    BOOL firstTime = _bureauModels == nil;
+    _bureauModels = models;
+    _bureauSectionIds = sectionIds;
+    _bureauAvailableCount = bySection[BureauSectionAvailable].count;
+    BOOL animate = !firstTime && self.collectionView.window != nil && !UIAccessibilityIsReduceMotionEnabled();
+    __weak typeof(self) weakSelf = self;
+    [_bureauDataSource applySnapshot:snapshot animatingDifferences:animate completion:^{
+        [weakSelf bureauRefreshHeaders];
+    }];
+
+    // Cards already on screen whose content changed: redrawn in place, their hearth shows it
+    BOOL resized = NO;
+    for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
+        if (![cell isKindOfClass:[BureauPCCardCell class]]) {
+            continue;
+        }
+        BureauPCCardCell *card = (BureauPCCardCell *)cell;
+        BureauCardModel *m = card.bureauKey != nil ? models[card.bureauKey] : nil;
+        if (m == nil || [card.bureauSignature isEqualToString:m.signature]) {
+            continue;
+        }
+        BOOL hadButtons = !card.bureauButtons.hidden;
+        [self bureauConfigureCard:card model:m animated:YES];
+        if (hadButtons != !card.bureauButtons.hidden || ![card.bureauStatus.text isEqualToString:m.status]) {
+            resized = YES;
+        }
+    }
+    if (resized && !firstTime) {
+        UICollectionView *cv = self.collectionView;
+        BureauSpring(0.3, ^{
+            [cv.collectionViewLayout invalidateLayout];
+            [cv layoutIfNeeded];
+        }, nil);
+    }
+    [self bureauRefreshHeaders];
+    [self bureauMaybeShowFirstTip];
+    [self bureauLaunchPendingIfReady];
 }
 
-// Session screen: opens from the hearth of its PC's row, flies back into it when it ends
+- (void)bureauRefreshHeaders {
+    UICollectionView *cv = self.collectionView;
+    for (NSIndexPath *path in [cv indexPathsForVisibleSupplementaryElementsOfKind:UICollectionElementKindSectionHeader]) {
+        UICollectionReusableView *view = [cv supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:path];
+        if ([view isKindOfClass:[BureauSectionHeaderView class]]) {
+            [(BureauSectionHeaderView *)view bureauSetTitle:[self bureauTitleForSection:path.section]];
+        }
+    }
+}
+
+- (void)bureauStyleButton:(UIButton *)button kind:(BureauCardButton)kind {
+    NSString *title = nil, *symbol = nil;
+    UIButtonConfiguration *c;
+    switch (kind) {
+        case BureauCardButtonConnect:
+        case BureauCardButtonBusy:
+            title = @"Se connecter";
+            symbol = @"play.fill";
+            break;
+        case BureauCardButtonResume:
+            title = @"Reprendre";
+            symbol = @"play.fill";
+            break;
+        case BureauCardButtonWait:
+            title = @"Connexion…";
+            break;
+        case BureauCardButtonWake:
+            title = @"Réveiller";
+            symbol = @"power";
+            break;
+        case BureauCardButtonPair:
+            title = @"Appairer";
+            break;
+        case BureauCardButtonNone:
+            break;
+    }
+    if (symbol != nil && [symbol isEqualToString:@"play.fill"]) {
+        // The main action: filled with the accent (dark text on the light green of the dark mode)
+        c = [UIButtonConfiguration filledButtonConfiguration];
+        c.baseBackgroundColor = BureauAccent();
+        c.baseForegroundColor = BureauLightDark(UIColor.whiteColor, BureauHearth());
+    } else if (kind == BureauCardButtonWait) {
+        c = [UIButtonConfiguration tintedButtonConfiguration];
+        c.baseBackgroundColor = BureauAccent();
+        c.baseForegroundColor = BureauAccent();
+    } else {
+        c = [UIButtonConfiguration grayButtonConfiguration];
+        c.baseForegroundColor = BureauAccent();
+    }
+    c.title = title;
+    if (symbol != nil) {
+        c.image = [UIImage systemImageNamed:symbol];
+        c.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleSubheadline scale:UIImageSymbolScaleSmall];
+        c.imagePadding = 8;
+    }
+    c.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    c.background.cornerRadius = 12;
+    c.contentInsets = NSDirectionalEdgeInsetsMake(14, 16, 14, 16);
+    c.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *incoming) {
+        NSMutableDictionary *attributes = [incoming mutableCopy];
+        attributes[NSFontAttributeName] = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        return attributes;
+    };
+    button.configuration = c;
+    button.enabled = kind != BureauCardButtonBusy;
+    // "Connexion…" is a state: only the ✕ next to it acts
+    button.userInteractionEnabled = kind != BureauCardButtonWait;
+}
+
+- (void)bureauConfigureCard:(BureauPCCardCell *)cell model:(BureauCardModel *)m animated:(BOOL)animated {
+    BOOL sameRow = [cell.bureauKey isEqualToString:m.key];
+    cell.bureauKey = m.key;
+    cell.bureauSignature = m.signature;
+    cell.bureauName.text = m.name;
+    cell.bureauStatus.text = m.status;
+    cell.bureauStatus.textColor = m.statusOn ? BureauAccent() : UIColor.secondaryLabelColor;
+    // Accio PC: the live hearth tells the state (BureauRowHearthView): ember (offline), breathing
+    // ember (searching), ember blown on (waking), grey pilot light (not paired), green pilot light
+    // (online), flickering fire (session open), breathing fire (closing). A wall of bricks around it:
+    // reachable on the same network only.
+    BureauRowHearthView *hearth = cell.bureauHearth;
+    hearth.alpha = 1;
+    hearth.closing = m.closing;
+    hearth.waking = m.waking;
+    BOOL quiet = [_bureauQuietRows containsObject:m.key];
+    if (quiet) {
+        [_bureauQuietRows removeObject:m.key];
+    }
+    if (sameRow && hearth.state != m.flame) {
+        BureauDiagEvent(@"row", @{@"pc": m.host.name ?: @"", @"from": @(hearth.state), @"to": @(m.flame), @"quiet": @(quiet)});
+    }
+    if (quiet && sameRow && hearth.state != m.flame && hearth.window != nil) {
+        // Let go after a disconnection: the change shows without the light or the smoke of
+        // something happening to this PC
+        [UIView transitionWithView:hearth duration:0.3 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
+            [hearth setState:m.flame animated:NO];
+        } completion:nil];
+    } else {
+        [hearth setState:m.flame animated:(sameRow && animated && !quiet)];
+    }
+    [cell.bureauWall setShown:BureauReachIsWalled(m.reach) animated:(sameRow && animated && !quiet)];
+    [self bureauStyleButton:cell.bureauMain kind:m.button];
+    cell.bureauButtons.hidden = m.button == BureauCardButtonNone;
+    cell.bureauCancel.hidden = m.button != BureauCardButtonWait;
+    cell.bureauMore.accessibilityLabel = [NSString stringWithFormat:@"Options de %@", m.name];
+    NSString *reach = [self bureauReachText:m.reach];
+    cell.bureauHearthBox.accessibilityLabel = reach != nil ? [NSString stringWithFormat:@"%@, %@, %@", m.name, m.status, reach]
+                                                           : [NSString stringWithFormat:@"%@, %@", m.name, m.status];
+    cell.bureauHearthBox.accessibilityTraits = reach != nil ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+    __weak typeof(self) weakSelf = self;
+    NSString *key = m.key;
+    cell.onMain = ^{
+        [weakSelf bureauCardMain:key];
+    };
+    cell.onCancel = ^{
+        [weakSelf bureauCancelPending];
+    };
+    cell.onMore = ^{
+        [weakSelf bureauShowPanelForKey:key];
+    };
+    cell.onLongPress = ^{
+        BureauHaptic(BureauHapticSelection);
+        [weakSelf bureauShowPanelForKey:key];
+    };
+    cell.onHearth = ^{
+        [weakSelf bureauShowTipForKey:key automatic:NO];
+    };
+}
+
+// Visible card of a PC, if any
+- (BureauPCCardCell *)bureauCardForKey:(NSString *)key {
+    if (key == nil || _bureauDataSource == nil) {
+        return nil;
+    }
+    NSIndexPath *path = [_bureauDataSource indexPathForItemIdentifier:key];
+    if (path == nil) {
+        return nil;
+    }
+    UICollectionViewCell *cell = [self.collectionView cellForItemAtIndexPath:path];
+    return [cell isKindOfClass:[BureauPCCardCell class]] ? (BureauPCCardCell *)cell : nil;
+}
+
+- (BureauPCCardCell *)bureauCellForHost:(TemporaryHost *)host {
+    return [self bureauCardForKey:BureauHostKey(host)];
+}
+
+- (BureauPCCardCell *)bureauCellForHostUUID:(NSString *)uuid {
+    return [self bureauCardForKey:uuid];
+}
+
+// Session screen: opens from the hearth of its PC's card, flies back into it when it ends
 - (id<UIViewControllerAnimatedTransitioning>)navigationController:(UINavigationController *)navigationController
                                   animationControllerForOperation:(UINavigationControllerOperation)operation
                                                fromViewController:(UIViewController *)fromVC
@@ -3101,179 +4235,54 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     if (!opening && !closing) {
         return nil;
     }
+    [self bureauCloseTip];
     BureauHearthAnimator *animator = [[BureauHearthAnimator alloc] init];
     animator.opening = opening;
     NSString *uuid = _bureauSessionHostUUID;
     __weak typeof(self) weakSelf = self;
     animator.rowHearth = ^BureauRowHearthView *{
-        BureauListCell *row = [weakSelf bureauCellForHostUUID:uuid];
-        return row.bureauOverlay == row.bureauHearth ? row.bureauHearth : nil;
+        return [weakSelf bureauCellForHostUUID:uuid].bureauHearth;
     };
     return animator;
 }
 
-- (BOOL)bureauSessionOpen:(TemporaryHost *)host {
-    return host.currentGame.length > 0 && ![host.currentGame isEqualToString:@"0"];
-}
+#pragma mark Moonlight Bureau: what the buttons of a card do
 
-- (void)bureauConfigureHostRow:(UICollectionViewListCell *)cell host:(TemporaryHost *)host {
-    UIListContentConfiguration *c = [UIListContentConfiguration subtitleCellConfiguration];
-    c.text = host.name;
-    // Accio PC: the live hearth of the row tells the state (BureauRowHearthView): ember (offline),
-    // breathing ember (searching), ember blown on (waking), grey pilot light (not paired), green
-    // pilot light (online), flickering fire (session open), breathing fire (closing)
-    NSString *status = nil;
-    BureauFlameState flame = [self bureauFlameForHost:host status:&status];
-    BOOL closing = [self bureauHostIsClosing:host];
-    c.secondaryText = status;
-    c.image = BureauRowPlaceholder();
-    c.imageProperties.maximumSize = CGSizeMake(36, 36);
-    c.imageProperties.reservedLayoutSize = CGSizeMake(40, 40);
-    c.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-    c.secondaryTextProperties.color = UIColor.secondaryLabelColor;
-    c.textToSecondaryTextVerticalPadding = 3;
-    c.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 0, 10, 0);
-    cell.contentConfiguration = c;
-    cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", host.name, status];
-    if ([cell isKindOfClass:[BureauListCell class]]) {
-        BureauListCell *row = (BureauListCell *)cell;
-        NSString *rowID = [@"pc:" stringByAppendingString:host.uuid ?: @""];
-        BOOL sameRow = [row.bureauRowID isEqualToString:rowID];
-        row.bureauRowID = rowID;
-        BureauRowHearthView *hearth = row.bureauHearth;
-        row.bureauOverlay = hearth;
-        hearth.alpha = 1;
-        hearth.closing = closing;
-        hearth.waking = !closing && host.state != StateOnline && [self bureauHostIsWaking:host];
-        BOOL quiet = host.uuid != nil && [_bureauQuietRows containsObject:host.uuid];
-        if (quiet) {
-            [_bureauQuietRows removeObject:host.uuid];
-        }
-        if (sameRow && hearth.state != flame) {
-            BureauDiagEvent(@"row", @{@"pc": host.name ?: @"", @"from": @(hearth.state), @"to": @(flame), @"quiet": @(quiet)});
-        }
-        if (quiet && sameRow && hearth.state != flame && hearth.window != nil) {
-            // Let go after a disconnection: the change shows without the light or the smoke of
-            // something happening to this PC
-            [UIView transitionWithView:hearth duration:0.3 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
-                [hearth setState:flame animated:NO];
-            } completion:nil];
-        } else {
-            [hearth setState:flame animated:(sameRow && !quiet)];
-        }
-    }
-
-    NSMutableArray *accessories = [NSMutableArray array];
-    UIButton *more = [UIButton buttonWithType:UIButtonTypeSystem];
-    [more setImage:[UIImage systemImageNamed:@"ellipsis.circle" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20]] forState:UIControlStateNormal];
-    more.frame = CGRectMake(0, 0, 44, 44);
-    __weak typeof(self) weakSelf = self;
-    more.menu = [UIMenu menuWithChildren:@[[UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
-        UIMenu *menu = [weakSelf bureauMenuForHost:host];
-        completion(menu != nil ? @[menu] : @[]);
-    }]]];
-    more.showsMenuAsPrimaryAction = YES;
-    more.accessibilityLabel = [NSString stringWithFormat:@"Options de %@", host.name];
-    [accessories addObject:[[UICellAccessoryCustomView alloc] initWithCustomView:more placement:UICellAccessoryPlacementTrailing]];
-    cell.accessories = accessories;
-}
-
-- (void)bureauConfigureRemoteRow:(UICollectionViewListCell *)cell {
-    NSDictionary *ts = _bureauTailscale ?: @{};
-    NSString *state = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
-    UIListContentConfiguration *c = [UIListContentConfiguration subtitleCellConfiguration];
-    c.text = @"Accès à distance";
-    UIColor *tint;
-    NSString *shown;
-    if ([ts[@"forwarding"] boolValue]) {
-        c.secondaryText = @"Actif";
-        tint = BureauAccent();
-        shown = @"actif";
-    } else if ([state isEqualToString:@"NeedsLogin"]) {
-        c.secondaryText = @"Connexion requise";
-        tint = UIColor.systemOrangeColor;
-        shown = @"connexion";
-    } else if ([state isEqualToString:@"Running"]) {
-        c.secondaryText = @"Aucun PC joignable";
-        tint = UIColor.systemOrangeColor;
-        shown = @"injoignable";
-    } else {
-        c.secondaryText = @"Démarrage…";
-        tint = UIColor.secondaryLabelColor;
-        shown = @"demarrage";
-    }
-    // Invisible image: it keeps the layout of the row; the live globe is drawn over it
-    c.image = [UIImage systemImageNamed:@"network"];
-    c.imageProperties.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular];
-    c.imageProperties.reservedLayoutSize = CGSizeMake(40, 40);
-    c.imageProperties.tintColor = UIColor.clearColor;
-    c.secondaryTextProperties.color = UIColor.secondaryLabelColor;
-    c.textToSecondaryTextVerticalPadding = 3;
-    cell.contentConfiguration = c;
-    cell.accessories = @[[[UICellAccessoryDisclosureIndicator alloc] init]];
-    if (![cell isKindOfClass:[BureauListCell class]]) {
+- (void)bureauCardMain:(NSString *)key {
+    BureauCardModel *m = _bureauModels[key];
+    TemporaryHost *host = m.host;
+    if (host == nil) {
         return;
     }
-    BureauListCell *row = (BureauListCell *)cell;
-    BOOL sameRow = [row.bureauRowID isEqualToString:@"remote"];
-    row.bureauRowID = @"remote";
-    UIImageView *globe = row.bureauGlyph;
-    globe.image = [UIImage systemImageNamed:@"network"];
-    globe.tintColor = tint;
-    row.bureauOverlay = globe;
-    // Starting: the globe pulses. Becoming active: one bounce.
-    if ([shown isEqualToString:@"demarrage"]) {
-        if ([globe.layer animationForKey:@"attente"] == nil) {
-            CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
-            pulse.fromValue = @1.0;
-            pulse.toValue = @0.35;
-            pulse.duration = 0.8;
-            pulse.autoreverses = YES;
-            pulse.repeatCount = HUGE_VALF;
-            pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-            pulse.removedOnCompletion = NO;
-            [globe.layer addAnimation:pulse forKey:@"attente"];
-        }
-    } else {
-        [globe.layer removeAnimationForKey:@"attente"];
-        if ([shown isEqualToString:@"actif"] && sameRow && row.bureauGlyphState != nil && _bureauHeldRows == nil
-            && ![row.bureauGlyphState isEqualToString:@"actif"] && !UIAccessibilityIsReduceMotionEnabled()) {
-            CAKeyframeAnimation *bounce = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-            bounce.values = @[@1.0, @1.28, @0.92, @1.0];
-            bounce.keyTimes = @[@0, @0.35, @0.7, @1];
-            bounce.duration = 0.55;
-            [globe.layer addAnimation:bounce forKey:@"rebond"];
-        }
+    [self bureauCloseTip];
+    switch (m.button) {
+        case BureauCardButtonConnect:
+        case BureauCardButtonResume:
+        case BureauCardButtonPair:
+            [self bureauOpenHost:host view:[self bureauCardForKey:key]];
+            break;
+        case BureauCardButtonWake:
+            [self bureauWakeHost:host];
+            break;
+        default:
+            break;
     }
-    row.bureauGlyphState = shown;
 }
 
-- (void)bureauConfigureAddRow:(UICollectionViewListCell *)cell {
-    if ([cell isKindOfClass:[BureauListCell class]]) {
-        ((BureauListCell *)cell).bureauOverlay = nil;
-        ((BureauListCell *)cell).bureauRowID = @"add";
-    }
-    UIListContentConfiguration *c = [UIListContentConfiguration cellConfiguration];
-    c.text = @"Ajouter un PC";
-    c.image = [UIImage systemImageNamed:@"plus.circle.fill"];
-    c.imageProperties.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular];
-    c.imageProperties.reservedLayoutSize = CGSizeMake(40, 30);
-    c.textProperties.color = self.view.tintColor;
-    cell.contentConfiguration = c;
-    cell.accessories = @[];
-}
-
-// One tap: straight into the PC (its open session, else "Desktop"), no app grid in between
+// One tap: straight into the PC (its open session, else "Desktop"). A PC not found yet, being
+// woken up, or whose apps are not known yet: the card says "Connexion…" until it answers, then
+// it connects by itself (✕ stops waiting).
 - (void)bureauOpenHost:(TemporaryHost *)host view:(UIView *)view {
-    UIView *anchor = view ?: self.view;
-    if (host.state == StateOffline) {
-        [self bureauOfflineAlert:host];
+    if (host.state == StateOnline && host.pairState != PairStatePaired) {
+        // Pairing (only from a touch), then it connects by itself; the pairing fetches the apps
+        BureauHaptic(BureauHapticTap);
+        _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:180];
+        _bureauPendingFetch = YES;
+        [self hostClicked:host view:view ?: self.view];
         return;
     }
-    if (host.state != StateOnline || host.pairState != PairStatePaired) {
-        // Still searching (waits for the answer) or pairing; once paired, connects by itself
-        _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:180];
-        [self hostClicked:host view:anchor];
+    if (host.state != StateOnline) {
+        [self bureauWaitAndConnect:host];
         return;
     }
     BureauHaptic(BureauHapticTap);
@@ -3307,131 +4316,252 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     if (app != nil) {
         [_appManager stopRetrieving];
         _selectedHost = host;
+        _bureauAutoLaunchUntil = nil;
+        _bureauPendingFetch = NO;
         [self prepareToStreamApp:app];
         [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
         return;
     }
-    // App list not known yet: fetch it, then connect by itself
-    _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:60];
-    [self hostClicked:host view:anchor];
+    // App list not known yet: fetched quietly (the card says "Connexion…"), then it connects
+    [self bureauWaitAndConnect:host];
 }
 
-- (void)bureauOfflineAlert:(TemporaryHost *)host {
-    BureauHaptic(BureauHapticWarning);
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ est hors ligne", host.name]
-        message:nil
-        preferredStyle:UIAlertControllerStyleAlert];
-    if (host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"]) {
-        [alert addAction:[UIAlertAction actionWithTitle:@"Réveiller le PC" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                [WakeOnLanManager wakeHost:host];
-            });
-            BureauHaptic(BureauHapticTap);
-            [BureauMainFrame bureauStartWaking:host];
-        }]];
+- (void)bureauWaitAndConnect:(TemporaryHost *)host {
+    BureauHaptic(BureauHapticTap);
+    _selectedHost = host;
+    _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:180];
+    _bureauPendingFetch = NO;
+    BureauDiagEvent(@"wait_pc", @{@"pc": host.name ?: @"", @"state": @(host.state)});
+    [self bureauReloadList];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(181 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakSelf bureauReloadList];
+    });
+}
+
+// Starts what the waiting card needs, once: the PC's answer (search), then its apps, then the session
+- (void)bureauLaunchPendingIfReady {
+    TemporaryHost *host = _selectedHost;
+    if (![self bureauHostIsPending:host] || _bureauPendingFetch) {
+        return;
     }
-    [alert addAction:[UIAlertAction actionWithTitle:@"Diagnostic complet" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    if (self.navigationController.topViewController != self || self.presentedViewController != nil) {
+        return;
+    }
+    if (host.state == StateOnline && host.pairState == PairStatePaired) {
+        _bureauPendingFetch = YES;
+        if (host.appList.count > 0) {
+            [self bureauAutoLaunchIfPending:host];
+        } else {
+            [self hostClicked:host view:nil];
+        }
+    } else if (host.state == StateUnknown) {
+        // hostClicked waits for the answer of the search in the background, quietly
+        _bureauPendingFetch = YES;
+        [self hostClicked:host view:nil];
+    }
+}
+
+- (void)bureauCancelPending {
+    BureauHaptic(BureauHapticSelection);
+    BureauDiagEvent(@"wait_cancel", nil);
+    _bureauAutoLaunchUntil = nil;
+    _bureauPendingFetch = NO;
+    [self bureauReloadList];
+}
+
+- (void)bureauPanelOpenApp:(TemporaryApp *)app {
+    [self appClicked:app view:nil];
+}
+
+#pragma mark Moonlight Bureau: the ⋯ panel of a PC
+
+- (void)bureauShowPanelForKey:(NSString *)key {
+    BureauCardModel *m = _bureauModels[key];
+    TemporaryHost *host = m.host;
+    if (host == nil || self.presentedViewController != nil) {
+        return;
+    }
+    [self bureauCloseTip];
+    __weak typeof(self) weakSelf = self;
+    void (^dismissThen)(BureauPanelPage *, void (^)(void)) = ^(BureauPanelPage *page, void (^then)(void)) {
+        [page.navigationController dismissViewControllerAnimated:YES completion:then];
+    };
+    BOOL online = host.state == StateOnline;
+    BOOL paired = host.pairState == PairStatePaired;
+    NSMutableArray *visibleApps = [NSMutableArray array];
+    for (TemporaryApp *app in [[host.appList allObjects] sortedArrayUsingSelector:@selector(compareName:)]) {
+        if (!app.hidden) {
+            [visibleApps addObject:app];
+        }
+    }
+    NSMutableArray *sections = [NSMutableArray array];
+    NSMutableArray *session = [NSMutableArray array];
+    if (online && paired && visibleApps.count > 1) {
+        [session addObject:@{@"t": @"Ouvrir une appli", @"i": @"square.grid.2x2", @"chevron": @YES, @"run": BureauCopy(^(BureauPanelPage *page) {
+            NSMutableArray *rows = [NSMutableArray array];
+            for (TemporaryApp *app in visibleApps) {
+                [rows addObject:@{@"t": app.name ?: @"", @"run": BureauCopy(^(BureauPanelPage *p) {
+                    dismissThen(p, ^{
+                        [weakSelf bureauPanelOpenApp:app];
+                    });
+                })}];
+            }
+            BureauPanelPage *apps = [[BureauPanelPage alloc] init];
+            apps.title = @"Ouvrir une appli";
+            apps.bureauRows = @[rows];
+            [page.navigationController pushViewController:apps animated:YES];
+        })}];
+    }
+    if (online && paired && [self bureauSessionOpen:host]) {
+        [session addObject:@{@"t": @"Déconnecter le PC…", @"i": @"xmark.circle", @"run": BureauCopy(^(BureauPanelPage *page) {
+            dismissThen(page, ^{
+                [weakSelf bureauConfirmCloseSession:host];
+            });
+        })}];
+    }
+    if (session.count > 0) {
+        [sections addObject:session];
+    }
+    [sections addObject:@[
+        @{@"t": @"Renommer…", @"i": @"pencil", @"run": BureauCopy(^(BureauPanelPage *page) {
+            dismissThen(page, ^{
+                [weakSelf bureauRenameHost:host];
+            });
+        })},
+        @{@"t": @"Dépannage", @"i": @"stethoscope", @"chevron": @YES, @"run": BureauCopy(^(BureauPanelPage *page) {
+            BureauPanelPage *help = [[BureauPanelPage alloc] init];
+            help.title = @"Dépannage";
+            help.bureauRows = @[@[
+                @{@"t": @"Diagnostic complet", @"i": @"waveform.path.ecg", @"run": BureauCopy(^(BureauPanelPage *p) {
+                    dismissThen(p, ^{
+                        [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil];
+                    });
+                })},
+                @{@"t": @"Mode diagnostic", @"i": @"list.bullet.clipboard",
+                  @"on": BureauCopy(^BOOL {
+                      return BureauDiagEnabled();
+                  }),
+                  @"set": BureauCopy(^(BOOL on) {
+                      BureauDiagSetEnabled(on);
+                  })},
+                @{@"t": @"Tester le réseau", @"i": @"antenna.radiowaves.left.and.right", @"run": BureauCopy(^(BureauPanelPage *p) {
+                    dismissThen(p, ^{
+                        [weakSelf bureauNetworkTest];
+                    });
+                })},
+            ]];
+            [page.navigationController pushViewController:help animated:YES];
+        })},
+    ]];
+    [sections addObject:@[@{@"t": @"Retirer ce PC…", @"i": @"trash", @"red": @YES, @"run": BureauCopy(^(BureauPanelPage *page) {
+        dismissThen(page, ^{
+            [weakSelf bureauConfirmRemoveHost:host];
+        });
+    })}]];
+    [sections addObject:@[@{@"t": @"Annuler", @"center": @YES, @"run": BureauCopy(^(BureauPanelPage *page) {
+        [page.navigationController dismissViewControllerAnimated:YES completion:nil];
+    })}]];
+
+    BureauPanelPage *root = [[BureauPanelPage alloc] init];
+    root.title = m.name;
+    root.bureauHeader = [self bureauPanelHeaderFor:m];
+    root.bureauRows = sections;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    UISheetPresentationController *sheet = nav.sheetPresentationController;
+    sheet.prefersGrabberVisible = YES;
+    if (@available(iOS 16.0, *)) {
+        __weak BureauPanelPage *weakRoot = root;
+        sheet.detents = @[[UISheetPresentationControllerDetent customDetentWithIdentifier:@"bureau.pc" resolver:^CGFloat(id<UISheetPresentationControllerDetentResolutionContext> context) {
+            CGFloat fit = weakRoot.bureauFitHeight;
+            return MIN(fit > 0 ? fit : 440, context.maximumDetentValue);
+        }]];
+    } else {
+        sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
+    }
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+// The PC at the top of its panel: hearth (with its wall), name and state
+- (UIView *)bureauPanelHeaderFor:(BureauCardModel *)m {
+    UIView *header = [[UIView alloc] init];
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    BureauBrickWallView *wall = [[BureauBrickWallView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+    wall.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    BureauRowHearthView *hearth = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+    hearth.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    hearth.closing = m.closing;
+    hearth.waking = m.waking;
+    [hearth setState:m.flame animated:NO];
+    [wall setShown:BureauReachIsWalled(m.reach) animated:NO];
+    [box addSubview:wall];
+    [box addSubview:hearth];
+    UILabel *name = [[UILabel alloc] init];
+    name.text = m.name;
+    name.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    name.adjustsFontForContentSizeCategory = YES;
+    name.numberOfLines = 2;
+    UILabel *status = [[UILabel alloc] init];
+    NSString *reach = [self bureauReachText:m.reach];
+    status.text = m.status;
+    status.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    status.adjustsFontForContentSizeCategory = YES;
+    status.textColor = m.statusOn ? BureauAccent() : UIColor.secondaryLabelColor;
+    status.numberOfLines = 2;
+    UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[name, status]];
+    labels.axis = UILayoutConstraintAxisVertical;
+    labels.spacing = 1;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[box, labels]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 12;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.isAccessibilityElement = YES;
+    row.accessibilityLabel = reach != nil ? [NSString stringWithFormat:@"%@, %@, %@", m.name, m.status, reach] : [NSString stringWithFormat:@"%@, %@", m.name, m.status];
+    row.accessibilityTraits = UIAccessibilityTraitHeader;
+    [header addSubview:row];
+    NSLayoutConstraint *bottom = [row.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-10];
+    bottom.priority = UILayoutPriorityRequired - 1;
+    [NSLayoutConstraint activateConstraints:@[
+        [box.widthAnchor constraintEqualToConstant:44],
+        [box.heightAnchor constraintEqualToConstant:44],
+        [row.topAnchor constraintEqualToAnchor:header.topAnchor constant:22],
+        [row.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:22],
+        [row.trailingAnchor constraintLessThanOrEqualToAnchor:header.trailingAnchor constant:-20],
+        bottom,
+    ]];
+    return header;
+}
+
+- (void)bureauRenameHost:(TemporaryHost *)host {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Renommer %@", BureauDisplayName(host)]
+                                                                   message:@"Seulement sur cet iPhone."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = BureauDisplayName(host);
+        field.placeholder = host.name;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        field.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+        field.returnKeyType = UIReturnKeyDone;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *weakAlert = alert;
+    __weak typeof(self) weakSelf = self;
+    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        BureauSetDisplayName(host, weakAlert.textFields.firstObject.text ?: @"");
+        BureauHaptic(BureauHapticSelection);
+        [weakSelf bureauReloadList];
+        [weakSelf updateHostShortcuts];
+    }];
+    [alert addAction:ok];
+    alert.preferredAction = ok;
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (UIMenu *)bureauMenuForHost:(TemporaryHost *)host {
-    if (host == nil) {
-        return nil;
-    }
-    __weak typeof(self) weakSelf = self;
-    BOOL online = host.state == StateOnline;
-    BOOL paired = host.pairState == PairStatePaired;
-    BOOL session = [self bureauSessionOpen:host];
-    NSMutableArray *main = [NSMutableArray array];
-    if (online && paired) {
-        [main addObject:[UIAction actionWithTitle:(session ? @"Reprendre la session" : @"Se connecter")
-                                            image:[UIImage systemImageNamed:@"play.fill"] identifier:nil
-                                          handler:^(UIAction *a) { [weakSelf bureauOpenHost:host view:nil]; }]];
-        NSMutableArray *apps = [NSMutableArray array];
-        for (TemporaryApp *app in [[host.appList allObjects] sortedArrayUsingSelector:@selector(compareName:)]) {
-            if (app.hidden) {
-                continue;
-            }
-            [apps addObject:[UIAction actionWithTitle:app.name image:nil identifier:nil handler:^(UIAction *a) {
-                [weakSelf appClicked:app view:nil];
-            }]];
-        }
-        if (apps.count > 1) {
-            [main addObject:[UIMenu menuWithTitle:@"Ouvrir une appli" image:[UIImage systemImageNamed:@"square.grid.2x2"] identifier:nil options:0 children:apps]];
-        }
-        if (session) {
-            UIAction *close = [UIAction actionWithTitle:@"Déconnecter le PC" image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil
-                                                handler:^(UIAction *a) { [weakSelf bureauConfirmCloseSession:host]; }];
-            close.attributes = UIMenuElementAttributesDestructive;
-            [main addObject:close];
-        }
-    } else if (online) {
-        [main addObject:[UIAction actionWithTitle:@"Appairer" image:[UIImage systemImageNamed:@"lock.open"] identifier:nil
-                                          handler:^(UIAction *a) { [weakSelf hostClicked:host view:weakSelf.view]; }]];
-    } else if (host.state == StateOffline && host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"]) {
-        [main addObject:[UIAction actionWithTitle:@"Réveiller le PC" image:[UIImage systemImageNamed:@"power"] identifier:nil
-                                          handler:^(UIAction *a) {
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                [WakeOnLanManager wakeHost:host];
-            });
-            BureauHaptic(BureauHapticTap);
-            [BureauMainFrame bureauStartWaking:host];
-        }]];
-    }
-    UIMenu *help = [UIMenu menuWithTitle:@"Dépannage" image:[UIImage systemImageNamed:@"stethoscope"] identifier:nil options:0 children:@[
-        [UIAction actionWithTitle:@"Diagnostic complet" image:[UIImage systemImageNamed:@"waveform.path.ecg"] identifier:nil
-                          handler:^(UIAction *a) { [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil]; }],
-        [UIAction actionWithTitle:(BureauDiagEnabled() ? @"Couper le mode diagnostic" : @"Activer le mode diagnostic")
-                            image:[UIImage systemImageNamed:@"list.bullet.clipboard"] identifier:nil
-                          handler:^(UIAction *a) { [MainFrameViewController bureauToggleDiagnosticMode]; }],
-        [UIAction actionWithTitle:@"Tester le réseau" image:[UIImage systemImageNamed:@"antenna.radiowaves.left.and.right"] identifier:nil
-                          handler:^(UIAction *a) { [weakSelf bureauNetworkTest]; }],
-    ]];
-    UIAction *remove = [UIAction actionWithTitle:@"Retirer ce PC" image:[UIImage systemImageNamed:@"trash"] identifier:nil
-                                         handler:^(UIAction *a) { [weakSelf bureauConfirmRemoveHost:host]; }];
-    remove.attributes = UIMenuElementAttributesDestructive;
-    return [UIMenu menuWithTitle:host.name ?: @"" children:@[
-        [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:main],
-        help,
-        [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[remove]],
-    ]];
-}
-
-- (UISwipeActionsConfiguration *)bureauSwipeActionsAt:(NSIndexPath *)indexPath {
-    if (indexPath.section != 0 || indexPath.item >= (NSInteger)_bureauHostRows.count) {
-        return nil;
-    }
-    TemporaryHost *host = _bureauHostRows[indexPath.item];
-    __weak typeof(self) weakSelf = self;
-    NSMutableArray *actions = [NSMutableArray array];
-    UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Retirer"
-                                                                       handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
-        [weakSelf bureauConfirmRemoveHost:host];
-        done(YES);
-    }];
-    remove.backgroundColor = UIColor.systemRedColor;
-    remove.image = [UIImage systemImageNamed:@"trash"];
-    [actions addObject:remove];
-    if ([self bureauSessionOpen:host] && host.state == StateOnline) {
-        UIContextualAction *close = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Déconnecter"
-                                                                          handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
-            [weakSelf bureauConfirmCloseSession:host];
-            done(YES);
-        }];
-        close.backgroundColor = UIColor.systemOrangeColor;
-        close.image = [UIImage systemImageNamed:@"xmark.circle"];
-        [actions addObject:close];
-    }
-    UISwipeActionsConfiguration *config = [UISwipeActionsConfiguration configurationWithActions:actions];
-    config.performsFirstActionWithFullSwipe = NO;
-    return config;
-}
-
 - (void)bureauConfirmCloseSession:(TemporaryHost *)host {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Déconnecter le PC ?"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Déconnecter %@ ?", BureauDisplayName(host)]
                                                                    message:@"La session ouverte sur le PC se ferme."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
@@ -3445,13 +4575,23 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 }
 
 - (void)bureauConfirmRemoveHost:(TemporaryHost *)host {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Retirer %@ ?", host.name]
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Retirer %@ ?", BureauDisplayName(host)]
                                                                    message:@"Il faudra l'appairer de nouveau pour s'y connecter."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Retirer" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         [[self bureauCellForHost:host].bureauHearth putOut];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            NSString *key = BureauHostKey(host);
+            BureauSetDisplayName(host, @"");
+            NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+            for (NSString *store in @[@"MoonlightBureauSections", @"MoonlightBureauReach"]) {
+                NSMutableDictionary *values = [[defaults dictionaryForKey:store] mutableCopy];
+                if (values[key] != nil) {
+                    [values removeObjectForKey:key];
+                    [defaults setObject:values forKey:store];
+                }
+            }
             [self->_discMan removeHostFromDiscovery:host];
             [[[DataManager alloc] init] removeHost:host];
             @synchronized (hostList) {
@@ -3461,6 +4601,147 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
             [self updateHostShortcuts];
         });
     }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark Moonlight Bureau: the bubble of a hearth
+
+- (void)bureauShowTipForKey:(NSString *)key automatic:(BOOL)automatic {
+    BureauCardModel *m = _bureauModels[key];
+    BureauPCCardCell *cell = [self bureauCardForKey:key];
+    // Touching the hearth whose bubble is open closes it
+    BOOL same = _bureauTip != nil && [_bureauTipKey isEqualToString:key];
+    [self bureauCloseTip];
+    if (same || m == nil || cell == nil || m.reach == BureauReachUnknown || self.presentedViewController != nil) {
+        return;
+    }
+    TemporaryHost *host = m.host;
+    __weak typeof(self) weakSelf = self;
+    NSString *title = @"Seulement sur le même réseau";
+    NSString *detail = nil, *action = nil;
+    void (^handler)(void) = nil;
+    switch (m.reach) {
+        case BureauReachEverywhere:
+            title = @"Accessible partout";
+            break;
+        case BureauReachOff:
+            detail = @"Accès partout désactivé sur cet iPhone";
+            action = @"Activer partout";
+            handler = ^{
+                [weakSelf bureauOpenFreshTailscaleLogin];
+            };
+            break;
+        case BureauReachNotLinked:
+            action = @"Comment faire ?";
+            handler = ^{
+                [weakSelf bureauExplainLink:host];
+            };
+            break;
+        case BureauReachOtherPC:
+            detail = [NSString stringWithFormat:@"Hors du réseau, l'appli joint un seul PC : %@", [self bureauRelayPCName]];
+            break;
+        default:
+            return;
+    }
+    BureauTipView *tip = [[BureauTipView alloc] initWithTitle:title detail:detail action:action handler:handler];
+    UICollectionView *cv = self.collectionView;
+    CGRect visible = UIEdgeInsetsInsetRect(cv.bounds, cv.adjustedContentInset);
+    [tip showPointingAt:cell.bureauHearthBox inView:cv visible:visible];
+    _bureauTip = tip;
+    _bureauTipKey = key;
+    __weak BureauTipView *weakTip = tip;
+    tip.onClose = ^{
+        MainFrameViewController *strongSelf = weakSelf;
+        if (strongSelf != nil && strongSelf->_bureauTip == weakTip) {
+            strongSelf->_bureauTip = nil;
+            strongSelf->_bureauTipKey = nil;
+            strongSelf->_bureauTipTap.enabled = NO;
+        }
+    };
+    if (!automatic) {
+        BureauHaptic(BureauHapticSelection);
+    }
+    // The next touch anywhere closes it (but still does what it touched)
+    if (_bureauTipTap == nil) {
+        _bureauTipTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bureauTipTapped:)];
+        _bureauTipTap.cancelsTouchesInView = NO;
+        _bureauTipTap.delegate = self;
+        [cv addGestureRecognizer:_bureauTipTap];
+    }
+    _bureauTipTap.enabled = YES;
+    NSTimeInterval stay = action != nil ? 6 : 4;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(stay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [weakTip close];
+    });
+}
+
+- (void)bureauTipTapped:(UITapGestureRecognizer *)tap {
+    [self bureauCloseTip];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer == _bureauTipTap) {
+        // Not the bubble itself (its button), not a hearth (it opens or closes a bubble itself)
+        return _bureauTip != nil && ![touch.view isDescendantOfView:_bureauTip] && touch.view.tag != BureauHearthBoxTag;
+    }
+    return YES;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return gestureRecognizer == _bureauTipTap;
+}
+
+- (void)bureauCloseTip {
+    BureauTipView *tip = _bureauTip;
+    _bureauTip = nil;
+    _bureauTipKey = nil;
+    _bureauTipTap.enabled = NO;
+    [tip close];
+}
+
+// The first wall ever shown: its bubble opens by itself, once
+- (void)bureauMaybeShowFirstTip {
+    if (_bureauTipScheduled || [[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauWallTipShown"]) {
+        return;
+    }
+    for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
+        if (![cell isKindOfClass:[BureauPCCardCell class]]) {
+            continue;
+        }
+        NSString *key = ((BureauPCCardCell *)cell).bureauKey;
+        if (key == nil || !BureauReachIsWalled(_bureauModels[key].reach)) {
+            continue;
+        }
+        _bureauTipScheduled = YES;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            MainFrameViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                return;
+            }
+            strongSelf->_bureauTipScheduled = NO;
+            if (strongSelf.view.window == nil || strongSelf.navigationController.topViewController != strongSelf ||
+                strongSelf.presentedViewController != nil || strongSelf->_bureauTip != nil ||
+                !BureauReachIsWalled(strongSelf->_bureauModels[key].reach)) {
+                return;
+            }
+            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauWallTipShown"];
+            [strongSelf bureauShowTipForKey:key automatic:YES];
+        });
+        return;
+    }
+}
+
+- (void)bureauExplainLink:(TemporaryHost *)host {
+    NSString *name = BureauDisplayName(host);
+    NSString *account = [_bureauTailscale[@"account"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"account"] : @"";
+    NSString *message = account.length > 0
+        ? [NSString stringWithFormat:@"Sur %@, connecte Tailscale au compte %@.", name, account]
+        : [NSString stringWithFormat:@"Sur %@, connecte Tailscale au même compte que cet iPhone.", name];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Rendre %@ accessible partout", name]
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3943,11 +5224,19 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 }
 
 - (void)bureauAutoLaunchIfPending:(TemporaryHost *)host {
-    if (_bureauAutoLaunchUntil == nil || [_bureauAutoLaunchUntil timeIntervalSinceNow] < 0 || host != _selectedHost) {
-        _bureauAutoLaunchUntil = nil;
+    if (host == nil || _selectedHost == nil || ![BureauHostKey(host) isEqualToString:BureauHostKey(_selectedHost)]) {
+        return;   // another PC's apps came in: a wait for this one goes on
+    }
+    BOOL wanted = _bureauAutoLaunchUntil != nil && [_bureauAutoLaunchUntil timeIntervalSinceNow] > 0;
+    _bureauAutoLaunchUntil = nil;
+    _bureauPendingFetch = NO;
+    // Its card stops saying "Connexion…"
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self bureauReloadList];
+    });
+    if (!wanted) {
         return;
     }
-    _bureauAutoLaunchUntil = nil;
     if (self.navigationController.topViewController != self || self.presentedViewController != nil) {
         return;
     }
@@ -3999,9 +5288,10 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     return UIInterfaceOrientationMaskAllButUpsideDown;
 }
 
-// Background and PC row follow the size (rotation, first layout)
+// "Ajouter un PC" and the blur under the status bar follow the safe area (rotation, first layout)
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    [self bureauLayoutBars];
 }
 
 // After a rotation, lay everything out again for the final size
@@ -4043,9 +5333,12 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [[self revealViewController] setPrimaryViewController:self];
 #endif
     
-    // Already shown in viewWillAppear, with the transition (shown here after the list
-    // appeared, the bar slid in and pushed the list down: the "jump" back from a session)
+#if TARGET_OS_TV
     [self.navigationController setNavigationBarHidden:NO animated:NO];
+#else
+    // Accio PC: no bar at the top of "Mes PC" (title and gear are in the page)
+    [self.navigationController setNavigationBarHidden:YES animated:NO];
+#endif
     
 #if !TARGET_OS_TV
     self.view.window.tintColor = BureauAccent();
@@ -4115,22 +5408,8 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 {
     [super viewWillAppear:animated];
 #if !TARGET_OS_TV
-    // Back from a session: the bar fades in with the flame instead of sliding down (the list does
-    // not move); otherwise as usual
-    id<UIViewControllerTransitionCoordinator> coordinator = self.transitionCoordinator;
-    UIViewController *leaving = [coordinator viewControllerForKey:UITransitionContextFromViewControllerKey];
-    if (animated && [leaving isKindOfClass:[StreamFrameViewController class]] && self.navigationController.navigationBarHidden) {
-        UINavigationBar *bar = self.navigationController.navigationBar;
-        [self.navigationController setNavigationBarHidden:NO animated:NO];
-        bar.alpha = 0;
-        [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-            bar.alpha = 1;
-        } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-            bar.alpha = 1;
-        }];
-    } else {
-        [self.navigationController setNavigationBarHidden:NO animated:animated];
-    }
+    // Accio PC: no bar at the top of "Mes PC" (title and gear are in the page)
+    [self.navigationController setNavigationBarHidden:YES animated:NO];
 #endif
     
     // We can get here on home press while streaming
@@ -4220,7 +5499,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
             if ([host.appList count] > 0) {
                 UIApplicationShortcutItem* shortcut = [[UIApplicationShortcutItem alloc]
                                                        initWithType:@"PC"
-                                                       localizedTitle:host.name
+                                                       localizedTitle:BureauDisplayName(host)
                                                        localizedSubtitle:@"Connexion directe"
                                                        icon:[UIApplicationShortcutIcon iconWithType:UIApplicationShortcutIconTypePlay]
                                                        userInfo:[NSDictionary dictionaryWithObject:host.uuid forKey:@"UUID"]];
@@ -4465,88 +5744,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 #endif
 }
 
-#if !TARGET_OS_TV
-- (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
-    if ([self bureauIsEmptyCard:indexPath]) {
-        return [collectionView dequeueReusableCellWithReuseIdentifier:@"BureauEmpty" forIndexPath:indexPath];
-    }
-    UICollectionViewListCell* cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"BureauRow" forIndexPath:indexPath];
-    [self bureauConfigureCell:cell at:indexPath];
-    return cell;
-}
-
-- (UICollectionReusableView *)collectionView:(UICollectionView *)collectionView viewForSupplementaryElementOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)indexPath {
-    UICollectionViewListCell* footer = [collectionView dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:@"BureauFooter" forIndexPath:indexPath];
-    UIListContentConfiguration* c = [UIListContentConfiguration groupedFooterConfiguration];
-    if (indexPath.section == 0) {
-        c.text = _bureauHostRows.count == 0 ?
-            @"Aucun PC pour l'instant. Il apparaît tout seul quand l'accès à distance est actif ou sur le même Wi-Fi ; sinon, ajoute-le avec son adresse." :
-            @"Toucher un PC pour l'utiliser. Le bouton … ou un appui long donnent les autres options ; glisser vers la gauche pour déconnecter ou retirer.";
-    } else {
-        c.text = @"Tailscale (gratuit) relie l'iPhone à ton PC partout, en Wi-Fi comme en 4G/5G.";
-    }
-    footer.contentConfiguration = c;
-    return footer;
-}
-
-- (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
-    [collectionView deselectItemAtIndexPath:indexPath animated:YES];
-    UICollectionViewCell* cell = [collectionView cellForItemAtIndexPath:indexPath];
-    if (indexPath.section == 1) {
-        [self bureauShowTailscale];
-    } else if (indexPath.item < (NSInteger)_bureauHostRows.count) {
-        [self bureauOpenHost:_bureauHostRows[indexPath.item] view:cell];
-    } else {
-        [self addHostClicked];
-    }
-}
-
-- (UIContextMenuConfiguration *)collectionView:(UICollectionView *)collectionView contextMenuConfigurationForItemAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
-    if (indexPath.section != 0 || indexPath.item >= (NSInteger)_bureauHostRows.count) {
-        return nil;
-    }
-    TemporaryHost* host = _bureauHostRows[indexPath.item];
-    __weak typeof(self) weakSelf = self;
-    NSString *status = nil;
-    BureauFlameState flame = [self bureauFlameForHost:host status:&status];
-    NSString *name = host.name ?: @"PC";
-    return [UIContextMenuConfiguration configurationWithIdentifier:host.uuid
-                                                   previewProvider:^UIViewController *{
-        return [[BureauHostPreviewController alloc] initWithName:name status:status flame:flame];
-    } actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
-        return [weakSelf bureauMenuForHost:host];
-    }];
-}
-
-// Touching the preview opens the PC
-- (void)collectionView:(UICollectionView *)collectionView willPerformPreviewActionForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionCommitAnimating>)animator {
-    NSString *uuid = [(id)configuration.identifier isKindOfClass:[NSString class]] ? (NSString *)configuration.identifier : nil;
-    TemporaryHost *host = nil;
-    for (TemporaryHost *h in _bureauHostRows) {
-        if (uuid != nil && [h.uuid isEqualToString:uuid]) {
-            host = h;
-            break;
-        }
-    }
-    if (host == nil) {
-        return;
-    }
-    animator.preferredCommitStyle = UIContextMenuInteractionCommitStyleDismiss;
-    __weak typeof(self) weakSelf = self;
-    [animator addCompletion:^{
-        [weakSelf bureauOpenHost:host view:nil];
-    }];
-}
-
-- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)collectionView {
-    return 2; // PCs (+ add), remote access
-}
-
-- (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
-    // No PC: a card with a sleeping hearth comes before "Ajouter un PC"
-    return section == 0 ? _bureauHostRows.count + (_bureauHostRows.count == 0 ? 2 : 1) : 1;
-}
-#else
+#if TARGET_OS_TV
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
     UICollectionViewCell* cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"AppCell" forIndexPath:indexPath];
     
