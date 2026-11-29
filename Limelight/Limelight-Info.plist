@@ -37,6 +37,8 @@
 	<true/>
 	<key>LSSupportsGameMode</key>
 	<true/>
+	<key>GCSupportsGameMode</key>
+	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSApplicationCategoryType</key>

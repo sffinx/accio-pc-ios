@@ -331,6 +331,29 @@ static UIVisualEffect *BureauGlassEffect(void) {
                 @"run": BureauCopy(^{ [weakSelf bureauConfirmReset]; })},
           ]},
     ];
+    // Mode Jeu (iOS 18 and later). iOS turns it on by itself at each launch (Accio PC declares
+    // itself a game: LSSupportsGameMode, GCSupportsGameMode, games category) and no app can switch
+    // it or read it. The row says who manages it, when to keep it, and where to switch it.
+    if (@available(iOS 18.0, *)) {
+        NSMutableArray *sections = [_sections mutableCopy];
+        NSUInteger remote = [sections indexOfObjectPassingTest:^BOOL(NSDictionary *section, NSUInteger index, BOOL *stop) {
+            return [section[@"h"] isEqualToString:@"Accès partout"];
+        }];
+        [sections insertObject:@{@"h": @"Mode Jeu",
+                                 @"f": @"Fréquence Bluetooth doublée : manettes et AirPods plus réactifs.",
+                                 @"r": @[@{@"t": @"Mode Jeu", @"k": @"value", @"val": @"Géré par iOS",
+                                           @"run": BureauCopy(^{ [weakSelf bureauExplainGameMode]; })}]}
+                       atIndex:(remote == NSNotFound ? sections.count : remote)];
+        _sections = sections;
+    }
+}
+
+- (void)bureauExplainGameMode {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Mode Jeu"
+        message:@"iOS l'allume à chaque ouverture. Pour jouer, garde-le : manettes et AirPods répondent plus vite. Pour le bureau seul, éteins-le : centre de contrôle, « Incrustation dans les jeux », puis Commandes › Mode Jeu. iOS retient ce choix."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (NSDictionary *)bureauTailscale {
