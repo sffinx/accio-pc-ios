@@ -131,147 +131,23 @@ static NSString *const BUREAU_SHOW_DATA_KEY = @"MoonlightBureauShowData";
 }
 @end
 
-// Paste in one go: the whole text goes to the PC's clipboard helper
-// (Client - Téléphone\Presse-Papiers-Tel.ps1 on the PC, port = Sunshine HTTP port - 2), which
-// answers "OK"; the app then presses Ctrl+V. Typing it key by key was slow and could mix up.
-// Raw TCP with a fixed first line, so a web page cannot imitate it. Background thread only.
-static int BureauHelperConnect(NSString *address, unsigned short port) {
-    struct addrinfo hints = {0};
-    struct addrinfo *res = NULL;
-    hints.ai_socktype = SOCK_STREAM;
-    char portString[8];
-    snprintf(portString, sizeof(portString), "%u", port);
-    if (getaddrinfo(address.UTF8String, portString, &hints, &res) != 0 || res == NULL) {
-        return -1;
-    }
-    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (fd < 0) {
-        freeaddrinfo(res);
-        return -1;
-    }
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-    int flags = fcntl(fd, F_GETFL, 0);
-    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    int rc = connect(fd, res->ai_addr, res->ai_addrlen);
-    freeaddrinfo(res);
-    if (rc != 0 && errno != EINPROGRESS) {
-        close(fd);
-        return -1;
-    }
-    if (rc != 0) {
-        fd_set writable;
-        FD_ZERO(&writable);
-        FD_SET(fd, &writable);
-        struct timeval wait = { 2, 0 };
-        int err = 0;
-        socklen_t len = sizeof(err);
-        if (select(fd + 1, NULL, &writable, NULL, &wait) <= 0 ||
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err != 0) {
-            close(fd);
-            return -1;
-        }
-    }
-    fcntl(fd, F_SETFL, flags);
-    struct timeval timeout = { 5, 0 };
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    return fd;
-}
-
-static BOOL BureauHelperSend(int fd, NSData *data) {
-    const uint8_t *bytes = data.bytes;
-    size_t sent = 0;
-    while (sent < data.length) {
-        ssize_t n = send(fd, bytes + sent, data.length - sent, 0);
-        if (n <= 0) {
-            return NO;
-        }
-        sent += (size_t)n;
-    }
-    return YES;
-}
-
-static BOOL BureauHelperRead(int fd, void *buffer, size_t length) {
-    size_t got = 0;
-    while (got < length) {
-        ssize_t n = recv(fd, (uint8_t *)buffer + got, length - got, 0);
-        if (n <= 0) {
-            return NO;
-        }
-        got += (size_t)n;
-    }
-    return YES;
-}
-
-// iPhone -> PC: the helper sets the PC clipboard and answers "OK"
-static BOOL BureauSendToPCClipboard(NSString *address, unsigned short port, NSData *data) {
-    int fd = BureauHelperConnect(address, port);
-    if (fd < 0) {
-        return NO;
-    }
+// The clipboard and diagnostics share the same pinned, mutually authenticated connection code.
+static BOOL BureauSendToPCClipboard(NSString *address, unsigned short port, NSData *pin, NSData *data) {
     NSMutableData *message = [[[NSString stringWithFormat:@"MBCLIP1 %lu\n", (unsigned long)data.length]
                                dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
     [message appendData:data];
-    char reply[3];
-    BOOL ok = BureauHelperSend(fd, message) && BureauHelperRead(fd, reply, 3) && memcmp(reply, "OK\n", 3) == 0;
-    close(fd);
-    return ok;
+    return [BureauHelperRequest(address, port, pin, message, 5) isEqualToString:@"OK"];
 }
 
-static BOOL BureauHelperReadLine(int fd, char *line, size_t size) {
-    size_t used = 0;
-    while (used < size - 1 && BureauHelperRead(fd, line + used, 1)) {
-        if (line[used] == '\n') {
-            line[used] = 0;
-            return YES;
-        }
-        used++;
-    }
-    line[used] = 0;
-    return NO;
+static long long BureauFetchPCClipboardSequence(NSString *address, unsigned short port, NSData *pin) {
+    NSString *line = BureauHelperRequest(address, port, pin, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 5);
+    long long seq = -1;
+    return line && sscanf(line.UTF8String, "MBSEQ %lld", &seq) == 1 ? seq : -1;
 }
 
-// Windows clipboard change counter (GetClipboardSequenceNumber), -1 if unknown (older helper)
-static long long BureauFetchPCClipboardSequence(NSString *address, unsigned short port) {
-    int fd = BureauHelperConnect(address, port);
-    if (fd < 0) {
-        return -1;
-    }
-    long long sequence = -1;
-    char line[40];
-    if (BureauHelperSend(fd, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding]) &&
-        BureauHelperReadLine(fd, line, sizeof(line))) {
-        long long value = 0;
-        if (sscanf(line, "MBSEQ %lld", &value) == 1) {
-            sequence = value;
-        }
-    }
-    close(fd);
-    return sequence;
-}
-
-// PC -> iPhone: "MBCOPY1", the helper answers "MBTEXT <bytes>" and the PC clipboard text.
-// nil if the PC did not answer, @"" if its clipboard holds no text.
-static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port) {
-    int fd = BureauHelperConnect(address, port);
-    if (fd < 0) {
-        return nil;
-    }
-    NSString *result = nil;
-    if (BureauHelperSend(fd, [@"MBCOPY1\n" dataUsingEncoding:NSUTF8StringEncoding])) {
-        char line[40];
-        BOOL complete = BureauHelperReadLine(fd, line, sizeof(line));
-        unsigned long length = 0;
-        if (complete && sscanf(line, "MBTEXT %lu", &length) == 1 && length <= 4 * 1024 * 1024) {
-            NSMutableData *data = [NSMutableData dataWithLength:length];
-            if (length == 0 || BureauHelperRead(fd, data.mutableBytes, length)) {
-                result = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            }
-        }
-    }
-    close(fd);
-    return result;
+static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port, NSData *pin) {
+    NSData *text = BureauHelperExchange(address, port, pin, [@"MBCOPY1\n" dataUsingEncoding:NSUTF8StringEncoding], YES, 5);
+    return text ? [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding] : nil;
 }
 
 #pragma mark - Accio PC: the fire (interfaces in BureauFire.h)
@@ -4504,7 +4380,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // The PC clipboard helper: same address as the stream, port = Sunshine HTTP port - 2
 - (NSString *)bureauHelperAddress:(unsigned short *)port {
     NSString *active = self.streamConfig.host ?: @"";
-    *port = (unsigned short)([Utils addressPortStringToPort:active] - 2);
+    *port = (unsigned short)([Utils addressPortStringToPort:active] - 3);
     return [Utils addressPortStringToAddress:active];
 }
 
@@ -4513,7 +4389,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     NSString *address = [self bureauHelperAddress:&port];
     NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
     dispatch_async(BureauInputQueue(), ^{
-        if (address.length > 0 && BureauSendToPCClipboard(address, port, data)) {
+        if (address.length > 0 && BureauSendToPCClipboard(address, port, self.streamConfig.serverCert, data)) {
             usleep(50 * 1000);
             [self bureauKeyPressSync:BUREAU_VK_V modifiers:MODIFIER_CTRL];
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -4539,7 +4415,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             // Ctrl+C, then wait until the PC clipboard really changes (up to 1.5 s): ready as
             // soon as the PC app has copied, and an unchanged clipboard means nothing was
             // selected (before, its old content was taken as if it were the selection)
-            long long before = BureauFetchPCClipboardSequence(address, port);
+            long long before = BureauFetchPCClipboardSequence(address, port, self.streamConfig.serverCert);
             [self bureauKeyPressSync:BUREAU_VK_C modifiers:MODIFIER_CTRL];
             if (before < 0) {
                 usleep(300 * 1000); // helper without the change counter
@@ -4547,7 +4423,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 nothingSelected = YES;
                 for (int i = 0; i < 15; i++) {
                     usleep(100 * 1000);
-                    long long now = BureauFetchPCClipboardSequence(address, port);
+                    long long now = BureauFetchPCClipboardSequence(address, port, self.streamConfig.serverCert);
                     if (now >= 0 && now != before) {
                         nothingSelected = NO;
                         usleep(50 * 1000); // some apps write several formats one after another
@@ -4560,7 +4436,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         if (nothingSelected) {
             text = @"";
         } else if (address.length > 0) {
-            text = BureauFetchPCClipboard(address, port);
+            text = BureauFetchPCClipboard(address, port, self.streamConfig.serverCert);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (text == nil) {

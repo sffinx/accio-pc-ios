@@ -19,14 +19,15 @@ jobs:
     name: IPA iOS
     runs-on: macos-latest
     permissions:
-      contents: write
+      contents: read
     timeout-minutes: 40
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Version et nouveautés
         # Version publiée et texte « Quoi de neuf » : la première section de NOUVEAUTES.md. Refuse une
@@ -75,9 +76,9 @@ jobs:
           xcodebuild -downloadPlatform iOS || echo "::warning::xcodebuild -downloadPlatform iOS a échoué (simulateur seulement), compilation iphoneos poursuivie"
 
       - name: Go (Tailscale intégré)
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: stable
+          go-version: '1.27.4'
           cache: false
 
       - name: Build Tailscale bridge (libtsbridge.a, iOS arm64)
@@ -85,15 +86,15 @@ jobs:
         working-directory: libs/tsbridge/src
         run: |
           set -euo pipefail
-          go get tailscale.com@v1.106.1  # mise à jour : changer la version ici
-          go mod tidy
+          go mod download
+          go mod verify
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           export CGO_ENABLED=1 GOOS=ios GOARCH=arm64
           export CC="$(xcrun --sdk iphoneos --find clang)"
           export CGO_CFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=15.0"
           export CGO_LDFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=15.0"
           mkdir -p ../lib/iOS
-          go build -trimpath -ldflags="-s -w" -buildmode=c-archive -o ../lib/iOS/libtsbridge.a .
+          go build -mod=readonly -trimpath -ldflags="-s -w" -buildmode=c-archive -o ../lib/iOS/libtsbridge.a .
           ls -l ../lib/iOS
           grep tailscale.com go.mod
 
@@ -121,18 +122,32 @@ jobs:
           shasum -a 256 MoonlightBureau.ipa
 
       - name: Upload IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: MoonlightBureau-ipa
-          path: MoonlightBureau.ipa
+          path: |
+            MoonlightBureau.ipa
+            nouveautes.md
+            nouveautes.txt
           retention-days: 30
 
+  publish:
+    if: github.ref == 'refs/heads/bureau'
+    needs: ipa
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: MoonlightBureau-ipa
       - name: Publish release "latest" + SideStore source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          INFO=$(find Payload -maxdepth 2 -name Info.plist | head -1)
+          unzip -p MoonlightBureau.ipa 'Payload/*.app/Info.plist' > Info.plist
+          INFO=Info.plist
           VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$INFO")
           BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$INFO")
           BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$INFO")

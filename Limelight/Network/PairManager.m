@@ -92,7 +92,6 @@
     NSData* salt = [Utils randomBytes:16];
     NSData* saltedPIN = [self concatData:salt with:[PIN dataUsingEncoding:NSUTF8StringEncoding]];
 
-    Log(LOG_I, @"PIN: %@, salt %@", PIN, salt);
     
     HttpResponse* pairResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:pairResp withUrlRequest:[_httpManager newPairRequest:salt clientCert:_clientCert]]];
@@ -115,6 +114,10 @@
     
     // Pin the cert for TLS usage on this host
     NSData* derCertBytes = [CryptoManager pemToDer:[Utils hexToBytes:plainCert]];
+    if (!derCertBytes.length) {
+        [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Certificat du PC invalide."];
+        return;
+    }
     [_httpManager setServerCert:derCertBytes];
     
     CryptoManager* cryptoMan = [[CryptoManager alloc] init];
@@ -142,6 +145,10 @@
     }
     
     NSData* encServerChallengeResp = [Utils hexToBytes:[challengeResp getStringTag:@"challengeresponse"]];
+    if (encServerChallengeResp.length != 48) {
+        [self finishPairing:bgId forResponse:challengeResp withFallbackError:@"Réponse d’appairage invalide."];
+        return;
+    }
     NSData* decServerChallengeResp = [cryptoMan aesDecrypt:encServerChallengeResp withKey:aesKey];
     
     NSData* serverResponse = [decServerChallengeResp subdataWithRange:NSMakeRange(0, hashLength)];
@@ -171,6 +178,10 @@
     }
     
     NSData* serverSecretResp = [Utils hexToBytes:[secretResp getStringTag:@"pairingsecret"]];
+    if (serverSecretResp.length <= 16) {
+        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Signature du PC incomplète."];
+        return;
+    }
     NSData* serverSecret = [serverSecretResp subdataWithRange:NSMakeRange(0, 16)];
     NSData* serverSignature = [serverSecretResp subdataWithRange:NSMakeRange(16, serverSecretResp.length - 16)];
     

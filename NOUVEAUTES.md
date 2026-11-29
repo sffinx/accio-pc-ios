@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.4.0-alpha
+
+- Le presse-papiers et les rapports vérifient l’identité du PC et du téléphone, sur le réseau local comme avec l’accès partout. La mise à jour du service PC est nécessaire.
+- La clé d’appairage du téléphone passe dans le trousseau iOS.
+
 ## 0.3.2-alpha
 
 - Correctif : avec l'accès partout en pause, « Déconnecter le PC… » et l'envoi d'un diagnostic passent aussi par le réseau local.

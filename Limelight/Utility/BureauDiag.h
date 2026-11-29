@@ -40,4 +40,5 @@ void BureauDiagPersist(void);
 
 // One request line to the PC helper (Presse-Papiers-Tel.ps1), first reply line back; nil if the
 // PC did not answer. Background thread only.
-NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *payload, double timeoutSeconds);
+NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *serverCert, NSData *payload, BOOL textReply, double timeoutSeconds);
+NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *serverCert, NSData *payload, double timeoutSeconds);

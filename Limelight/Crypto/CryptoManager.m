@@ -7,6 +7,7 @@
 //
 
 #import "CryptoManager.h"
+#import <Security/Security.h>
 #import "mkcert.h"
 
 #include <openssl/sha.h>
@@ -93,6 +94,7 @@ static NSData* p12 = nil;
     BIO* bio = BIO_new_mem_buf([pemCertBytes bytes], (int)[pemCertBytes length]);
     x509 = PEM_read_bio_X509(bio, NULL, NULL, NULL);
     BIO_free(bio);
+    if (!x509) return nil;
     
     bio = BIO_new(BIO_s_mem());
     i2d_X509_bio(bio, x509);
@@ -169,56 +171,9 @@ static NSData* p12 = nil;
     return signedData;
 }
 
-+ (NSData*) readCryptoObject:(NSString*)item {
-#if TARGET_OS_TV
-    return [[NSUserDefaults standardUserDefaults] dataForKey:item];
-#else
-    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    NSString *documentsDirectory = [paths objectAtIndex:0];
-    NSString *file = [documentsDirectory stringByAppendingPathComponent:item];
-    return [NSData dataWithContentsOfFile:file];
-#endif
-}
-
-+ (void) writeCryptoObject:(NSString*)item data:(NSData*)data {
-#if TARGET_OS_TV
-    [[NSUserDefaults standardUserDefaults] setObject:data forKey:item];
-#else
-    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    NSString *documentsDirectory = [paths objectAtIndex:0];
-    NSString *file = [documentsDirectory stringByAppendingPathComponent:item];
-    [data writeToFile:file atomically:NO];
-#endif
-}
-
-+ (NSData*) readCertFromFile {
-    if (cert == nil) {
-        cert = [CryptoManager readCryptoObject:@"client.crt"];
-    }
-    return cert;
-}
-
-+ (NSData*) readP12FromFile {
-    if (p12 == nil) {
-        p12 = [CryptoManager readCryptoObject:@"client.p12"];
-    }
-    return p12;
-}
-
-+ (NSData*) readKeyFromFile {
-    if (key == nil) {
-        key = [CryptoManager readCryptoObject:@"client.key"];
-    }
-    return key;
-}
-
-+ (bool) keyPairExists {
-    bool keyFileExists = [CryptoManager readCryptoObject:@"client.key"] != nil;
-    bool p12FileExists = [CryptoManager readCryptoObject:@"client.p12"] != nil;
-    bool certFileExists = [CryptoManager readCryptoObject:@"client.crt"] != nil;
-    
-    return keyFileExists && p12FileExists && certFileExists;
-}
++ (NSData*)readCertFromFile { if (!cert) [self generateKeyPairUsingSSL]; return cert; }
++ (NSData*)readKeyFromFile { if (!key) [self generateKeyPairUsingSSL]; return key; }
++ (NSData*)readP12FromFile { if (!p12) [self generateKeyPairUsingSSL]; return p12; }
 
 + (NSData *)getSignatureFromCert:(NSData *)cert {
     BIO* bio = BIO_new_mem_buf([cert bytes], (int)[cert length]);
@@ -283,26 +238,87 @@ static NSData* p12 = nil;
     return data;
 }
 
-+ (void) generateKeyPairUsingSSL {
-    static dispatch_once_t pred;
-    dispatch_once(&pred, ^{
-        if (![CryptoManager keyPairExists]) {
-            Log(LOG_I, @"Generating Certificate... ");
-            CertKeyPair certKeyPair = generateCertKeyPair();
-            
-            NSData* certData = [CryptoManager getCertFromCertKeyPair:&certKeyPair];
-            NSData* p12Data = [CryptoManager getP12FromCertKeyPair:&certKeyPair];
-            NSData* keyData = [CryptoManager getKeyFromCertKeyPair:&certKeyPair];
-            
-            freeCertKeyPair(certKeyPair);
-            
-            [CryptoManager writeCryptoObject:@"client.crt" data:certData];
-            [CryptoManager writeCryptoObject:@"client.p12" data:p12Data];
-            [CryptoManager writeCryptoObject:@"client.key" data:keyData];
-            
-            Log(LOG_I, @"Certificate created");
++ (void)generateKeyPairUsingSSL {
+    @synchronized(self) {
+        if (cert && p12 && key) return;
+        NSArray *names = @[@"client.crt", @"client.key", @"client.p12"];
+        NSMutableDictionary *identity = [NSMutableDictionary dictionary];
+#if TARGET_OS_TV
+        for (NSString *name in names) identity[name] = [NSUserDefaults.standardUserDefaults dataForKey:name];
+#else
+        NSDictionary *item = @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+                               (__bridge id)kSecAttrService: NSBundle.mainBundle.bundleIdentifier,
+                               (__bridge id)kSecAttrAccount: @"SunshineClientIdentity"};
+        NSMutableDictionary *query = [item mutableCopy];
+        query[(__bridge id)kSecReturnData] = @YES;
+        CFTypeRef stored = NULL;
+        OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &stored);
+        NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        if (status == errSecSuccess) {
+            NSDictionary *saved = [NSPropertyListSerialization propertyListWithData:CFBridgingRelease(stored) options:0 format:nil error:nil];
+            if (![saved isKindOfClass:NSDictionary.class] || saved.count != names.count) {
+                Log(LOG_E, @"Identité du trousseau illisible.");
+                return;
+            }
+            [identity addEntriesFromDictionary:saved];
+        } else if (status == errSecItemNotFound) {
+            for (NSString *name in names) {
+                NSURL *url = [documents URLByAppendingPathComponent:name];
+                NSError *error = nil;
+                NSData *legacy = [NSData dataWithContentsOfURL:url options:0 error:&error];
+                if (!legacy && !([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError)) {
+                    Log(LOG_E, @"Lecture de l’identité impossible (%ld).", (long)error.code);
+                    return;
+                }
+                identity[name] = legacy;
+            }
+        } else {
+            Log(LOG_E, @"Trousseau indisponible (%d).", (int)status);
+            return;
         }
-    });
+#endif
+        if (identity.count == 0) {
+            CertKeyPair pair = generateCertKeyPair();
+            identity[names[0]] = [self getCertFromCertKeyPair:&pair];
+            identity[names[1]] = [self getKeyFromCertKeyPair:&pair];
+            identity[names[2]] = [self getP12FromCertKeyPair:&pair];
+            freeCertKeyPair(pair);
+        }
+        for (NSString *name in names) {
+            if (![identity[name] isKindOfClass:NSData.class] || [identity[name] length] == 0) {
+                Log(LOG_E, @"Identité d’appairage incomplète.");
+                return;
+            }
+        }
+#if TARGET_OS_TV
+        for (NSString *name in names) [NSUserDefaults.standardUserDefaults setObject:identity[name] forKey:name];
+#else
+        if (status == errSecItemNotFound) {
+            NSData *encoded = [NSPropertyListSerialization dataWithPropertyList:identity format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+            if (!encoded) return;
+            NSMutableDictionary *insert = [item mutableCopy];
+            insert[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+            insert[(__bridge id)kSecValueData] = encoded;
+            status = SecItemAdd((__bridge CFDictionaryRef)insert, NULL);
+            if (status == errSecSuccess) status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &stored);
+            if (status != errSecSuccess || ![CFBridgingRelease(stored) isEqual:encoded]) {
+                Log(LOG_E, @"Écriture du trousseau non vérifiée (%d).", (int)status);
+                return;
+            }
+        }
+        for (NSString *name in names) {
+            NSURL *url = [documents URLByAppendingPathComponent:name];
+            if ([[NSData dataWithContentsOfURL:url] isEqual:identity[name]]) {
+                NSError *error = nil;
+                if (![NSFileManager.defaultManager removeItemAtURL:url error:&error])
+                    Log(LOG_W, @"Ancienne copie de l’identité encore présente (%ld).", (long)error.code);
+            }
+        }
+#endif
+        cert = identity[names[0]];
+        key = identity[names[1]];
+        p12 = identity[names[2]];
+    }
 }
 
 @end

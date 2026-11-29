@@ -5164,6 +5164,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }
     [ts removeObjectForKey:@"authURL"];
     [ts removeObjectForKey:@"account"];
+    [ts removeObjectsForKeys:@[@"log", @"selfIP", @"target", @"lan"]];
     report[@"ts"] = ts;
     NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
     if ([tsState isEqualToString:@"NeedsLogin"]) {
@@ -5184,11 +5185,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     for (NSString *a in addresses) {
         [masked addObject:BureauMaskAddress(a)];
     }
-    NSArray *lanKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][host.uuid] : nil;
-    NSString *tailnetKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauTailnetIP"][host.uuid] : nil;
     report[@"host"] = @{@"name": host.name ?: @"", @"paired": @(host.pairState == PairStatePaired), @"state": @(host.state),
-                        @"addr": masked, @"apps": @(host.appList.count),
-                        @"lan": [lanKnown isKindOfClass:[NSArray class]] ? lanKnown : @[], @"tailnet": tailnetKnown ?: @""};
+                        @"addr": masked, @"apps": @(host.appList.count)};
     if (host == nil) {
         BureauAddIssue(issues, @"no_host", @"e", @"Aucun PC enregistré dans l'appli.");
     } else if (host.pairState != PairStatePaired) {
@@ -5240,9 +5238,9 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 
         // PC helper (copy-paste, reports)
         NSString *helperAddress = addresses.count > 0 ? [Utils addressPortStringToAddress:addresses.firstObject] : nil;
-        unsigned short helperPort = addresses.count > 0 ? (unsigned short)([Utils addressPortStringToPort:addresses.firstObject] - 2) : 0;
+        unsigned short helperPort = addresses.count > 0 ? (unsigned short)([Utils addressPortStringToPort:addresses.firstObject] - 3) : 0;
         NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
-        NSString *seq = BureauHelperRequest(helperAddress, helperPort, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3);
+        NSString *seq = BureauHelperRequest(helperAddress, helperPort, host.serverCert, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3);
         tests[@"helper"] = @{@"ok": @(seq != nil), @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))};
         if (seq == nil) {
             BureauAddIssue(issues, @"helper", @"w", @"Service copier-coller du PC injoignable : collage d'un coup, copie vers l'iPhone et envoi de ce rapport impossibles.");
@@ -5269,7 +5267,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil] ?: [NSData data];
         NSMutableData *payload = [[[NSString stringWithFormat:@"MBDIAG1 %lu\n", (unsigned long)json.length] dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
         [payload appendData:json];
-        NSString *reply = seq != nil ? BureauHelperRequest(helperAddress, helperPort, payload, 10) : nil;
+        NSString *reply = seq != nil ? BureauHelperRequest(helperAddress, helperPort, host.serverCert, payload, 10) : nil;
         BOOL sent = [reply isEqualToString:@"OK"];
 
         dispatch_async(dispatch_get_main_queue(), ^{

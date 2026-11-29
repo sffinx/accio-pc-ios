@@ -24,20 +24,21 @@ NSString *const deviceName = @"roth";
 }
 
 + (NSData*) hexToBytes:(NSString*) hex {
-    unsigned long len = [hex length];
-    NSMutableData* data = [NSMutableData dataWithCapacity:len / 2];
-    char byteChars[3] = {'\0','\0','\0'};
-    unsigned long wholeByte;
-    
-    const char *chars = [hex UTF8String];
-    int i = 0;
-    while (i < len) {
-        byteChars[0] = chars[i++];
-        byteChars[1] = chars[i++];
-        wholeByte = strtoul(byteChars, NULL, 16);
-        [data appendBytes:&wholeByte length:1];
+    NSData *ascii = [hex dataUsingEncoding:NSASCIIStringEncoding];
+    if (!ascii || ascii.length % 2 != 0) return nil;
+    const unsigned char *p = ascii.bytes;
+    NSMutableData *data = [NSMutableData dataWithLength:ascii.length / 2];
+    unsigned char *out = data.mutableBytes;
+    for (NSUInteger i = 0; i < ascii.length; i++) {
+        unsigned char c = p[i];
+        int value;
+        if (c >= '0' && c <= '9') value = c - '0';
+        else if (c >= 'A' && c <= 'F') value = c - 'A' + 10;
+        else if (c >= 'a' && c <= 'f') value = c - 'a' + 10;
+        else return nil;
+        if ((i & 1) == 0) out[i / 2] = value << 4;
+        else out[i / 2] |= value;
     }
-    
     return data;
 }
 
@@ -407,19 +408,23 @@ void BureauDiagInstall(void) {
 #endif
 }
 
-NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *payload, double timeoutSeconds) {
+#import "CryptoManager.h"
+#include <openssl/ssl.h>
+#include <openssl/pem.h>
+
+static int BureauConnect(NSString *address, unsigned short port, double timeoutSeconds) {
     struct addrinfo hints = {0};
     struct addrinfo *res = NULL;
     hints.ai_socktype = SOCK_STREAM;
     char portString[8];
     snprintf(portString, sizeof(portString), "%u", port);
     if (address.length == 0 || getaddrinfo(address.UTF8String, portString, &hints, &res) != 0 || res == NULL) {
-        return nil;
+        return -1;
     }
     int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (fd < 0) {
         freeaddrinfo(res);
-        return nil;
+        return -1;
     }
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
@@ -429,7 +434,7 @@ NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *pa
     freeaddrinfo(res);
     if (rc != 0 && errno != EINPROGRESS) {
         close(fd);
-        return nil;
+        return -1;
     }
     if (rc != 0) {
         fd_set writable;
@@ -441,38 +446,85 @@ NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *pa
         if (select(fd + 1, NULL, &writable, NULL, &wait) <= 0 ||
             getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err != 0) {
             close(fd);
-            return nil;
+            return -1;
         }
     }
     fcntl(fd, F_SETFL, flags);
     struct timeval timeout = { (long)timeoutSeconds, 0 };
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    const uint8_t *bytes = payload.bytes;
-    size_t sent = 0;
-    while (sent < payload.length) {
-        ssize_t n = send(fd, bytes + sent, payload.length - sent, 0);
-        if (n <= 0) {
-            close(fd);
-            return nil;
-        }
-        sent += (size_t)n;
+    return fd;
+}
+
+static int BureauVerifyPeer(X509_STORE_CTX *store, void *context) {
+    NSData *expected = (__bridge NSData *)context;
+    X509 *peer = X509_STORE_CTX_get0_cert(store);
+    unsigned char *der = NULL;
+    int length = peer ? i2d_X509(peer, &der) : 0;
+    int ok = length > 0 && (NSUInteger)length == expected.length && memcmp(der, expected.bytes, length) == 0;
+    OPENSSL_free(der);
+    return ok;
+}
+
+NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *serverCert, NSData *payload, BOOL textReply, double timeoutSeconds) {
+    if (!serverCert.length || !payload.length || payload.length > 4 * 1024 * 1024 + 32) return nil;
+    NSData *clientData = [CryptoManager readCertFromFile];
+    NSData *keyData = [CryptoManager readKeyFromFile];
+    if (!clientData.length || !keyData.length) return nil;
+    int fd = BureauConnect(address, port, timeoutSeconds);
+    if (fd < 0) return nil;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    BIO *certBio = BIO_new_mem_buf(clientData.bytes, (int)clientData.length);
+    BIO *keyBio = BIO_new_mem_buf(keyData.bytes, (int)keyData.length);
+    X509 *client = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *key = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    SSL *tls = NULL;
+    NSData *result = nil;
+    // Keep the pinned NSData alive for the complete SSL handshake.
+    __attribute__((objc_precise_lifetime)) NSData *pin = serverCert;
+    if (ctx && client && key && SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+        SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, key) && SSL_CTX_check_private_key(ctx)) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
+        tls = SSL_new(ctx);
     }
-    char line[128];
-    size_t used = 0;
-    BOOL complete = NO;
-    while (used < sizeof(line) - 1) {
-        ssize_t n = recv(fd, line + used, 1, 0);
-        if (n <= 0) {
+    if (tls && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1 &&
+        SSL_write(tls, payload.bytes, (int)payload.length) == (int)payload.length) {
+        char line[48];
+        size_t used = 0;
+        while (used + 1 < sizeof(line) && SSL_read(tls, line + used, 1) == 1) {
+            if (line[used] != '\n') { used++; continue; }
+            line[used] = 0;
+            if (!textReply) {
+                result = [NSData dataWithBytes:line length:used];
+            } else {
+                unsigned long length;
+                char extra;
+                if (sscanf(line, "MBTEXT %lu%c", &length, &extra) == 1 && length <= 4 * 1024 * 1024) {
+                    NSMutableData *body = [NSMutableData dataWithLength:length];
+                    size_t got = 0;
+                    while (got < length) {
+                        int n = SSL_read(tls, (uint8_t *)body.mutableBytes + got, (int)(length - got));
+                        if (n <= 0) break;
+                        got += n;
+                    }
+                    if (got == length) result = body;
+                }
+            }
             break;
         }
-        if (line[used] == '\n') {
-            complete = YES;
-            break;
-        }
-        used++;
     }
+    SSL_free(tls);
+    SSL_CTX_free(ctx);
+    X509_free(client);
+    EVP_PKEY_free(key);
+    BIO_free(certBio);
+    BIO_free(keyBio);
     close(fd);
-    line[used] = 0;
-    return complete ? [NSString stringWithUTF8String:line] : nil;
+    return result;
+}
+
+NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *serverCert, NSData *payload, double timeoutSeconds) {
+    NSData *reply = BureauHelperExchange(address, port, serverCert, payload, NO, timeoutSeconds);
+    return reply ? [[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding] : nil;
 }

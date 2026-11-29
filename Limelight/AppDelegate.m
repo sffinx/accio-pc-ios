@@ -39,7 +39,13 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     // "pc-maison". Its login is kept in Application Support/tailscale.
     NSURL *support = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
     NSString *tsDir = [support.path stringByAppendingPathComponent:@"tailscale"];
-    MBTailscaleStart((char *)tsDir.fileSystemRepresentation, (char *)"iphone-moonlight-bureau", (char *)"pc-maison", 48984, 49010);
+    NSError *stateError = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtURL:tsDir withIntermediateDirectories:YES attributes:nil error:&stateError] ||
+        ![tsDir setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&stateError]) {
+        Log(LOG_E, @"Protection de l’état Tailscale impossible (%ld).", (long)stateError.code);
+    } else {
+        MBTailscaleStart((char *)tsDir.fileSystemRepresentation, (char *)"iphone-moonlight-bureau", (char *)"pc-maison", 48984, 49010);
+    }
     [MainFrameViewController bureauStartNetworkWatch];
 #endif
 #if !TARGET_OS_TV

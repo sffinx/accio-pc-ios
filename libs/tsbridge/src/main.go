@@ -286,7 +286,7 @@ func MBTailscaleLogin() *C.char {
 var relayPorts = func() []int {
 	var ports []int
 	for _, base := range []int{47989, 48989} {
-		for _, off := range []int{-5, -2, 0, 9, 10, 11, 13, 21} {
+		for _, off := range []int{-5, -3, 0, 9, 10, 11, 13, 21} {
 			ports = append(ports, base+off)
 		}
 	}
