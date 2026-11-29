@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.3.1-alpha
+
+- Correctif : avec l'accès partout en pause ou coupé, un PC du même réseau n'apparaît plus « Hors ligne ».
+
 ## 0.3.0-alpha
 
 - Réglages › Accès partout : l'interrupteur met l'accès partout en pause ou le réactive tout de suite, sans se reconnecter.

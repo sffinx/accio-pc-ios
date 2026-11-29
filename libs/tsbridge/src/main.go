@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -56,6 +57,9 @@ var (
 	pathRelay  string
 	pathRx     int64
 	pathTx     int64
+	// The PC's private IPv4 addresses (its endpoints seen by Tailscale): the app finds it there on
+	// the same network when Tailscale is paused or off
+	pathLAN []string
 	lastError  string
 	logLines   []string
 )
@@ -111,6 +115,7 @@ func MBTailscaleStatus() *C.char {
 		"relay":      pathRelay,
 		"rx":         pathRx,
 		"tx":         pathTx,
+		"lan":        pathLAN,
 		"error":      lastError,
 		"log":        logLines,
 	})
@@ -415,12 +420,14 @@ func run(dir string, hostname string, _ int, _ int) {
 
 		mu.Lock()
 		pathDirect, pathRelay, pathRx, pathTx = false, "", 0, 0
+		pathLAN = nil
 		for _, p := range st.Peer {
 			for _, a := range p.TailscaleIPs {
 				if targetIP != "" && a.String() == targetIP {
 					pathDirect = p.CurAddr != ""
 					pathRelay = p.Relay
 					pathRx, pathTx = p.RxBytes, p.TxBytes
+					pathLAN = privateEndpoints(append([]string{p.CurAddr}, p.Addrs...))
 				}
 			}
 		}
@@ -470,6 +477,26 @@ func waitTarget(port int) (string, bool) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// Private IPv4 addresses (10/8, 172.16/12, 192.168/16) among Tailscale endpoints ("ip:port"),
+// without duplicates, in order
+func privateEndpoints(endpoints []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, ep := range endpoints {
+		host, _, err := net.SplitHostPort(ep)
+		if err != nil {
+			continue
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is4() || !ip.IsPrivate() || seen[host] {
+			continue
+		}
+		seen[host] = true
+		out = append(out, host)
+	}
+	return out
 }
 
 func peerOnline(st *ipnstate.Status, ip string) bool {

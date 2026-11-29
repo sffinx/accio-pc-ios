@@ -13,6 +13,39 @@
 #import "HttpRequest.h"
 #import "DataManager.h"
 #import "../Utility/BureauDiag.h"
+#include <ifaddrs.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <net/if.h>
+
+static volatile BOOL BureauRelayUp = NO;
+
+// Is this IPv4 address on the network of the iPhone's Wi-Fi (or Ethernet) right now?
+static BOOL BureauOnPhoneLAN(NSString *ip) {
+    struct in_addr target;
+    if (inet_pton(AF_INET, ip.UTF8String, &target) != 1) {
+        return NO;
+    }
+    BOOL same = NO;
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list) != 0) {
+        return NO;
+    }
+    for (struct ifaddrs *i = list; i != NULL; i = i->ifa_next) {
+        if (i->ifa_addr == NULL || i->ifa_netmask == NULL || i->ifa_addr->sa_family != AF_INET ||
+            strncmp(i->ifa_name, "en", 2) != 0 || !(i->ifa_flags & IFF_UP)) {
+            continue;
+        }
+        uint32_t mine = ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr;
+        uint32_t mask = ((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr;
+        if (mask != 0 && (mine & mask) == (target.s_addr & mask)) {
+            same = YES;
+            break;
+        }
+    }
+    freeifaddrs(list);
+    return same;
+}
 
 @implementation DiscoveryWorker {
     TemporaryHost* _host;
@@ -30,6 +63,10 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 
 - (TemporaryHost*) getHost {
     return _host;
+}
+
++ (void)bureauSetRelayUp:(BOOL)up {
+    BureauRelayUp = up;
 }
 
 - (void)main {
@@ -81,19 +118,49 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         }
     }
     
-    // Moonlight Bureau: the in-app Tailscale relay (127.0.0.1) first. It works everywhere, and
-    // trying a home address first on 4G/5G cost a 5 s timeout per address at each launch.
+    // Moonlight Bureau: the PC's addresses on its home network (learned by the PC list), only when
+    // the iPhone is on that network. Reached through Tailscale, the PC gives its Tailscale address
+    // as its local one, so without them a paused or cut Tailscale left it "Hors ligne" at home.
+    NSMutableArray *home = [NSMutableArray array];
+    NSArray *known = _host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][_host.uuid] : nil;
+    if ([known isKindOfClass:[NSArray class]]) {
+        unsigned short port = 0;
+        for (NSString *a in @[_host.address ?: @"", _host.localAddress ?: @""]) {
+            if ([a containsString:@":"]) {
+                port = [Utils addressPortStringToPort:a];
+                break;
+            }
+        }
+        for (NSString *ip in known) {
+            if (![ip isKindOfClass:[NSString class]] || !BureauOnPhoneLAN(ip)) {
+                continue;
+            }
+            NSString *address = [Utils addressAndPortToAddressPortString:ip port:(port != 0 ? port : 47989)];
+            if (![home containsObject:address]) {
+                [home addObject:address];
+            }
+        }
+    }
+    // The in-app Tailscale relay (127.0.0.1) first while it reaches the PC: it works everywhere, and
+    // trying a home address first on 4G/5G cost a 5 s timeout per address at each launch. When it
+    // does not (Tailscale paused, off or starting), the home-network address goes first.
+    NSMutableArray *relay = [NSMutableArray array];
+    NSMutableArray *rest = [NSMutableArray array];
+    for (NSString *a in array) {
+        if ([home containsObject:a]) {
+            continue;
+        }
+        [([a hasPrefix:@"127.0.0.1:"] ? relay : rest) addObject:a];
+    }
     NSMutableArray *ordered = [NSMutableArray array];
-    for (NSString *a in array) {
-        if ([a hasPrefix:@"127.0.0.1:"]) {
-            [ordered addObject:a];
-        }
+    if (BureauRelayUp) {
+        [ordered addObjectsFromArray:relay];
+        [ordered addObjectsFromArray:home];
+    } else {
+        [ordered addObjectsFromArray:home];
+        [ordered addObjectsFromArray:relay];
     }
-    for (NSString *a in array) {
-        if (![a hasPrefix:@"127.0.0.1:"]) {
-            [ordered addObject:a];
-        }
-    }
+    [ordered addObjectsFromArray:rest];
     return ordered;
 }
 

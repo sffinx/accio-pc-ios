@@ -23,6 +23,7 @@
 #import "WakeOnLanManager.h"
 #import "AppListResponse.h"
 #import "ServerInfoResponse.h"
+#import "DiscoveryWorker.h"
 #import "StreamFrameViewController.h"
 #import "LoadingFrameViewController.h"
 #import "ComputerScrollView.h"
@@ -2984,6 +2985,8 @@ static NSMutableSet* hostList;
         _bureauTsRunningSince = CACurrentMediaTime();
     }
     _bureauTailscale = ts;
+    [DiscoveryWorker bureauSetRelayUp:[ts[@"forwarding"] boolValue]];
+    [self bureauLearnLanAddresses];
     [self bureauReloadList];
     BOOL forwarding = [ts[@"forwarding"] boolValue];
     NSString *state = ts[@"state"];
@@ -3017,6 +3020,98 @@ static NSMutableSet* hostList;
         self.view.window != nil) {
         _bureauTailscaleLoginShown = YES;
         [self bureauShowTailscale];
+    }
+}
+
+// "a.b.c.d" as four numbers, or NO
+static BOOL BureauIPv4(NSString *ip, int parts[4]) {
+    NSArray *pieces = [ip componentsSeparatedByString:@"."];
+    if (pieces.count != 4) {
+        return NO;
+    }
+    NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
+    for (int i = 0; i < 4; i++) {
+        NSString *piece = pieces[i];
+        if (piece.length == 0 || piece.length > 3 || [piece rangeOfCharacterFromSet:digits.invertedSet].location != NSNotFound) {
+            return NO;
+        }
+        parts[i] = piece.intValue;
+        if (parts[i] > 255) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+// 10/8, 172.16/12, 192.168/16
+static BOOL BureauIsPrivateIPv4(NSString *ip) {
+    int p[4];
+    return BureauIPv4(ip, p) && (p[0] == 10 || (p[0] == 172 && p[1] >= 16 && p[1] <= 31) || (p[0] == 192 && p[1] == 168));
+}
+
+// 100.64/10, the addresses Tailscale gives
+static BOOL BureauIsTailnetIPv4(NSString *ip) {
+    int p[4];
+    return BureauIPv4(ip, p) && p[0] == 100 && p[1] >= 64 && p[1] <= 127;
+}
+
+// Each paired PC's addresses on its home network: its own answer there (Sunshine's local
+// address), or its endpoints seen by Tailscale while the relay reaches it. With Tailscale paused,
+// off or starting, the search finds it there when the iPhone is on that network (DiscoveryWorker).
+// Its Tailscale address is kept too: the list knows which PC the relay reaches.
+- (void)bureauLearnLanAddresses {
+    NSDictionary *ts = _bureauTailscale ?: @{};
+    NSString *target = [ts[@"target"] isKindOfClass:[NSString class]] ? ts[@"target"] : @"";
+    NSArray *endpoints = [ts[@"lan"] isKindOfClass:[NSArray class]] ? ts[@"lan"] : @[];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *lan = [[defaults dictionaryForKey:@"MoonlightBureauLanIPs"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *tailnet = [[defaults dictionaryForKey:@"MoonlightBureauTailnetIP"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    BOOL changed = NO;
+    NSArray *hosts;
+    @synchronized (hostList) {
+        hosts = [hostList allObjects];
+    }
+    for (TemporaryHost *h in hosts) {
+        if (h.uuid.length == 0 || !(h.pairState == PairStatePaired || h.serverCert != nil)) {
+            continue;
+        }
+        NSArray *old = [lan[h.uuid] isKindOfClass:[NSArray class]] ? lan[h.uuid] : @[];
+        NSMutableArray *ips = [old mutableCopy];
+        for (NSString *a in @[h.localAddress ?: @"", h.activeAddress ?: @"", h.address ?: @""]) {
+            if (a.length == 0) {
+                continue;
+            }
+            NSString *ip = [Utils addressPortStringToAddress:a];
+            if (BureauIsTailnetIPv4(ip)) {
+                if (![tailnet[h.uuid] isEqual:ip]) {
+                    tailnet[h.uuid] = ip;
+                    changed = YES;
+                }
+            } else if (BureauIsPrivateIPv4(ip)) {
+                // The PC's own answer on its network: first
+                [ips removeObject:ip];
+                [ips insertObject:ip atIndex:0];
+            }
+        }
+        NSString *tailnetIP = tailnet[h.uuid];
+        if (target.length > 0 && [tailnetIP isEqual:target]) {
+            for (NSString *ip in endpoints) {
+                if ([ip isKindOfClass:[NSString class]] && BureauIsPrivateIPv4(ip) && ![ips containsObject:ip]) {
+                    [ips addObject:ip];
+                }
+            }
+        }
+        while (ips.count > 4) {
+            [ips removeLastObject];
+        }
+        if (![ips isEqualToArray:old]) {
+            lan[h.uuid] = ips;
+            changed = YES;
+        }
+    }
+    if (changed) {
+        [defaults setObject:lan forKey:@"MoonlightBureauLanIPs"];
+        [defaults setObject:tailnet forKey:@"MoonlightBureauTailnetIP"];
     }
 }
 
@@ -3876,6 +3971,10 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 // Is this PC the one the in-app Tailscale relay reaches? (it reaches one PC at a time)
 - (BOOL)bureauHostIsRelayTarget:(TemporaryHost *)host strict:(BOOL)strict {
     NSString *target = [_bureauTailscale[@"target"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"target"] : @"";
+    NSString *knownTailnet = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauTailnetIP"][host.uuid] : nil;
+    if (target.length > 0 && [knownTailnet isEqual:target]) {
+        return YES;
+    }
     if (target.length > 0) {
         NSString *withPort = [target stringByAppendingString:@":"];
         for (NSString *a in @[host.activeAddress ?: @"", host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @"", host.ipv6Address ?: @""]) {
