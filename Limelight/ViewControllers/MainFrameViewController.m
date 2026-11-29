@@ -462,7 +462,7 @@ static UIVisualEffect *BureauGlassEffect(void) {
 }
 
 - (UIView *)bureauSpinner {
-    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorViewStyle:UIActivityIndicatorViewStyleMedium];
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     [spinner startAnimating];
     return spinner;
 }
