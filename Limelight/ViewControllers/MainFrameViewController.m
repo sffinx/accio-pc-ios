@@ -2742,13 +2742,15 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
             }
             break;
         }
-        case BureauRemoteRelogin:
+        // Blocks inside a switch need a scope of their own for each case
+        case BureauRemoteRelogin: {
             if (accountRows.count > 0) {
                 [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
             }
             [buttons addObject:@[@"Se reconnecter", @(BureauMessagePrimary), BureauCopy(^{ [BureauMainFrame bureauOpenFreshTailscaleLogin]; }), @NO]];
             break;
-        case BureauRemoteActive:
+        }
+        case BureauRemoteActive: {
             [sections addObject:@{@"r": @[
                 switchRow,
                 @{@"k": @"value", @"t": @"PC relié", @"val": relay},
@@ -2759,7 +2761,8 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
             }
             [sections addObject:@{@"r": @[logout]}];
             break;
-        case BureauRemoteNoPC:
+        }
+        case BureauRemoteNoPC: {
             [sections addObject:@{@"r": @[switchRow]}];
             [sections addObject:@{@"h": @"Sur le PC", @"r": @[
                 @{@"k": @"step", @"n": @1, @"t": @"Installe Tailscale", @"s": @"tailscale.com/download", @"link": @YES},
@@ -2773,20 +2776,23 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
             [buttons addObject:@[searching ? @"Recherche…" : @"Chercher à nouveau", @(BureauMessagePrimary),
                                  BureauCopy(^{ [weakSelf bureauSearchAgain]; }), @(searching)]];
             break;
-        case BureauRemotePaused:
+        }
+        case BureauRemotePaused: {
             [sections addObject:@{@"r": @[switchRow]}];
             if (accountRows.count > 0) {
                 [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
             }
             [sections addObject:@{@"r": @[logout]}];
             break;
-        default:
+        }
+        default: {
             [sections addObject:@{@"r": @[switchRow]}];
             if (accountRows.count > 0) {
                 [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
                 [sections addObject:@{@"r": @[logout]}];
             }
             break;
+        }
     }
     _sections = sections;
     if (animate) {
