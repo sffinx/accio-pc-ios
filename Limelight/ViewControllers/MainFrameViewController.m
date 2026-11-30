@@ -402,11 +402,22 @@ static UIButton *BureauGlassButton(NSString *title, BureauMessageActionStyle sty
         drawing = image;
     } else {
         if (self.hearth == BureauFlameOnline || self.hearth == BureauFlameSession) {
-            _glow = [CAGradientLayer layer];
+            // The light of the fire: a view pinned around the icon, so it is centred on it from
+            // the first image (a layer placed after the layout showed first at the top left)
+            BureauGradientView *light = [[BureauGradientView alloc] init];
+            light.translatesAutoresizingMaskIntoConstraints = NO;
+            light.userInteractionEnabled = NO;
+            [_iconBox addSubview:light];
+            [NSLayoutConstraint activateConstraints:@[
+                [light.leadingAnchor constraintEqualToAnchor:_iconBox.leadingAnchor constant:-40],
+                [light.trailingAnchor constraintEqualToAnchor:_iconBox.trailingAnchor constant:40],
+                [light.topAnchor constraintEqualToAnchor:_iconBox.topAnchor constant:-40],
+                [light.bottomAnchor constraintEqualToAnchor:_iconBox.bottomAnchor constant:40],
+            ]];
+            _glow = (CAGradientLayer *)light.layer;
             _glow.type = kCAGradientLayerRadial;
             _glow.startPoint = CGPointMake(0.5, 0.5);
             _glow.endPoint = CGPointMake(1, 1);
-            [_iconBox.layer addSublayer:_glow];
             [self bureauApplyGlowColors];
         }
         BureauRowHearthView *hearth = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 76, 76)];
@@ -691,12 +702,6 @@ static UIButton *BureauGlassButton(NSString *title, BureauMessageActionStyle sty
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    if (_glow != nil) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _glow.frame = CGRectInset(_iconBox.bounds, -40, -40);
-        [CATransaction commit];
-    }
     CGFloat fit = [self bureauMeasuredFit];
     if (fabs(fit - _fit) <= 1) {
         return;
@@ -2419,12 +2424,23 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     _heroBox = [[UIView alloc] init];
     _heroBox.translatesAutoresizingMaskIntoConstraints = NO;
     _heroBox.isAccessibilityElement = NO;
-    _heroGlow = [CAGradientLayer layer];
+    // The light of the fire: a view pinned around the hearth, centred on it from the first image
+    // (a layer placed after the layout flashed at the top left first, seen in 0.8.2-alpha)
+    BureauGradientView *light = [[BureauGradientView alloc] init];
+    light.translatesAutoresizingMaskIntoConstraints = NO;
+    light.userInteractionEnabled = NO;
+    [_heroBox addSubview:light];
+    [NSLayoutConstraint activateConstraints:@[
+        [light.leadingAnchor constraintEqualToAnchor:_heroBox.leadingAnchor constant:-46],
+        [light.trailingAnchor constraintEqualToAnchor:_heroBox.trailingAnchor constant:46],
+        [light.topAnchor constraintEqualToAnchor:_heroBox.topAnchor constant:-46],
+        [light.bottomAnchor constraintEqualToAnchor:_heroBox.bottomAnchor constant:46],
+    ]];
+    _heroGlow = (CAGradientLayer *)light.layer;
     _heroGlow.type = kCAGradientLayerRadial;
     _heroGlow.startPoint = CGPointMake(0.5, 0.5);
     _heroGlow.endPoint = CGPointMake(1, 1);
     _heroGlow.opacity = 0;
-    [_heroBox.layer addSublayer:_heroGlow];
     // Pinned to the box by constraints: the box is sized by Auto Layout from zero, and an
     // autoresizing mask added its growth to their 112 pt (a hearth twice as big, off centre;
     // seen on the iPhone in 0.8.0-alpha)
@@ -2554,10 +2570,6 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _heroGlow.frame = CGRectInset(_heroBox.bounds, -46, -46);
-    [CATransaction commit];
     if (!_landscape) {
         CGFloat width = _table.bounds.size.width;
         CGSize size = [_hero systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
