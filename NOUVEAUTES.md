@@ -2,6 +2,13 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.7.0-alpha
+
+- Messages en cartes de verre : en bas de l'écran, avec le foyer du PC, ce qui s'est passé puis quoi faire. Glisser vers le bas les ferme.
+- Un bouton pour agir tout de suite : « Réessayer », « Reconnecter » après une coupure, « Modifier l'adresse » quand un PC est introuvable.
+- Appairage : le code en grand. Diagnostic, test du réseau, données consommées : une ligne par information.
+- Les fenêtres d'iOS restent pour confirmer une action définitive ou saisir un texte. Messages brefs de la session en capsule.
+
 ## 0.6.0-alpha
 
 - Animations harmonisées : plus aucun rebond, un message d'erreur attend la fin de l'animation qui l'annonce, une fenêtre d'attente ne clignote plus.

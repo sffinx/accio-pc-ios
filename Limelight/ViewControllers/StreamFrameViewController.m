@@ -19,6 +19,7 @@
 #import "../Utility/BureauPalette.h"
 #import "../Utility/BureauMotion.h"
 #import "../Utility/BureauFire.h"
+#import "../Utility/BureauMessageCard.h"
 #if !TARGET_OS_TV
 @import CoreHaptics;
 #endif
@@ -2425,6 +2426,20 @@ static id BureauSheetBlock(id block) {
     });
 }
 
+// Ports named by Moonlight ("TCP 47984"…), one row each, with the red dot of a problem
+static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
+    char ports[512];
+    LiStringifyPortFlags(portFlags, "\n", ports, sizeof(ports));
+    NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+    for (NSString *line in [([NSString stringWithUTF8String:ports] ?: @"") componentsSeparatedByString:@"\n"]) {
+        NSString *port = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (port.length > 0) {
+            [rows addObject:@[port, @"", @"bad"]];
+        }
+    }
+    return rows;
+}
+
 - (void)connectionTerminated:(int)errorCode {
     Log(LOG_I, @"Connection terminated: %d", errorCode);
     BureauDiagEvent(@"stream_end", @{@"err": @(errorCode)});
@@ -2451,10 +2466,12 @@ static id BureauSheetBlock(id block) {
         
         NSString* title;
         NSString* message;
+        NSArray<NSArray<NSString *> *> *rows = nil;
+        BOOL retry = NO;
         
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            title = @"Erreur de connexion";
-            message = @"Le réseau du téléphone bloque la connexion au PC : la session risque de ne pas marcher sur ce réseau.";
+            title = @"Réseau bloqué";
+            message = @"Le réseau de l'iPhone bloque la connexion au PC : la session risque de ne pas marcher sur ce réseau.";
         }
         else {
             switch (errorCode) {
@@ -2466,21 +2483,22 @@ static id BureauSheetBlock(id block) {
                     title = @"Aucune image reçue";
                     message = @"Le PC n'envoie pas d'image. Vérifie son pare-feu.";
                     if (portFlags != 0) {
-                        char failingPorts[256];
-                        LiStringifyPortFlags(portFlags, "\n", failingPorts, sizeof(failingPorts));
-                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nPorts à vérifier sur le PC (pare-feu) :\n%s", failingPorts]];
+                        message = @"Le PC n'envoie pas d'image. Vérifie ces ports dans son pare-feu :";
+                        rows = BureauPortRows(portFlags);
                     }
                     break;
 
                 case ML_ERROR_NO_VIDEO_FRAME:
                     title = @"Connexion trop faible";
                     message = @"L'image n'arrive plus. Baisse la qualité dans les réglages ou change de réseau.";
+                    retry = YES;
                     break;
 
                 case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
                 case ML_ERROR_PROTECTED_CONTENT:
                     title = @"Session non démarrée";
                     message = @"Le PC n'a pas pu ouvrir la session. Ferme une vidéo protégée ouverte sur le PC, ou redémarre-le.";
+                    retry = YES;
                     break;
 
                 case ML_ERROR_FRAME_CONVERSION:
@@ -2502,6 +2520,7 @@ static id BureauSheetBlock(id block) {
                     
                     title = @"Connexion interrompue";
                     message = [NSString stringWithFormat:@"La connexion au PC a été coupée. (code %@)", errorString];
+                    retry = YES;
                     break;
                 }
             }
@@ -2516,12 +2535,17 @@ static id BureauSheetBlock(id block) {
         }
         BureauHaptic(BureauHapticError);
 #endif
-        UIAlertController* conTermAlert = [UIAlertController alertControllerWithTitle:title
-                                                                              message:message
-                                                                       preferredStyle:UIAlertControllerStyleAlert];
-        [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        BureauMessageCard* conTermAlert = [BureauMessageCard cardWithTitle:title message:message];
+        conTermAlert.alwaysDark = YES;
+        conTermAlert.rows = rows;
+        if (retry) {
+            [conTermAlert addButton:@"Reconnecter" style:BureauMessagePrimary handler:^{
+                [self bureauReconnect];
+            }];
+        }
+        [conTermAlert addButton:(retry ? @"Fermer" : @"OK") style:BureauMessageCancel handler:^{
             [self returnToMainFrame];
-        }]];
+        }];
 #if TARGET_OS_TV
         [self presentViewController:conTermAlert animated:YES completion:nil];
 #else
@@ -2572,21 +2596,24 @@ static id BureauSheetBlock(id block) {
         BureauHaptic(BureauHapticError);
         NSString* message = [NSString stringWithFormat:@"La connexion au PC a échoué à l'étape « %@ ». (code %d)", BureauStageName(stageName), errorCode];
 #endif
-        if (portTestFlags != 0) {
-            char failingPorts[256];
-            LiStringifyPortFlags(portTestFlags, "\n", failingPorts, sizeof(failingPorts));
-            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nPorts à vérifier sur le PC (pare-feu) :\n%s", failingPorts]];
-        }
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
             message = [message stringByAppendingString:@"\n\nLe réseau de l'iPhone bloque la connexion au PC : essaie un autre réseau ou l'accès partout."];
         }
+        NSArray<NSArray<NSString *> *> *rows = nil;
+        if (portTestFlags != 0) {
+            message = [message stringByAppendingString:@"\n\nPorts à vérifier dans le pare-feu du PC :"];
+            rows = BureauPortRows(portTestFlags);
+        }
 
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connexion impossible"
-                                                                       message:message
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        BureauMessageCard* alert = [BureauMessageCard cardWithTitle:@"Connexion impossible" message:message];
+        alert.alwaysDark = YES;
+        alert.rows = rows;
+        [alert addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
+            [self bureauReconnect];
+        }];
+        [alert addButton:@"Fermer" style:BureauMessageCancel handler:^{
             [self returnToMainFrame];
-        }]];
+        }];
 #if TARGET_OS_TV
         [self presentViewController:alert animated:YES completion:nil];
 #else
@@ -2610,12 +2637,20 @@ static id BureauSheetBlock(id block) {
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:([message hasPrefix:@"Le PC ne répond pas"] ? @"PC injoignable" : @"Session refusée")
-                                                                       message:message
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        BOOL silent = [message hasPrefix:@"Le PC ne répond pas"];
+        BureauMessageCard* alert = [BureauMessageCard cardWithTitle:(silent ? @"PC injoignable" : @"Session refusée") message:message];
+        alert.alwaysDark = YES;
+        if ([message containsString:@"n'est plus appairé"]) {
+            alert.hearth = BureauFlameUnpaired;
+        }
+        if (silent) {
+            [alert addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
+                [self bureauReconnect];
+            }];
+        }
+        [alert addButton:(silent ? @"Fermer" : @"OK") style:BureauMessageCancel handler:^{
             [self returnToMainFrame];
-        }]];
+        }];
 #if TARGET_OS_TV
         [self presentViewController:alert animated:YES completion:nil];
 #else
@@ -3541,7 +3576,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     [[NSUserDefaults standardUserDefaults] setObject:usage forKey:BUREAU_DATA_KEY];
 }
 
-- (NSString *)bureauDataSummary {
+- (NSArray<NSArray<NSString *> *> *)bureauDataRows {
     [self bureauFlushDataUsage];
     NSDictionary *usage = [[NSUserDefaults standardUserDefaults] dictionaryForKey:BUREAU_DATA_KEY];
     long long hour = (long long)floor([[NSDate date] timeIntervalSince1970] / 3600);
@@ -3558,16 +3593,21 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     }
     NSByteCountFormatter *f = [[NSByteCountFormatter alloc] init];
     f.countStyle = NSByteCountFormatterCountStyleDecimal;
-    return [NSString stringWithFormat:@"Réseau mobile  24 h : %@  ·  7 j : %@  ·  30 j : %@\nWi-Fi  24 h : %@  ·  7 j : %@  ·  30 j : %@",
-            [f stringFromByteCount:(long long)cell[0]], [f stringFromByteCount:(long long)cell[1]], [f stringFromByteCount:(long long)cell[2]],
-            [f stringFromByteCount:(long long)wifi[0]], [f stringFromByteCount:(long long)wifi[1]], [f stringFromByteCount:(long long)wifi[2]]];
+    NSArray<NSString *> *periods = @[@"24 h", @"7 jours", @"30 jours"];
+    NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+    for (int i = 0; i < 3; i++) {
+        [rows addObject:@[periods[i], [f stringFromByteCount:(long long)cell[i]], [f stringFromByteCount:(long long)wifi[i]]]];
+    }
+    return rows;
 }
 
 - (void)bureauShowDataUsage {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Données consommées"
-                                                                    message:[self bureauDataSummary]
-                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"Données consommées" message:nil];
+    alert.symbol = @"chart.bar";
+    alert.alwaysDark = YES;
+    alert.rowsHeader = @[@"Réseau mobile", @"Wi-Fi"];
+    alert.rows = [self bureauDataRows];
+    [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
     // Over the sheet of the session settings when it is open
     UIViewController *top = self;
     while (top.presentedViewController != nil && !top.presentedViewController.isBeingDismissed) {
@@ -4432,10 +4472,11 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             if (text == nil) {
                 BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de copier.");
                 BureauHaptic(BureauHapticError);
-                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Copie indisponible"
-                                                                               message:@"Le PC n'a pas répondu : son service de copier-coller n'est pas lancé."
-                                                                        preferredStyle:UIAlertControllerStyleAlert];
-                [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+                BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"Copie indisponible"
+                                                      message:@"Le PC n'a pas répondu : son service de copier-coller n'est pas lancé."];
+                alert.symbol = @"doc.on.clipboard";
+                alert.alwaysDark = YES;
+                [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
                 [self presentViewController:alert animated:YES completion:nil];
             } else if (text.length == 0) {
                 BureauHaptic(BureauHapticWarning);
@@ -4496,14 +4537,17 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     _bureauToast = box;
     [self.view addSubview:box];
     [NSLayoutConstraint activateConstraints:@[
-        [row.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:14],
-        [row.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-14],
+        [row.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:16],
+        [row.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-16],
         [row.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:9],
         [row.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-9],
         [box.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [box.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
         [box.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-40],
     ]];
+    // A capsule of glass, rounder rectangle when the text takes two lines
+    [self.view layoutIfNeeded];
+    box.layer.cornerRadius = MIN(CGRectGetHeight(box.bounds) / 2, 22);
     BOOL still = UIAccessibilityIsReduceMotionEnabled();
     box.alpha = 0;
     if (!still && fromCenter) {
@@ -4730,11 +4774,13 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     } else {
         return;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Plus tard" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Reconnecter" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:title message:message];
+    alert.symbol = mobile ? @"antenna.radiowaves.left.and.right" : @"wifi";
+    alert.alwaysDark = YES;
+    [alert addButton:@"Reconnecter" style:BureauMessagePrimary handler:^{
         [self bureauReconnect];
-    }]];
+    }];
+    [alert addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
     BureauHaptic(BureauHapticWarning);
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -4747,13 +4793,14 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 // Never a silent switch to key-by-key typing: it is slower and can mix letters up
 - (void)bureauOfferTypedPaste:(NSString *)text {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Collage d'un coup indisponible"
-                                                                   message:@"Le PC n'a pas répondu : son service de copier-coller n'est pas lancé. Le texte peut être tapé touche par touche, plus lentement."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Taper le texte" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"Collage d'un coup indisponible"
+                                          message:@"Le PC n'a pas répondu : son service de copier-coller n'est pas lancé. Le texte peut être tapé touche par touche, plus lentement."];
+    alert.symbol = @"doc.on.clipboard";
+    alert.alwaysDark = YES;
+    [alert addButton:@"Taper le texte" style:BureauMessagePrimary handler:^{
         [self bureauSendTextToPC:text];
-    }]];
+    }];
+    [alert addButton:@"Annuler" style:BureauMessageCancel handler:nil];
     BureauPresentMessage(self, alert, 0, BureauHapticWarning);
 }
 

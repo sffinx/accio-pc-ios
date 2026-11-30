@@ -35,6 +35,11 @@ static inline UIColor *BureauAccent(void) {
     return BureauLightDark(BureauSRGB(0.0342, 0.4830, 0.2999), BureauAccentOnDark());
 }
 
+// Text on the accent: white on the light accent (5.3:1), the hearth on the dark one (9.8:1)
+static inline UIColor *BureauOnAccent(void) {
+    return BureauLightDark(UIColor.whiteColor, BureauSRGB(0.0603, 0.0842, 0.0695));
+}
+
 // Icon and connection screen (always dark)
 static inline UIColor *BureauFlame(void) { return BureauSRGB(0.1437, 0.8175, 0.5267); }  // oklch(0.76 0.17 158)  #25D086
 static inline UIColor *BureauCore(void)  { return BureauSRGB(0.7711, 0.9810, 0.8531); }  // oklch(0.94 0.07 158)  #C5FADA

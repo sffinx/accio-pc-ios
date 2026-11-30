@@ -46,6 +46,7 @@
 #import "../Utility/BureauPalette.h"
 #import "../Utility/BureauMotion.h"
 #import "../Utility/BureauFire.h"
+#import "../Utility/BureauMessageCard.h"
 #import "HttpResponse.h"
 #import "HttpRequest.h"
 
@@ -151,6 +152,631 @@ static UIVisualEffect *BureauGlassEffect(void) {
     }
     return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
 }
+
+#pragma mark - Accio card (BureauMessageCard.h)
+
+@interface BureauMessageAction : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic) BureauMessageActionStyle style;
+@property (nonatomic, copy) void (^handler)(void);
+@end
+
+@implementation BureauMessageAction
+@end
+
+static const CGFloat BureauMessageSide = 24;   // text and buttons from the edges of the sheet
+static const CGFloat BureauMessageTop = 30;    // first line below the grabber
+static const CGFloat BureauMessageGap = 24;    // between the text and the buttons
+
+@interface BureauMessageCard () <UIAdaptivePresentationControllerDelegate>
+@end
+
+@implementation BureauMessageCard {
+    NSString *_cardTitle;
+    NSString *_message;
+    NSMutableArray<BureauMessageAction *> *_actions;
+    UIScrollView *_scroll;
+    UIStackView *_content;
+    UIStackView *_buttons;
+    UIView *_iconBox;
+    NSLayoutConstraint *_iconWidth;
+    NSLayoutConstraint *_iconHeight;
+    CAGradientLayer *_glow;
+    UILabel *_titleLabel;
+    CGFloat _fit;
+    BOOL _measuring;
+    BOOL _compactHint;
+    BOOL _builtCompact;
+    BOOL _done;
+}
+
++ (instancetype)cardWithTitle:(NSString *)title message:(NSString *)message {
+    BureauMessageCard *card = [[self alloc] initWithNibName:nil bundle:nil];
+    card->_cardTitle = [title copy] ?: @"";
+    card->_message = [message copy];
+    return card;
+}
+
+- (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    self = [super initWithNibName:nibNameOrNil bundle:nibBundleOrNil];
+    if (self) {
+        _actions = [NSMutableArray array];
+        _hearth = BureauFlameOffline;
+        self.modalPresentationStyle = UIModalPresentationPageSheet;
+        self.presentationController.delegate = self;
+        UISheetPresentationController *sheet = self.sheetPresentationController;
+        sheet.prefersGrabberVisible = YES;
+        // Landscape: attached to the bottom edge, as wide as preferredContentSize
+        sheet.prefersEdgeAttachedInCompactHeight = YES;
+        sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = YES;
+        self.preferredContentSize = CGSizeMake(480, 0);
+        if (@available(iOS 16.0, *)) {
+            __weak BureauMessageCard *weakSelf = self;
+            sheet.detents = @[[UISheetPresentationControllerDetent customDetentWithIdentifier:@"bureau.card" resolver:^CGFloat(id<UISheetPresentationControllerDetentResolutionContext> context) {
+                BureauMessageCard *card = weakSelf;
+                CGFloat fit = card != nil ? [card bureauFitForTraits:context.containerTraitCollection] : 360;
+                return MIN(fit, context.maximumDetentValue);
+            }]];
+        } else {
+            sheet.detents = @[UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent];
+        }
+    }
+    return self;
+}
+
+- (void)setAlwaysDark:(BOOL)alwaysDark {
+    _alwaysDark = alwaysDark;
+    self.overrideUserInterfaceStyle = alwaysDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
+}
+
+- (void)setModal:(BOOL)modal {
+    _modal = modal;
+    self.modalInPresentation = modal;
+}
+
+- (void)addButton:(NSString *)title style:(BureauMessageActionStyle)style handler:(void (^)(void))handler {
+    BureauMessageAction *action = [[BureauMessageAction alloc] init];
+    action.title = title;
+    action.style = style;
+    action.handler = handler;
+    [_actions addObject:action];
+}
+
+#pragma mark Building
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    BOOL glass = NO;
+    if (@available(iOS 26.0, *)) {
+        glass = YES;
+    }
+    // iOS 26: the sheet itself is the glass; before, a plain sheet
+    self.view.backgroundColor = glass ? UIColor.clearColor : UIColor.systemBackgroundColor;
+    self.view.accessibilityViewIsModal = YES;
+
+    _content = [[UIStackView alloc] init];
+    _content.axis = UILayoutConstraintAxisVertical;
+    _content.alignment = UIStackViewAlignmentFill;
+    _content.spacing = 8;
+    _content.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIView *icon = [self bureauIconView];
+    [_content addArrangedSubview:icon];
+    [_content setCustomSpacing:12 afterView:icon];
+    UIFont *titleFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[UIFont systemFontOfSize:22 weight:UIFontWeightSemibold]];
+    _titleLabel = [self bureauLabel:_cardTitle font:titleFont color:UIColor.labelColor];
+    _titleLabel.accessibilityTraits = UIAccessibilityTraitHeader;
+    [_content addArrangedSubview:_titleLabel];
+    if (_message.length > 0) {
+        [_content addArrangedSubview:[self bureauLabel:_message font:[UIFont preferredFontForTextStyle:UIFontTextStyleCallout] color:UIColor.secondaryLabelColor]];
+    }
+    UIView *last = _content.arrangedSubviews.lastObject;
+    if (self.code.length > 0) {
+        UIView *well = [self bureauCodeView];
+        [_content setCustomSpacing:18 afterView:last];
+        [_content addArrangedSubview:well];
+        last = well;
+    }
+    if (self.waiting.length > 0) {
+        UIView *wait = [self bureauWaitingView];
+        [_content setCustomSpacing:14 afterView:last];
+        [_content addArrangedSubview:wait];
+        last = wait;
+    }
+    if (self.rows.count > 0) {
+        UIView *box = [self bureauRowsView];
+        [_content setCustomSpacing:16 afterView:last];
+        [_content addArrangedSubview:box];
+        last = box;
+    }
+    if (self.note.length > 0) {
+        [_content setCustomSpacing:10 afterView:last];
+        [_content addArrangedSubview:[self bureauLabel:self.note font:[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote] color:UIColor.secondaryLabelColor]];
+    }
+
+    // The text scrolls only when it is taller than the screen allows; the buttons stay in view
+    _scroll = [[UIScrollView alloc] init];
+    _scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    _scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    _scroll.alwaysBounceVertical = NO;
+    _scroll.backgroundColor = UIColor.clearColor;
+    [_scroll addSubview:_content];
+    [self.view addSubview:_scroll];
+
+    _buttons = [[UIStackView alloc] init];
+    _buttons.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_buttons];
+    [self bureauBuildButtons];
+
+    // Buttons above the home indicator, never closer than the side margin to the bottom edge
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *low = [_buttons.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-BureauMessageSide];
+    low.priority = UILayoutPriorityDefaultLow;
+    [NSLayoutConstraint activateConstraints:@[
+        [_scroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [_scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_scroll.bottomAnchor constraintEqualToAnchor:_buttons.topAnchor constant:-BureauMessageGap],
+        [_content.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:BureauMessageTop],
+        [_content.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor],
+        [_content.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor constant:BureauMessageSide],
+        [_content.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor constant:-BureauMessageSide],
+        [_content.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-2 * BureauMessageSide],
+        [_buttons.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:BureauMessageSide],
+        [_buttons.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-BureauMessageSide],
+        [_buttons.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-12],
+        [_buttons.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.bottomAnchor constant:-BureauMessageSide],
+        low,
+    ]];
+}
+
+- (UILabel *)bureauLabel:(NSString *)text font:(UIFont *)font color:(UIColor *)color {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.font = font;
+    label.textColor = color;
+    label.numberOfLines = 0;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.adjustsFontForContentSizeCategory = YES;
+    return label;
+}
+
+- (BOOL)bureauCompact {
+    if (self.view.window != nil) {
+        return self.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact;
+    }
+    return _compactHint;
+}
+
+// The hearth of the PC in its state, with the light of its fire when it burns; or a symbol
+- (UIView *)bureauIconView {
+    UIView *row = [[UIView alloc] init];
+    _iconBox = [[UIView alloc] init];
+    _iconBox.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:_iconBox];
+    UIView *drawing;
+    if (self.symbol.length > 0) {
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:40 weight:UIImageSymbolWeightMedium];
+        UIImageView *image = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:self.symbol withConfiguration:config]];
+        image.tintColor = BureauAccent();
+        image.contentMode = UIViewContentModeCenter;
+        drawing = image;
+    } else {
+        if (self.hearth == BureauFlameOnline || self.hearth == BureauFlameSession) {
+            _glow = [CAGradientLayer layer];
+            _glow.type = kCAGradientLayerRadial;
+            _glow.startPoint = CGPointMake(0.5, 0.5);
+            _glow.endPoint = CGPointMake(1, 1);
+            [_iconBox.layer addSublayer:_glow];
+            [self bureauApplyGlowColors];
+        }
+        BureauRowHearthView *hearth = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 76, 76)];
+        [hearth setState:self.hearth animated:NO];
+        drawing = hearth;
+    }
+    drawing.translatesAutoresizingMaskIntoConstraints = NO;
+    drawing.isAccessibilityElement = NO;
+    [_iconBox addSubview:drawing];
+    _iconWidth = [_iconBox.widthAnchor constraintEqualToConstant:76];
+    _iconHeight = [_iconBox.heightAnchor constraintEqualToConstant:76];
+    [NSLayoutConstraint activateConstraints:@[
+        _iconWidth, _iconHeight,
+        [_iconBox.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],
+        [_iconBox.topAnchor constraintEqualToAnchor:row.topAnchor],
+        [_iconBox.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
+        [drawing.leadingAnchor constraintEqualToAnchor:_iconBox.leadingAnchor],
+        [drawing.trailingAnchor constraintEqualToAnchor:_iconBox.trailingAnchor],
+        [drawing.topAnchor constraintEqualToAnchor:_iconBox.topAnchor],
+        [drawing.bottomAnchor constraintEqualToAnchor:_iconBox.bottomAnchor],
+    ]];
+    [self bureauApplyIconSize];
+    return row;
+}
+
+- (void)bureauApplyIconSize {
+    // Landscape: the height is short, the hearth smaller; a symbol keeps its box
+    CGFloat side = self.symbol.length > 0 ? 56 : ([self bureauCompact] ? 56 : 76);
+    _iconWidth.constant = side;
+    _iconHeight.constant = side;
+}
+
+- (void)bureauApplyGlowColors {
+    if (_glow == nil) {
+        return;
+    }
+    UIColor *accent = [BureauAccent() resolvedColorWithTraitCollection:self.traitCollection];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _glow.colors = @[(id)[accent colorWithAlphaComponent:0.34].CGColor, (id)[accent colorWithAlphaComponent:0].CGColor];
+    [CATransaction commit];
+}
+
+// A code to type elsewhere, big, in a well; read digit by digit by VoiceOver
+- (UIView *)bureauCodeView {
+    UIView *well = [[UIView alloc] init];
+    well.backgroundColor = UIColor.tertiarySystemFillColor;
+    well.layer.cornerRadius = 20;
+    well.layer.cornerCurve = kCACornerCurveContinuous;
+    UILabel *label = [[UILabel alloc] init];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    UIFont *font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleLargeTitle] scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:46 weight:UIFontWeightSemibold]];
+    NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:self.code attributes:@{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: UIColor.labelColor,
+    }];
+    // Spaced digits, none after the last one (it stays centred)
+    if (self.code.length > 1) {
+        [text addAttribute:NSKernAttributeName value:@16 range:NSMakeRange(0, self.code.length - 1)];
+    }
+    label.attributedText = text;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.5;
+    NSMutableArray<NSString *> *digits = [NSMutableArray array];
+    [self.code enumerateSubstringsInRange:NSMakeRange(0, self.code.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *digit, NSRange r, NSRange e, BOOL *stop) {
+        [digits addObject:digit];
+    }];
+    label.accessibilityLabel = [NSString stringWithFormat:@"Code : %@", [digits componentsJoinedByString:@" "]];
+    [well addSubview:label];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:well.leadingAnchor constant:12],
+        [label.trailingAnchor constraintEqualToAnchor:well.trailingAnchor constant:-12],
+        [label.topAnchor constraintEqualToAnchor:well.topAnchor constant:12],
+        [label.bottomAnchor constraintEqualToAnchor:well.bottomAnchor constant:-12],
+    ]];
+    return well;
+}
+
+// The waiting flame of the app and what is awaited
+- (UIView *)bureauWaitingView {
+    UIView *row = [[UIView alloc] init];
+    BureauFlameSpinnerView *flame = [[BureauFlameSpinnerView alloc] initWithFrame:CGRectMake(0, 0, 18, 22)];
+    flame.translatesAutoresizingMaskIntoConstraints = NO;
+    flame.isAccessibilityElement = NO;
+    UILabel *label = [self bureauLabel:self.waiting font:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline] color:UIColor.secondaryLabelColor];
+    label.textAlignment = NSTextAlignmentNatural;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[flame, label]];
+    stack.axis = UILayoutConstraintAxisHorizontal;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 8;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [flame.widthAnchor constraintEqualToConstant:18],
+        [flame.heightAnchor constraintEqualToConstant:22],
+        [stack.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],
+        [stack.topAnchor constraintEqualToAnchor:row.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
+        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:row.leadingAnchor],
+        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:row.trailingAnchor],
+    ]];
+    return row;
+}
+
+// Rows in a well, one fact per line (paths to the PC, ports, problems, figures)
+- (UIView *)bureauRowsView {
+    UIView *box = [[UIView alloc] init];
+    box.backgroundColor = UIColor.tertiarySystemFillColor;
+    box.layer.cornerRadius = 18;
+    box.layer.cornerCurve = kCACornerCurveContinuous;
+    UIStackView *list = [[UIStackView alloc] init];
+    list.axis = UILayoutConstraintAxisVertical;
+    list.translatesAutoresizingMaskIntoConstraints = NO;
+    [box addSubview:list];
+    BOOL table = self.rowsHeader.count == 2;
+    NSMutableArray<NSArray<NSString *> *> *lines = [NSMutableArray array];
+    if (table) {
+        [lines addObject:@[@"", self.rowsHeader[0], self.rowsHeader[1]]];
+    }
+    [lines addObjectsFromArray:self.rows];
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        if (i > 0) {
+            UIView *rule = [[UIView alloc] init];
+            rule.translatesAutoresizingMaskIntoConstraints = NO;
+            UIView *line = [[UIView alloc] init];
+            line.translatesAutoresizingMaskIntoConstraints = NO;
+            line.backgroundColor = UIColor.separatorColor;
+            [rule addSubview:line];
+            [NSLayoutConstraint activateConstraints:@[
+                [rule.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale],
+                [line.leadingAnchor constraintEqualToAnchor:rule.leadingAnchor constant:16],
+                [line.trailingAnchor constraintEqualToAnchor:rule.trailingAnchor],
+                [line.topAnchor constraintEqualToAnchor:rule.topAnchor],
+                [line.bottomAnchor constraintEqualToAnchor:rule.bottomAnchor],
+            ]];
+            [list addArrangedSubview:rule];
+        }
+        [list addArrangedSubview:[self bureauRowLine:lines[i] head:(table && i == 0) table:table]];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [list.leadingAnchor constraintEqualToAnchor:box.leadingAnchor],
+        [list.trailingAnchor constraintEqualToAnchor:box.trailingAnchor],
+        [list.topAnchor constraintEqualToAnchor:box.topAnchor],
+        [list.bottomAnchor constraintEqualToAnchor:box.bottomAnchor],
+    ]];
+    return box;
+}
+
+- (UIView *)bureauRowLine:(NSArray<NSString *> *)row head:(BOOL)head table:(BOOL)table {
+    UIFont *font = [UIFont preferredFontForTextStyle:(head ? UIFontTextStyleFootnote : UIFontTextStyleCallout)];
+    UIFont *bold = [[UIFontMetrics metricsForTextStyle:(head ? UIFontTextStyleFootnote : UIFontTextStyleCallout)]
+                    scaledFontForFont:[UIFont systemFontOfSize:(head ? 13 : 16) weight:UIFontWeightSemibold]];
+    NSString *tone = (!table && row.count > 2) ? row[2] : nil;
+    UIColor *fail = BureauLightDark(BureauFailEmber(), BureauFailFlame());
+    UILabel *label = [self bureauLabel:(row.firstObject ?: @"") font:font color:(head ? UIColor.secondaryLabelColor : UIColor.labelColor)];
+    label.textAlignment = NSTextAlignmentNatural;
+    [label setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    NSMutableArray<UIView *> *views = [NSMutableArray array];
+    NSUInteger values = table ? 2 : ((row.count > 1 && row[1].length > 0) ? 1 : 0);
+    if (values == 0 && [tone isEqualToString:@"bad"]) {
+        // A problem on its own line: a red dot of the fire before it
+        UIView *dotBox = [[UIView alloc] init];
+        UIView *dot = [[UIView alloc] init];
+        dot.translatesAutoresizingMaskIntoConstraints = NO;
+        dot.backgroundColor = fail;
+        dot.layer.cornerRadius = 4;
+        [dotBox addSubview:dot];
+        [NSLayoutConstraint activateConstraints:@[
+            [dotBox.widthAnchor constraintEqualToConstant:8],
+            [dotBox.heightAnchor constraintEqualToConstant:ceil(font.lineHeight)],
+            [dot.widthAnchor constraintEqualToConstant:8],
+            [dot.heightAnchor constraintEqualToConstant:8],
+            [dot.centerXAnchor constraintEqualToAnchor:dotBox.centerXAnchor],
+            [dot.topAnchor constraintEqualToAnchor:dotBox.topAnchor constant:ceil((font.lineHeight - 8) / 2)],
+        ]];
+        [views addObject:dotBox];
+    }
+    [views addObject:label];
+    for (NSUInteger k = 0; k < values; k++) {
+        NSString *text = (k + 1 < row.count) ? row[k + 1] : @"";
+        UIColor *color = head ? UIColor.secondaryLabelColor : (table ? UIColor.labelColor : UIColor.secondaryLabelColor);
+        if ([tone isEqualToString:@"ok"]) {
+            color = BureauAccent();
+        } else if ([tone isEqualToString:@"bad"]) {
+            color = fail;
+        }
+        UILabel *value = [self bureauLabel:text font:(head ? font : bold) color:color];
+        value.textAlignment = NSTextAlignmentRight;
+        if (table) {
+            // Same column width on every line
+            value.adjustsFontSizeToFitWidth = YES;
+            value.minimumScaleFactor = 0.7;
+            value.numberOfLines = 1;
+            [value.widthAnchor constraintEqualToConstant:96].active = YES;
+        } else {
+            [value setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+            [value setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        }
+        [views addObject:value];
+    }
+    UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:views];
+    line.axis = UILayoutConstraintAxisHorizontal;
+    line.alignment = (values == 0) ? UIStackViewAlignmentTop : UIStackViewAlignmentFirstBaseline;
+    line.spacing = (values == 0) ? 10 : 12;
+    line.layoutMargins = UIEdgeInsetsMake(head ? 9 : 12, 16, head ? 7 : 12, 16);
+    line.layoutMarginsRelativeArrangement = YES;
+    [line.heightAnchor constraintGreaterThanOrEqualToConstant:(head ? 34 : 44)].active = YES;
+    return line;
+}
+
+- (void)bureauBuildButtons {
+    for (UIView *view in [_buttons.arrangedSubviews copy]) {
+        [_buttons removeArrangedSubview:view];
+        [view removeFromSuperview];
+    }
+    // The useful action first, cancel last; side by side (landscape, two buttons) cancel on the left
+    NSArray<BureauMessageAction *> *ordered = [_actions sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(BureauMessageAction *a, BureauMessageAction *b) {
+        NSInteger ra = a.style == BureauMessagePrimary ? 0 : (a.style == BureauMessageCancel ? 2 : 1);
+        NSInteger rb = b.style == BureauMessagePrimary ? 0 : (b.style == BureauMessageCancel ? 2 : 1);
+        return [@(ra) compare:@(rb)];
+    }];
+    BOOL side = [self bureauCompact] && ordered.count == 2;
+    _builtCompact = [self bureauCompact];
+    _buttons.axis = side ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+    _buttons.distribution = side ? UIStackViewDistributionFillEqually : UIStackViewDistributionFill;
+    _buttons.alignment = UIStackViewAlignmentFill;
+    _buttons.spacing = side ? 12 : 10;
+    for (BureauMessageAction *action in (side ? ordered.reverseObjectEnumerator.allObjects : ordered)) {
+        [_buttons addArrangedSubview:[self bureauButtonFor:action]];
+    }
+}
+
+// Glass buttons of iOS 26: prominent glass in emerald for the useful action, plain glass for the rest
+- (UIButton *)bureauButtonFor:(BureauMessageAction *)action {
+    BOOL primary = action.style == BureauMessagePrimary;
+    UIButtonConfiguration *config = nil;
+    if (@available(iOS 26.0, *)) {
+        config = primary ? [UIButtonConfiguration prominentGlassButtonConfiguration] : [UIButtonConfiguration glassButtonConfiguration];
+    } else {
+        config = primary ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration];
+    }
+    UIColor *color = primary ? BureauOnAccent()
+        : (action.style == BureauMessageDestructive ? UIColor.systemRedColor : UIColor.labelColor);
+    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.buttonSize = UIButtonConfigurationSizeLarge;
+    config.baseForegroundColor = color;
+    if (primary) {
+        config.baseBackgroundColor = BureauAccent();
+    }
+    config.contentInsets = NSDirectionalEdgeInsetsMake(14, 20, 14, 20);
+    config.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
+    // The font through the attributed title: glass configurations ignore titleLabel.font
+    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline compatibleWithTraitCollection:self.traitCollection];
+    config.attributedTitle = [[NSAttributedString alloc] initWithString:action.title attributes:@{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: color,
+    }];
+    __weak BureauMessageCard *weakSelf = self;
+    UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
+        [weakSelf bureauRun:action];
+    }]];
+    if (primary) {
+        button.tintColor = BureauAccent();
+    }
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:50].active = YES;
+    return button;
+}
+
+#pragma mark Height and appearance
+
+- (CGFloat)bureauMeasuredFit {
+    // A custom detent does not count the bottom safe area: taken out of the height
+    CGFloat safeBottom = self.view.safeAreaInsets.bottom;
+    CGFloat bottom = MAX(safeBottom + 12, BureauMessageSide);
+    CGFloat height = BureauMessageTop + _content.frame.size.height + BureauMessageGap + _buttons.frame.size.height + bottom;
+    return ceil(height - safeBottom);
+}
+
+// Before it is on screen: laid out once at the width it will most likely have
+- (CGFloat)bureauFitForTraits:(UITraitCollection *)traits {
+    BOOL compact = traits.verticalSizeClass == UIUserInterfaceSizeClassCompact;
+    if (_fit > 0 && (self.view.window != nil || compact == _compactHint)) {
+        return _fit;
+    }
+    _compactHint = compact;
+    _measuring = YES;
+    [self loadViewIfNeeded];
+    if (_builtCompact != [self bureauCompact]) {
+        [self bureauBuildButtons];
+        [self bureauApplyIconSize];
+    }
+    UIWindow *window = UIApplication.sharedApplication.delegate.window;
+    CGFloat screen = window != nil ? window.bounds.size.width : 390;
+    CGFloat width = screen;
+    if (compact) {
+        width = MIN(480, screen);
+    } else if (@available(iOS 26.0, *)) {
+        width = screen - 16;   // the sheet floats, inset from the edges
+    }
+    // Its frame is only set while it is not shown (the sheet sets it once on screen)
+    if (self.view.window == nil || self.view.bounds.size.width < 1) {
+        self.view.frame = CGRectMake(0, 0, width, 2000);
+    }
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+    _measuring = NO;
+    return _fit > 0 ? _fit : 360;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (_glow != nil) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _glow.frame = CGRectInset(_iconBox.bounds, -40, -40);
+        [CATransaction commit];
+    }
+    CGFloat fit = [self bureauMeasuredFit];
+    if (fabs(fit - _fit) <= 1) {
+        return;
+    }
+    _fit = fit;
+    if (_measuring || self.view.window == nil || self.isBeingDismissed) {
+        return;
+    }
+    if (@available(iOS 16.0, *)) {
+        UISheetPresentationController *sheet = self.sheetPresentationController;
+        [sheet animateChanges:^{
+            [sheet invalidateDetents];
+        }];
+    }
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection == nil || !self.isViewLoaded) {
+        return;
+    }
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self bureauApplyGlowColors];
+    }
+    BOOL sizeClass = self.traitCollection.verticalSizeClass != previousTraitCollection.verticalSizeClass;
+    BOOL textSize = ![self.traitCollection.preferredContentSizeCategory isEqualToString:previousTraitCollection.preferredContentSizeCategory];
+    if (sizeClass || textSize) {
+        [self bureauBuildButtons];
+        [self bureauApplyIconSize];
+        [self.view setNeedsLayout];
+    }
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, _titleLabel);
+}
+
+#pragma mark Closing
+
+// A button: the card leaves, then its action runs (it may show something else)
+- (void)bureauRun:(BureauMessageAction *)action {
+    if (_done) {
+        return;
+    }
+    _done = YES;
+    [self dismissViewControllerAnimated:YES completion:action.handler];
+}
+
+// What closing without a button means: the cancel button, or the only button
+- (BureauMessageAction *)bureauCancelAction {
+    BureauMessageAction *cancel = nil;
+    for (BureauMessageAction *action in _actions) {
+        if (action.style == BureauMessageCancel) {
+            cancel = action;
+        }
+    }
+    if (cancel == nil && _actions.count == 1) {
+        cancel = _actions.firstObject;
+    }
+    return cancel;
+}
+
+- (BOOL)presentationControllerShouldDismiss:(UIPresentationController *)presentationController {
+    return !self.modal;
+}
+
+// Swiped down: already gone, its cancel action runs
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    if (_done) {
+        return;
+    }
+    _done = YES;
+    BureauMessageAction *cancel = [self bureauCancelAction];
+    if (cancel.handler != nil) {
+        cancel.handler();
+    }
+}
+
+// VoiceOver escape gesture: like the cancel button
+- (BOOL)accessibilityPerformEscape {
+    BureauMessageAction *cancel = [self bureauCancelAction];
+    if (self.modal || cancel == nil || _done) {
+        return NO;
+    }
+    [self bureauRun:cancel];
+    return YES;
+}
+
+@end
 
 // Réglages as an iOS sheet (inset grouped list, pop-up choices like the Settings app), saved
 // at each change. Replaces the side panel of Moonlight, which slid the whole screen sideways.
@@ -349,11 +975,11 @@ static UIVisualEffect *BureauGlassEffect(void) {
 }
 
 - (void)bureauExplainGameMode {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Mode Jeu"
-        message:@"iOS l'allume à chaque ouverture. Pour jouer, garde-le : manettes et AirPods répondent plus vite. Pour le bureau seul, éteins-le : centre de contrôle, « Incrustation dans les jeux », puis Commandes › Mode Jeu. iOS retient ce choix."
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Mode Jeu"
+        message:@"iOS l'allume à chaque ouverture. Pour jouer, garde-le : manettes et AirPods répondent plus vite. Pour le bureau seul, éteins-le : centre de contrôle, « Incrustation dans les jeux », puis Commandes › Mode Jeu. iOS retient ce choix."];
+    card.symbol = @"gamecontroller";
+    [card addButton:@"OK" style:BureauMessageCancel handler:nil];
+    [self presentViewController:card animated:YES completion:nil];
 }
 
 - (NSDictionary *)bureauTailscale {
@@ -2199,7 +2825,7 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
     DiscoveryManager* _discMan;
     AppAssetManager* _appManager;
     StreamConfiguration* _streamConfig;
-    UIAlertController* _pairAlert;
+    UIViewController* _pairAlert;
     LoadingFrameViewController* _loadingFrame;
     UIScrollView* hostScrollView;
     FrontViewPosition currentPosition;
@@ -2268,25 +2894,33 @@ static NSMutableSet* hostList;
 #else
         NSString *pairTitle = @"Appairer";
 #endif
-        self->_pairAlert = [UIAlertController alertControllerWithTitle:pairTitle
-                                                               message:[NSString stringWithFormat:@"Sur le PC, saisis ce code dans Sunshine : %@", PIN]
-                                                        preferredStyle:UIAlertControllerStyleAlert];
-        [self->_pairAlert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:^(UIAlertAction* action) {
+        // The code in big and the waiting flame; the card leaves by itself when the PC answers
+        BureauMessageCard *card = [BureauMessageCard cardWithTitle:pairTitle message:@"Sur le PC, saisis ce code dans Sunshine."];
+        card.hearth = BureauFlameUnpaired;
+        card.code = PIN;
+        card.waiting = @"En attente du PC…";
+        [card addButton:@"Annuler" style:BureauMessageCancel handler:^{
             self->_pairAlert = nil;
             [self->_discMan startDiscovery];
             [self hideLoadingFrame: ^{
                 [self showHostSelectionView];
             }];
-        }]];
+        }];
+        self->_pairAlert = card;
         [[self activeViewController] presentViewController:self->_pairAlert animated:YES completion:nil];
     });
 }
 
 - (void)displayPairingFailureDialog:(NSString *)message {
-    UIAlertController* failedDialog = [UIAlertController alertControllerWithTitle:@"Appairage échoué"
-                                                                          message:message
-                                                                   preferredStyle:UIAlertControllerStyleAlert];
-    [failedDialog addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    BureauMessageCard* failedDialog = [BureauMessageCard cardWithTitle:@"Appairage échoué" message:message];
+    failedDialog.hearth = BureauFlameUnpaired;
+    TemporaryHost *pairedHost = _selectedHost;
+    if (pairedHost != nil) {
+        [failedDialog addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
+            [self bureauOpenHost:pairedHost view:nil];
+        }];
+    }
+    [failedDialog addButton:(pairedHost != nil ? @"Fermer" : @"OK") style:BureauMessageCancel handler:nil];
     
     [_discMan startDiscovery];
     
@@ -2409,10 +3043,12 @@ static NSMutableSet* hostList;
                     return;
                 }
                 
-                UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Applis du PC indisponibles"
-                                                                                      message:@"Le PC n'a pas envoyé ses applis. Réessaie ; sinon, redémarre Sunshine sur le PC."
-                                                                               preferredStyle:UIAlertControllerStyleAlert];
-                [applistAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                BureauMessageCard* applistAlert = [BureauMessageCard cardWithTitle:@"Applis du PC indisponibles"
+                                                             message:@"Le PC n'a pas envoyé ses applis. Si ça recommence, redémarre Sunshine sur le PC."];
+                [applistAlert addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
+                    [self bureauOpenHost:host view:nil];
+                }];
+                [applistAlert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
                 [self hideLoadingFrame: ^{
                     [self showHostSelectionView];
 #if !TARGET_OS_TV
@@ -2564,10 +3200,9 @@ static NSMutableSet* hostList;
 }
 
 - (void)displayDnsFailedDialog {
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Adresse introuvable"
-                                                                   message:@"Aucun appareil ne répond à ce nom. Vérifie l'adresse du PC."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    BureauMessageCard* alert = [BureauMessageCard cardWithTitle:@"Adresse introuvable"
+                                          message:@"Aucun appareil ne répond à ce nom. Vérifie l'adresse du PC."];
+    [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
 #if !TARGET_OS_TV
     BureauHaptic(BureauHapticError);
 #endif
@@ -2663,10 +3298,12 @@ static NSMutableSet* hostList;
                         return;
                     }
                     
-                    UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Connexion impossible"
-                                                                            message:@"Le PC ne répond pas. Vérifie qu'il est allumé et que Sunshine tourne."
-                                                                                   preferredStyle:UIAlertControllerStyleAlert];
-                    [applistAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                    BureauMessageCard* applistAlert = [BureauMessageCard cardWithTitle:@"PC injoignable"
+                                                                 message:@"Le PC ne répond pas. Vérifie qu'il est allumé et que Sunshine tourne."];
+                    [applistAlert addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
+                        [self bureauOpenHost:host view:nil];
+                    }];
+                    [applistAlert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
                     
                     // Only display an alert if this was the result of a real
                     // user action, not just passively entering the foreground again
@@ -2749,18 +3386,18 @@ static NSMutableSet* hostList;
     UIAlertController* longClickAlert = [UIAlertController alertControllerWithTitle:host.name message:message preferredStyle:UIAlertControllerStyleActionSheet];
     if (host.state != StateOnline) {
         [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Réveiller le PC" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-            UIAlertController* wolAlert = [UIAlertController alertControllerWithTitle:@"Réveil envoyé" message:@"" preferredStyle:UIAlertControllerStyleAlert];
-            [wolAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
             if (host.mac == nil || [host.mac isEqualToString:@"00:00:00:00:00:00"]) {
-                wolAlert.title = @"Réveil impossible";
-                wolAlert.message = @"L'adresse matérielle du PC est inconnue.";
+                BureauMessageCard* wolAlert = [BureauMessageCard cardWithTitle:@"Réveil impossible"
+                                                         message:@"Cet iPhone ne sait pas encore réveiller ce PC. Allume-le une fois à la main, appli ouverte : elle s'en souviendra."];
+                [wolAlert addButton:@"OK" style:BureauMessageCancel handler:nil];
+                [[self activeViewController] presentViewController:wolAlert animated:YES completion:nil];
             } else {
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                     [WakeOnLanManager wakeHost:host];
                 });
-                wolAlert.message = @"Le PC peut mettre quelques secondes à s'allumer.";
+                BureauHaptic(BureauHapticSuccess);
+                [MainFrameViewController bureauShowDone:@"Réveil envoyé"];
             }
-            [[self activeViewController] presentViewController:wolAlert animated:YES completion:nil];
         }]];
     }
     else if (host.pairState == PairStatePaired) {
@@ -2811,8 +3448,9 @@ static NSMutableSet* hostList;
                             message = [NSString stringWithFormat:@"La connexion directe peut échouer ici ; l'accès partout passe quand même.\n\nPorts bloqués :\n%s", blockedPorts];
                         }
 
-                        UIAlertController* netTestAlert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-                        [netTestAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                        BureauMessageCard* netTestAlert = [BureauMessageCard cardWithTitle:title message:message];
+                        netTestAlert.symbol = @"antenna.radiowaves.left.and.right";
+                        [netTestAlert addButton:@"OK" style:BureauMessageCancel handler:nil];
                         [[self activeViewController] presentViewController:netTestAlert animated:YES completion:nil];
                     }];
                 });
@@ -2849,10 +3487,15 @@ static NSMutableSet* hostList;
 }
 
 - (void) addHostClicked {
+    [self bureauAddHostWithAddress:nil];
+}
+
+// "Ajouter un PC". After "PC introuvable", "Modifier l'adresse" comes back here with the address typed.
+- (void)bureauAddHostWithAddress:(NSString *)prefill {
     Log(LOG_D, @"Clicked add host");
     UIAlertController* alertController = [UIAlertController alertControllerWithTitle:@"Ajouter un PC" message:@"Adresse IP du PC (Tailscale : 100.x.x.x)" preferredStyle:UIAlertControllerStyleAlert];
     [alertController addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
-    [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+    UIAlertAction *add = [UIAlertAction actionWithTitle:@"Ajouter" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
         NSString* hostAddress = [((UITextField*)[[alertController textFields] objectAtIndex:0]).text trim];
         [self showLoadingFrame:^{
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
@@ -2886,8 +3529,15 @@ static NSMutableSet* hostList;
                             error = [error stringByAppendingString:@"\n\nCe réseau bloque la connexion au PC."];
                         }
 
-                        UIAlertController* hostNotFoundAlert = [UIAlertController alertControllerWithTitle:(refused ? @"Adresse refusée" : @"PC introuvable") message:error preferredStyle:UIAlertControllerStyleAlert];
-                        [hostNotFoundAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                        // The address typed rather than "cette adresse"
+                        if (hostAddress.length > 0) {
+                            error = [error stringByReplacingOccurrencesOfString:@"à cette adresse" withString:[NSString stringWithFormat:@"à %@", hostAddress]];
+                        }
+                        BureauMessageCard* hostNotFoundAlert = [BureauMessageCard cardWithTitle:(refused ? @"Adresse refusée" : @"PC introuvable") message:error];
+                        [hostNotFoundAlert addButton:@"Modifier l'adresse" style:BureauMessagePrimary handler:^{
+                            [self bureauAddHostWithAddress:hostAddress];
+                        }];
+                        [hostNotFoundAlert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
                         dispatch_async(dispatch_get_main_queue(), ^{
                             [self hideLoadingFrame:^{
 #if !TARGET_OS_TV
@@ -2900,8 +3550,20 @@ static NSMutableSet* hostList;
                 }];
             });
         }];
-    }]];
-    [alertController addTextFieldWithConfigurationHandler:nil];
+    }];
+    [alertController addAction:add];
+    alertController.preferredAction = add;
+    // An address: no capital, no correction (iOS would change a PC name)
+    [alertController addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = prefill;
+        field.placeholder = @"100.x.x.x";
+        field.keyboardType = UIKeyboardTypeURL;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.spellCheckingType = UITextSpellCheckingTypeNo;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        field.returnKeyType = UIReturnKeyDone;
+    }];
     [[self activeViewController] presentViewController:alertController animated:YES completion:nil];
 }
 
@@ -3106,10 +3768,10 @@ static NSMutableSet* hostList;
 
                                                 // If it fails, display an error and stop the current operation
                                                 if (quitResponse.statusCode != 200) {
-                                                    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Impossible de quitter l'appli"
-                                                                                                message:@"Si l'appli a été lancée depuis un autre appareil, il faut la quitter depuis celui-ci."
-                                                                                         preferredStyle:UIAlertControllerStyleAlert];
-                                                    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                                                    BureauMessageCard* alert = [BureauMessageCard cardWithTitle:@"Impossible de quitter l'appli"
+                                                                                          message:@"Si l'appli a été lancée depuis un autre appareil, il faut la quitter depuis celui-ci."];
+                                                    alert.hearth = BureauFlameSession;
+                                                    [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
                                                     dispatch_async(dispatch_get_main_queue(), ^{
                                                         [self updateAppsForHost:app.host];
                                                         [self hideLoadingFrame: ^{
@@ -3659,26 +4321,15 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     if ([_bureauTailscale[@"paused"] boolValue]) {
         MBTailscaleResume();
     }
-    // A few seconds while Tailscale prepares the link: say so, with a spinner
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:@"Ouverture de la connexion…"
-                                                                  message:@"La page de connexion Tailscale s'ouvre dans quelques secondes.\n\n\n"
-                                                           preferredStyle:UIAlertControllerStyleAlert];
-    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    [spinner startAnimating];
-    [wait.view addSubview:spinner];
-    [NSLayoutConstraint activateConstraints:@[
-        [spinner.centerXAnchor constraintEqualToAnchor:wait.view.centerXAnchor],
-        [spinner.bottomAnchor constraintEqualToAnchor:wait.view.bottomAnchor constant:-24],
-    ]];
-    [[self activeViewController] presentViewController:wait animated:YES completion:nil];
+    // A few seconds while Tailscale prepares the link: the waiting box of the app
+    UIView *busy = [MainFrameViewController bureauShowBusy:@"Ouverture de la connexion…"];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         char *raw = MBTailscaleLogin();
         NSString *url = raw != NULL ? [NSString stringWithUTF8String:raw] : @"";
         free(raw);
         dispatch_async(dispatch_get_main_queue(), ^{
-            [wait dismissViewControllerAnimated:YES completion:^{
+            [MainFrameViewController bureauHideBusy:busy then:^{
                 if (url.length > 0) {
                     [[UIApplication sharedApplication] openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil];
                 } else {
@@ -3711,7 +4362,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
         message = @"Tes PC ne sont accessibles que sur le même réseau.";
     } else if (ready) {
         title = @"Accessible partout";
-        message = [NSString stringWithFormat:@"PC : %@\nCompte : %@", [self bureauRelayPCName], account];
+        message = nil;   // the PC and the account, in rows
     } else if ([state isEqualToString:@"Running"]) {
         title = @"Aucun PC relié";
         message = [NSString stringWithFormat:@"Sur le PC, connecte Tailscale au compte %@.", account];
@@ -3719,26 +4370,24 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
         title = @"Accès partout";
         message = @"Démarrage…";
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:title message:message];
+    alert.symbol = @"globe";
+    if (ready) {
+        alert.rows = @[@[@"PC", [self bureauRelayPCName] ?: @""], @[@"Compte", account]];
+    }
     if (needsLogin) {
-        UIAlertAction *on = [UIAlertAction actionWithTitle:@"Se connecter" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [alert addButton:@"Se connecter" style:BureauMessagePrimary handler:^{
             [self bureauOpenFreshTailscaleLogin];
         }];
-        [alert addAction:on];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Plus tard" style:UIAlertActionStyleCancel handler:nil]];
-        alert.preferredAction = on;
+        [alert addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
     } else {
-        UIAlertAction *toggle = [UIAlertAction actionWithTitle:(paused ? @"Réactiver" : @"Suspendre") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [alert addButton:(paused ? @"Réactiver" : @"Suspendre") style:(paused ? BureauMessagePrimary : BureauMessagePlain) handler:^{
             [self bureauSetRemoteOn:paused];
         }];
-        [alert addAction:toggle];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter de Tailscale" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [alert addButton:@"Se déconnecter de Tailscale" style:BureauMessageDestructive handler:^{
             [self bureauConfirmTailscaleLogout];
-        }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Fermer" style:UIAlertActionStyleCancel handler:nil]];
-        if (paused) {
-            alert.preferredAction = toggle;
-        }
+        }];
+        [alert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
     }
     [[self activeViewController] presentViewController:alert animated:YES completion:nil];
 }
@@ -4237,10 +4886,9 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
                 return;
             }
             [BureauMainFrame bureauReloadList];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC injoignable"
-                message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être encore ouverte. Elle se fermera à la prochaine connexion, ou avec « Déconnecter le PC » (appui long sur l'icône)."
-                preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"PC injoignable"
+                message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être encore ouverte. Elle se fermera à la prochaine connexion, ou avec « Déconnecter le PC » (appui long sur l'icône)."];
+            [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
             [self bureauHideBusy:busy then:^{
                 BureauPresentMessage([self bureauTopViewController], alert, 0, BureauHapticError);
             }];
@@ -4277,11 +4925,10 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         [cover extinguish];
         BureauHaptic(BureauHapticError);
         [cover hideAfter:BureauMotionAfterFireOut];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC non déconnecté"
+        BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"PC non déconnecté"
             message:(answered ? @"Le PC a refusé la demande : sa session est peut-être déjà fermée."
-                              : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès partout est actif.")
-            preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+                              : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès partout est actif.")];
+        [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
         // The fire said it (haptic with it); the words come once it is out
         BureauPresentMessage([self bureauTopViewController], alert, BureauMotionAfterFireOut, BureauHapticNone);
     }];
@@ -5545,7 +6192,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     __weak UIAlertController *weakAlert = alert;
     __weak typeof(self) weakSelf = self;
-    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"Renommer" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         BureauSetDisplayName(host, weakAlert.textFields.firstObject.text ?: @"");
         BureauHaptic(BureauHapticSelection);
         [weakSelf bureauReloadList];
@@ -5747,11 +6394,24 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     NSString *message = account.length > 0
         ? [NSString stringWithFormat:@"Sur %@, connecte Tailscale au compte %@.", name, account]
         : [NSString stringWithFormat:@"Sur %@, connecte Tailscale au même compte que cet iPhone.", name];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Rendre %@ accessible partout", name]
-                                                                   message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Rendre %@ accessible partout", name] message:message];
+    alert.symbol = @"globe";
+    [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+// Ports named by Moonlight ("TCP 47984"…), one row each, with the red dot of a problem
+static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
+    char ports[512];
+    LiStringifyPortFlags(portFlags, "\n", ports, sizeof(ports));
+    NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+    for (NSString *line in [([NSString stringWithUTF8String:ports] ?: @"") componentsSeparatedByString:@"\n"]) {
+        NSString *port = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (port.length > 0) {
+            [rows addObject:@[port, @"", @"bad"]];
+        }
+    }
+    return rows;
 }
 
 // Moonlight's own test: are the streaming ports blocked by this network?
@@ -5762,14 +6422,14 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         dispatch_async(dispatch_get_main_queue(), ^{
             NSString *title = nil;
             NSString *message = nil;
+            NSArray<NSArray<NSString *> *> *ports = nil;
             if (result == ML_TEST_RESULT_INCONCLUSIVE) {
                 title = @"Test impossible";
                 message = @"Les serveurs de test ne répondent pas. Vérifie la connexion Internet.";
             } else if (result != 0) {
-                char blocked[512];
-                LiStringifyPortFlags(result, "\n", blocked, sizeof(blocked));
                 title = @"Ports bloqués sur ce réseau";
-                message = [NSString stringWithFormat:@"La connexion directe peut échouer ici ; l'accès partout passe quand même.\n\nPorts bloqués :\n%s", blocked];
+                message = @"La connexion directe peut échouer ici ; l'accès partout passe quand même.";
+                ports = BureauPortRows(result);
             }
             [MainFrameViewController bureauHideBusy:busy then:^{
                 if (result == 0) {
@@ -5777,8 +6437,17 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
                     [MainFrameViewController bureauShowDone:@"Réseau compatible"];
                     return;
                 }
-                UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-                [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+                BureauMessageCard *alert = [BureauMessageCard cardWithTitle:title message:message];
+                alert.symbol = @"antenna.radiowaves.left.and.right";
+                alert.rows = ports;
+                if (result == ML_TEST_RESULT_INCONCLUSIVE) {
+                    [alert addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
+                        [self bureauNetworkTest];
+                    }];
+                    [alert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+                } else {
+                    [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
+                }
                 BureauPresentMessage(self, alert, 0, BureauHapticWarning);
             }];
         });
@@ -6237,41 +6906,48 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             if (silent) {
                 return;
             }
-            NSUInteger errors = 0, warnings = 0;
-            NSMutableString *lines = [NSMutableString string];
+            // A line per problem (the report has them all), then one per way to the PC
+            NSUInteger problems = 0;
+            NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
             for (NSDictionary *issue in issues) {
-                if ([issue[@"s"] isEqualToString:@"e"]) {
-                    errors++;
-                } else if ([issue[@"s"] isEqualToString:@"w"]) {
-                    warnings++;
+                if ([issue[@"s"] isEqualToString:@"i"]) {
+                    continue;
                 }
-                if (lines.length < 600 && ![issue[@"s"] isEqualToString:@"i"]) {
-                    [lines appendFormat:@"\n• %@", issue[@"d"]];
+                problems++;
+                if (rows.count < 5) {
+                    [rows addObject:@[[issue[@"d"] description] ?: @"", @"", @"bad"]];
                 }
             }
-            NSString *summary = (errors + warnings == 0) ? @"Aucun problème détecté." :
-                [NSString stringWithFormat:@"%lu erreur(s), %lu alerte(s) :%@", (unsigned long)errors, (unsigned long)warnings, lines];
-            // One line per way to the PC
+            if (problems > rows.count) {
+                [rows addObject:@[[NSString stringWithFormat:@"Et %lu de plus, dans le rapport.", (unsigned long)(problems - rows.count)]]];
+            }
+            NSString *title = problems == 0 ? @"Aucun problème détecté"
+                : (problems == 1 ? @"1 problème détecté" : [NSString stringWithFormat:@"%lu problèmes détectés", (unsigned long)problems]);
             NSDictionary *partoutWords = @{@"ok": @"OK", @"fail": @"PC injoignable", @"login": @"non connecté"};
             NSDictionary *localWords = @{@"ok": @"OK", @"fail": @"PC injoignable", @"other_net": @"non testé (autre réseau)",
                                          @"untested": @"non testé"};
-            NSMutableString *ways = [NSMutableString string];
             NSString *partoutWord = partoutWords[partout[@"r"]];
             if (partoutWord != nil) {
-                [ways appendFormat:@"\nAccès partout : %@", partoutWord];
+                [rows addObject:@[@"Accès partout", partoutWord, ([partout[@"r"] isEqualToString:@"ok"] ? @"ok" : @"bad")]];
             }
             NSString *localWord = localWords[local[@"r"]];
             if (localWord != nil && host != nil) {
-                [ways appendFormat:@"\nMême réseau : %@", localWord];
+                NSString *r = local[@"r"];
+                [rows addObject:([r isEqualToString:@"ok"] ? @[@"Même réseau", localWord, @"ok"]
+                                 : ([r isEqualToString:@"fail"] ? @[@"Même réseau", localWord, @"bad"] : @[@"Même réseau", localWord]))];
             }
-            NSString *where = sent ? @"\n\nRapport envoyé au PC." : @"\n\nRapport non envoyé au PC : partage-le si besoin.";
-            if (ways.length > 0) {
-                where = [[@"\n" stringByAppendingString:ways] stringByAppendingString:where];
+            // The hearth of the PC as the test found it
+            BOOL reached = [partout[@"r"] isEqualToString:@"ok"] || [local[@"r"] isEqualToString:@"ok"];
+            BureauFlameState flame = BureauFlameOffline;
+            if (host != nil && reached) {
+                BOOL session = host.currentGame.length > 0 && ![host.currentGame isEqualToString:@"0"];
+                flame = !BureauHostIsPaired(host) ? BureauFlameUnpaired : (session ? BureauFlameSession : BureauFlameOnline);
             }
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Diagnostic"
-                                                                           message:[summary stringByAppendingString:where]
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"Partager le rapport" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            BureauMessageCard *alert = [BureauMessageCard cardWithTitle:title message:nil];
+            alert.hearth = flame;
+            alert.rows = rows;
+            alert.note = sent ? @"Rapport envoyé au PC." : @"Rapport non envoyé au PC : partage-le si besoin.";
+            [alert addButton:@"Partager le rapport" style:BureauMessagePrimary handler:^{
                 NSDateFormatter *stamp = [[NSDateFormatter alloc] init];
                 stamp.dateFormat = @"yyyyMMdd-HHmmss";
                 NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
@@ -6282,8 +6958,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
                 share.popoverPresentationController.sourceView = top.view;
                 share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1, 1);
                 [top presentViewController:share animated:YES completion:nil];
-            }]];
-            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+            }];
+            [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
             [MainFrameViewController bureauHideBusy:busy then:^{
                 BureauPresentMessage([self bureauTopViewController], alert, 0, BureauHapticNone);
             }];
@@ -6295,11 +6971,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 + (void)bureauToggleDiagnosticMode {
     BOOL on = !BureauDiagEnabled();
     BureauDiagSetEnabled(on);
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:(on ? @"Mode diagnostic activé" : @"Mode diagnostic coupé")
-        message:nil
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-    [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+    BureauHaptic(BureauHapticSuccess);
+    [self bureauShowDone:(on ? @"Mode diagnostic activé" : @"Mode diagnostic coupé")];
 }
 
 #pragma mark Moonlight Bureau: direct launch and resume
