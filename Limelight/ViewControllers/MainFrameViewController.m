@@ -40,6 +40,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 #if !TARGET_OS_TV
 #import <Network/Network.h>
+#import <AuthenticationServices/AuthenticationServices.h>
 #include <os/proc.h>
 #include <sys/utsname.h>
 #import "../Utility/BureauDiag.h"
@@ -167,6 +168,44 @@ static UIVisualEffect *BureauGlassEffect(void) {
 static const CGFloat BureauMessageSide = 24;   // text and buttons from the edges of the sheet
 static const CGFloat BureauMessageTop = 30;    // first line below the grabber
 static const CGFloat BureauMessageGap = 24;    // between the text and the buttons
+
+// Glass buttons of iOS 26 (filled and grey before): the useful action in prominent glass, emerald,
+// the others in plain glass, a definitive one in red. Used by the cards and the "Accès partout" page.
+static UIButton *BureauGlassButton(NSString *title, BureauMessageActionStyle style, UITraitCollection *traits, void (^handler)(void)) {
+    BOOL primary = style == BureauMessagePrimary;
+    UIButtonConfiguration *config = nil;
+    if (@available(iOS 26.0, *)) {
+        config = primary ? [UIButtonConfiguration prominentGlassButtonConfiguration] : [UIButtonConfiguration glassButtonConfiguration];
+    } else {
+        config = primary ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration];
+    }
+    UIColor *color = primary ? BureauOnAccent()
+        : (style == BureauMessageDestructive ? UIColor.systemRedColor : UIColor.labelColor);
+    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.buttonSize = UIButtonConfigurationSizeLarge;
+    config.baseForegroundColor = color;
+    if (primary) {
+        config.baseBackgroundColor = BureauAccent();
+    }
+    config.contentInsets = NSDirectionalEdgeInsetsMake(14, 20, 14, 20);
+    config.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
+    // The font through the attributed title: glass configurations ignore titleLabel.font
+    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline compatibleWithTraitCollection:traits];
+    config.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: color,
+    }];
+    UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
+        if (handler != nil) {
+            handler();
+        }
+    }]];
+    if (primary) {
+        button.tintColor = BureauAccent();
+    }
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:50].active = YES;
+    return button;
+}
 
 @interface BureauMessageCard () <UIAdaptivePresentationControllerDelegate>
 @end
@@ -602,40 +641,11 @@ static const CGFloat BureauMessageGap = 24;    // between the text and the butto
     }
 }
 
-// Glass buttons of iOS 26: prominent glass in emerald for the useful action, plain glass for the rest
 - (UIButton *)bureauButtonFor:(BureauMessageAction *)action {
-    BOOL primary = action.style == BureauMessagePrimary;
-    UIButtonConfiguration *config = nil;
-    if (@available(iOS 26.0, *)) {
-        config = primary ? [UIButtonConfiguration prominentGlassButtonConfiguration] : [UIButtonConfiguration glassButtonConfiguration];
-    } else {
-        config = primary ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration];
-    }
-    UIColor *color = primary ? BureauOnAccent()
-        : (action.style == BureauMessageDestructive ? UIColor.systemRedColor : UIColor.labelColor);
-    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    config.buttonSize = UIButtonConfigurationSizeLarge;
-    config.baseForegroundColor = color;
-    if (primary) {
-        config.baseBackgroundColor = BureauAccent();
-    }
-    config.contentInsets = NSDirectionalEdgeInsetsMake(14, 20, 14, 20);
-    config.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
-    // The font through the attributed title: glass configurations ignore titleLabel.font
-    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline compatibleWithTraitCollection:self.traitCollection];
-    config.attributedTitle = [[NSAttributedString alloc] initWithString:action.title attributes:@{
-        NSFontAttributeName: font,
-        NSForegroundColorAttributeName: color,
-    }];
     __weak BureauMessageCard *weakSelf = self;
-    UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
+    return BureauGlassButton(action.title, action.style, self.traitCollection, ^{
         [weakSelf bureauRun:action];
-    }]];
-    if (primary) {
-        button.tintColor = BureauAccent();
-    }
-    [button.heightAnchor constraintGreaterThanOrEqualToConstant:50].active = YES;
-    return button;
+    });
 }
 
 #pragma mark Height and appearance
@@ -780,6 +790,75 @@ static const CGFloat BureauMessageGap = 24;    // between the text and the butto
 
 // Réglages as an iOS sheet (inset grouped list, pop-up choices like the Settings app), saved
 // at each change. Replaces the side panel of Moonlight, which slid the whole screen sideways.
+#pragma mark - Accio PC: "Accès partout" (the page is implemented after the brick wall)
+
+// What "Accès partout" is now, as its page and the settings row say it
+typedef NS_ENUM(NSInteger, BureauRemoteState) {
+    BureauRemoteStarting = 0,   // Tailscale starts, or looks for the PC (20 s)
+    BureauRemoteSetup,          // never signed in on this iPhone
+    BureauRemoteSigningIn,      // the page of Tailscale is open
+    BureauRemoteActive,         // the relay reaches a PC
+    BureauRemoteNoPC,           // signed in, no PC of the account answers
+    BureauRemotePaused,         // paused on this iPhone, still signed in
+    BureauRemoteRelogin,        // signed out by Tailscale (end of the login, or its console)
+};
+
+// Signed in to Tailscale once on this iPhone: a login asked again then is a "Reconnexion"
+static NSString *const BUREAU_TS_SIGNED_KEY = @"MoonlightBureauTailscaleSignedIn";
+
+static BureauRemoteState BureauRemoteStateNow(void) {
+    MainFrameViewController *frame = BureauMainFrame;
+    NSDictionary *ts = [frame bureauTailscaleStatus] ?: @{};
+    NSString *state = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
+    if ([frame bureauSigningIn]) {
+        return BureauRemoteSigningIn;
+    }
+    if ([state isEqualToString:@"NeedsLogin"]) {
+        return [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_TS_SIGNED_KEY] ? BureauRemoteRelogin : BureauRemoteSetup;
+    }
+    if ([ts[@"paused"] boolValue]) {
+        return BureauRemotePaused;
+    }
+    if ([ts[@"forwarding"] boolValue]) {
+        return BureauRemoteActive;
+    }
+    if ([state isEqualToString:@"Running"] && [frame bureauTailscaleRunningFor] > 20) {
+        return BureauRemoteNoPC;
+    }
+    return BureauRemoteStarting;
+}
+
+// A change being applied (pause, reactivation, sign out), in a word; nil when none
+static NSString *BureauRemoteGoalWord(void) {
+    NSString *goal = BureauRemoteGoal;
+    if (goal == nil) {
+        return nil;
+    }
+    return [goal isEqualToString:@"on"] ? @"Réactivation…" : ([goal isEqualToString:@"off"] ? @"Mise en pause…" : @"Déconnexion…");
+}
+
+// The state in a word, for the settings row
+static NSString *BureauRemoteWord(void) {
+    NSString *goal = BureauRemoteGoalWord();
+    if (goal != nil) {
+        return goal;
+    }
+    switch (BureauRemoteStateNow()) {
+        case BureauRemoteSetup:     return @"À configurer";
+        case BureauRemoteSigningIn: return @"Connexion…";
+        case BureauRemoteActive:    return @"Actif";
+        case BureauRemoteNoPC:      return @"Aucun PC";
+        case BureauRemotePaused:    return @"En pause";
+        case BureauRemoteRelogin:   return @"Reconnexion";
+        default:                    return @"Démarrage…";
+    }
+}
+
+@interface BureauRemoteViewController : UIViewController
+@property (nonatomic) BOOL bureauAlone;        // a sheet of its own (not pushed from the settings)
+@property (nonatomic) BOOL bureauFirstLaunch;  // first launch: "Plus tard" under the button
+@end
+
 @interface BureauSettingsViewController : UITableViewController
 @end
 
@@ -818,6 +897,11 @@ static const CGFloat BureauMessageGap = 24;    // between the text and the butto
 
 - (void)bureauClose {
     [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)bureauOpenRemotePage {
+    BureauRemoteViewController *page = [[BureauRemoteViewController alloc] init];
+    [self.navigationController pushViewController:page animated:YES];
 }
 
 // Closed (OK or swiped down): a change of "Accès partout" made here shows on the list now
@@ -876,29 +960,10 @@ static const CGFloat BureauMessageGap = 24;    // between the text and the butto
     }
 
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
-    // Accès partout: the switch pauses it (signed in, back at once); signing out is apart
-    NSDictionary *ts = [self bureauTailscale];
-    NSString *tsState = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
-    NSString *tsAccount = [ts[@"account"] isKindOfClass:[NSString class]] ? ts[@"account"] : @"";
-    BOOL tsPaused = [ts[@"paused"] boolValue];
-    BOOL tsSignedIn = ![tsState isEqualToString:@"NeedsLogin"] && (tsAccount.length > 0 || tsPaused);
-    // While a change applies, the switch keeps the chosen position beside a spinner, and the
-    // section waits: the rows show the new state only once it is confirmed
-    NSString *goal = BureauRemoteGoal;
-    BOOL applying = goal != nil;
-    BOOL switchOn = [goal isEqualToString:@"on"] ? YES : ([goal isEqualToString:@"off"] ? NO : (tsSignedIn && !tsPaused));
-    NSMutableArray *remoteRows = [NSMutableArray array];
-    [remoteRows addObject:@{@"t": @"Accès partout", @"k": @"switch", @"v": @(switchOn),
-                            @"busy": @([goal isEqualToString:@"on"] || [goal isEqualToString:@"off"]), @"off": @(applying),
-                            @"set": BureauCopy(^(NSNumber *v) { [BureauMainFrame bureauSetRemoteOn:[v boolValue]]; })}];
-    if (tsSignedIn || [goal isEqualToString:@"logout"]) {
-        if (tsAccount.length > 0) {
-            [remoteRows addObject:@{@"t": @"Compte", @"k": @"value", @"val": tsAccount}];
-        }
-        [remoteRows addObject:@{@"t": @"Se déconnecter de Tailscale", @"k": @"action", @"red": @YES,
-                                @"busy": @([goal isEqualToString:@"logout"]), @"off": @(applying),
-                                @"run": BureauCopy(^{ [BureauMainFrame bureauConfirmTailscaleLogout]; })}];
-    }
+    // Accès partout: one row with its state in a word; the switch, the account and signing out
+    // are on its page (0.8.0-alpha)
+    NSArray *remoteRows = @[@{@"t": @"Accès partout", @"k": @"value", @"val": BureauRemoteWord(),
+                              @"run": BureauCopy(^{ [weakSelf bureauOpenRemotePage]; })}];
 
     _sections = @[
         @{@"h": @"Image",
@@ -944,6 +1009,7 @@ static const CGFloat BureauMessageGap = 24;    // between the text and the butto
                 @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:@"MoonlightBureauQuitOnKill"]; })},
           ]},
         @{@"h": @"Accès partout",
+          @"f": @"Par Tailscale.",
           @"r": remoteRows},
         @{@"h": @"Dépannage",
           @"f": [NSString stringWithFormat:@"Accio PC %@ (%@)",
@@ -1064,6 +1130,7 @@ static const CGFloat BureauMessageGap = 24;    // between the text and the butto
         cell.accessibilityHint = @"Choisir une valeur";
     } else if ([kind isEqualToString:@"switch"]) {
         UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.onTintColor = BureauAccent();
         toggle.on = [row[@"v"] boolValue];
         toggle.enabled = ![row[@"off"] boolValue];
         void (^set)(NSNumber *) = row[@"set"];
@@ -1897,7 +1964,7 @@ static void BureauRingPinToBase(CALayer *layer) {
 }
 @end
 
-@interface MainFrameViewController () <UINavigationControllerDelegate, UIGestureRecognizerDelegate>
+@interface MainFrameViewController () <UINavigationControllerDelegate, UIGestureRecognizerDelegate, ASWebAuthenticationPresentationContextProviding>
 @end
 
 #pragma mark - Accio PC: "Mes PC", one card per PC
@@ -2208,6 +2275,771 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         [self->_floor removeAnimationForKey:@"pose"];
     });
 }
+@end
+
+#pragma mark - Accio PC: "Accès partout" page
+
+// "Accès partout", one page (0.8.0-alpha): the hearth says the state, as on the cards of the PCs
+// (behind its wall: the same network only; lit, without wall: everywhere), then what can be done.
+// Tailscale is named where one acts on it, never "tailnet" or "relais DERP". Pushed from the
+// settings, or alone as a sheet (first launch, the bubble of a hearth, "Comment faire ?").
+@interface BureauRemoteViewController () <UITableViewDataSource, UITableViewDelegate>
+@end
+
+@implementation BureauRemoteViewController {
+    UITableView *_table;
+    UIView *_hero;
+    UIView *_heroBox;               // the hearth, its wall and its light
+    NSLayoutConstraint *_heroWidth;
+    NSLayoutConstraint *_heroHeight;
+    BureauRowHearthView *_heroHearth;
+    BureauBrickWallView *_heroWall;
+    CAGradientLayer *_heroGlow;
+    UILabel *_heroTitle;
+    UILabel *_heroText;
+    UIView *_heroBy;                // "Par Tailscale"
+    UIView *_side;                  // landscape: the hero beside the list
+    UIStackView *_actions;
+    NSLayoutConstraint *_tableLeading;
+    NSArray<NSDictionary *> *_sections;
+    NSArray<NSArray *> *_buttons;   // @[title, @(style), block]
+    NSString *_signature;           // what is shown: redrawn only when it changes
+    BureauRemoteState _shown;
+    BOOL _hasShown;
+    BOOL _landscape;
+    CFTimeInterval _startingSince;
+    CFTimeInterval _searchingUntil; // "Chercher à nouveau" pressed: the button waits meanwhile
+    id _observer;
+    NSTimer *_tick;
+}
+
+- (void)dealloc {
+    if (_observer != nil) {
+        [[NSNotificationCenter defaultCenter] removeObserver:_observer];
+    }
+    [_tick invalidate];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Accès partout";
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    if (self.bureauAlone) {
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
+                                                                                               target:self action:@selector(bureauClose)];
+    }
+    _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    _table.translatesAutoresizingMaskIntoConstraints = NO;
+    _table.dataSource = self;
+    _table.delegate = self;
+    _table.backgroundColor = UIColor.clearColor;
+    _table.rowHeight = UITableViewAutomaticDimension;
+    _table.estimatedRowHeight = 52;
+    [self.view addSubview:_table];
+
+    _side = [[UIView alloc] init];
+    _side.translatesAutoresizingMaskIntoConstraints = NO;
+    _side.hidden = YES;
+    [self.view addSubview:_side];
+
+    _actions = [[UIStackView alloc] init];
+    _actions.translatesAutoresizingMaskIntoConstraints = NO;
+    _actions.axis = UILayoutConstraintAxisVertical;
+    _actions.spacing = 10;
+    [self.view addSubview:_actions];
+
+    [self bureauBuildHero];
+
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    _tableLeading = [_table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor];
+    NSLayoutConstraint *low = [_actions.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-24];
+    low.priority = UILayoutPriorityDefaultLow;
+    [NSLayoutConstraint activateConstraints:@[
+        [_side.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [_side.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [_side.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [_side.widthAnchor constraintEqualToConstant:300],
+        _tableLeading,
+        [_table.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [_table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [_actions.leadingAnchor constraintEqualToAnchor:_table.layoutMarginsGuide.leadingAnchor],
+        [_actions.trailingAnchor constraintEqualToAnchor:_table.layoutMarginsGuide.trailingAnchor],
+        [_actions.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-12],
+        [_actions.bottomAnchor constraintLessThanOrEqualToAnchor:self.view.bottomAnchor constant:-24],
+        low,
+    ]];
+
+    __weak typeof(self) weakSelf = self;
+    _observer = [[NSNotificationCenter defaultCenter] addObserverForName:@"MoonlightBureauRemoteChanged" object:nil
+                                                                   queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+        [weakSelf bureauRefresh:YES];
+    }];
+    [self bureauRefresh:NO];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self bureauRefresh:NO];
+    // Some states depend on time: no PC 20 s after the start, a start longer than 15 s
+    __weak typeof(self) weakSelf = self;
+    [_tick invalidate];
+    _tick = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf bureauRefresh:YES];
+    }];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    BureauDiagEvent(@"ts_page", @{@"state": BureauRemoteWord(), @"alone": @(self.bureauAlone)});
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [_tick invalidate];
+    _tick = nil;
+}
+
+// Alone and closed: a change made here now shows on the list (walls, bubble)
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (self.bureauAlone && self.presentedViewController == nil) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauSettingsClosed" object:nil];
+    }
+}
+
+- (void)bureauClose {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+#pragma mark Hero
+
+- (void)bureauBuildHero {
+    _hero = [[UIView alloc] init];
+    _heroBox = [[UIView alloc] init];
+    _heroBox.translatesAutoresizingMaskIntoConstraints = NO;
+    _heroBox.isAccessibilityElement = NO;
+    _heroGlow = [CAGradientLayer layer];
+    _heroGlow.type = kCAGradientLayerRadial;
+    _heroGlow.startPoint = CGPointMake(0.5, 0.5);
+    _heroGlow.endPoint = CGPointMake(1, 1);
+    _heroGlow.opacity = 0;
+    [_heroBox.layer addSublayer:_heroGlow];
+    _heroWall = [[BureauBrickWallView alloc] initWithFrame:CGRectMake(0, 0, 112, 112)];
+    _heroWall.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _heroHearth = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 112, 112)];
+    _heroHearth.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_heroBox addSubview:_heroWall];
+    [_heroBox addSubview:_heroHearth];
+
+    _heroTitle = [[UILabel alloc] init];
+    _heroTitle.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle1] scaledFontForFont:[UIFont systemFontOfSize:28 weight:UIFontWeightBold]];
+    _heroTitle.adjustsFontForContentSizeCategory = YES;
+    _heroTitle.textAlignment = NSTextAlignmentCenter;
+    _heroTitle.numberOfLines = 0;
+    _heroTitle.accessibilityTraits = UIAccessibilityTraitHeader;
+    _heroText = [[UILabel alloc] init];
+    _heroText.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCallout];
+    _heroText.adjustsFontForContentSizeCategory = YES;
+    _heroText.textColor = UIColor.secondaryLabelColor;
+    _heroText.textAlignment = NSTextAlignmentCenter;
+    _heroText.numberOfLines = 0;
+
+    // "Par Tailscale": the technology it rests on, said once, at the start
+    _heroBy = [[UIView alloc] init];
+    _heroBy.backgroundColor = UIColor.tertiarySystemFillColor;
+    _heroBy.layer.cornerRadius = 13;
+    _heroBy.layer.cornerCurve = kCACornerCurveContinuous;
+    UIView *dot = [[UIView alloc] init];
+    dot.translatesAutoresizingMaskIntoConstraints = NO;
+    dot.backgroundColor = BureauAccent();
+    dot.layer.cornerRadius = 3.5;
+    UILabel *by = [[UILabel alloc] init];
+    by.translatesAutoresizingMaskIntoConstraints = NO;
+    by.text = @"Par Tailscale";
+    by.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote] scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]];
+    by.adjustsFontForContentSizeCategory = YES;
+    by.textColor = UIColor.secondaryLabelColor;
+    [_heroBy addSubview:dot];
+    [_heroBy addSubview:by];
+    [NSLayoutConstraint activateConstraints:@[
+        [dot.widthAnchor constraintEqualToConstant:7],
+        [dot.heightAnchor constraintEqualToConstant:7],
+        [dot.leadingAnchor constraintEqualToAnchor:_heroBy.leadingAnchor constant:10],
+        [dot.centerYAnchor constraintEqualToAnchor:by.centerYAnchor],
+        [by.leadingAnchor constraintEqualToAnchor:dot.trailingAnchor constant:6],
+        [by.trailingAnchor constraintEqualToAnchor:_heroBy.trailingAnchor constant:-11],
+        [by.topAnchor constraintEqualToAnchor:_heroBy.topAnchor constant:5],
+        [by.bottomAnchor constraintEqualToAnchor:_heroBy.bottomAnchor constant:-5],
+    ]];
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_heroBox, _heroTitle, _heroText, _heroBy]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [stack setCustomSpacing:10 afterView:_heroBox];
+    [stack setCustomSpacing:6 afterView:_heroTitle];
+    [stack setCustomSpacing:12 afterView:_heroText];
+    [_hero addSubview:stack];
+    _heroWidth = [_heroBox.widthAnchor constraintEqualToConstant:112];
+    _heroHeight = [_heroBox.heightAnchor constraintEqualToConstant:112];
+    [NSLayoutConstraint activateConstraints:@[
+        _heroWidth, _heroHeight,
+        [_heroTitle.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
+        [_heroText.widthAnchor constraintLessThanOrEqualToConstant:360],
+        [_heroText.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:_hero.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:_hero.trailingAnchor constant:-20],
+        [stack.topAnchor constraintEqualToAnchor:_hero.topAnchor constant:4],
+        [stack.bottomAnchor constraintEqualToAnchor:_hero.bottomAnchor constant:-14],
+    ]];
+    [self bureauApplyGlowColors];
+}
+
+- (void)bureauApplyGlowColors {
+    UIColor *accent = [BureauAccent() resolvedColorWithTraitCollection:self.traitCollection];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _heroGlow.colors = @[(id)[accent colorWithAlphaComponent:0.32].CGColor, (id)[accent colorWithAlphaComponent:0].CGColor];
+    [CATransaction commit];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self bureauApplyGlowColors];
+    }
+    [self.view setNeedsLayout];
+}
+
+// Portrait: the hero heads the list. Landscape (short and wide): beside it, the list keeps its width.
+- (void)viewWillLayoutSubviews {
+    [super viewWillLayoutSubviews];
+    BOOL land = self.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact && self.view.bounds.size.width >= 640;
+    if (land != _landscape || (_hero.superview == nil)) {
+        _landscape = land;
+        [_hero removeFromSuperview];
+        if (land) {
+            _table.tableHeaderView = nil;
+            _hero.translatesAutoresizingMaskIntoConstraints = NO;
+            [_side addSubview:_hero];
+            [NSLayoutConstraint activateConstraints:@[
+                [_hero.leadingAnchor constraintEqualToAnchor:_side.leadingAnchor],
+                [_hero.trailingAnchor constraintEqualToAnchor:_side.trailingAnchor],
+                [_hero.centerYAnchor constraintEqualToAnchor:_side.centerYAnchor],
+            ]];
+            _tableLeading.active = NO;
+            _tableLeading = [_table.leadingAnchor constraintEqualToAnchor:_side.trailingAnchor];
+            _tableLeading.active = YES;
+        } else {
+            _hero.translatesAutoresizingMaskIntoConstraints = YES;
+            _tableLeading.active = NO;
+            _tableLeading = [_table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor];
+            _tableLeading.active = YES;
+        }
+        _side.hidden = !land;
+        _heroWidth.constant = land ? 92 : 112;
+        _heroHeight.constant = land ? 92 : 112;
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _heroGlow.frame = CGRectInset(_heroBox.bounds, -46, -46);
+    [CATransaction commit];
+    if (!_landscape) {
+        CGFloat width = _table.bounds.size.width;
+        CGSize size = [_hero systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
+                           withHorizontalFittingPriority:UILayoutPriorityRequired
+                                 verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        CGFloat height = ceil(size.height);
+        if (_table.tableHeaderView != _hero || fabs(_hero.frame.size.height - height) > 0.5 || fabs(_hero.frame.size.width - width) > 0.5) {
+            _hero.frame = CGRectMake(0, 0, width, height);
+            _table.tableHeaderView = _hero;
+        }
+    }
+    // The list scrolls under the buttons, never hidden behind them
+    CGFloat bottom = _buttons.count > 0 ? self.view.bounds.size.height - CGRectGetMinY(_actions.frame) + 12 - self.view.safeAreaInsets.bottom : 0;
+    UIEdgeInsets inset = _table.contentInset;
+    if (fabs(inset.bottom - MAX(bottom, 0)) > 0.5) {
+        inset.bottom = MAX(bottom, 0);
+        _table.contentInset = inset;
+        UIEdgeInsets indicators = _table.verticalScrollIndicatorInsets;
+        indicators.bottom = inset.bottom;
+        _table.verticalScrollIndicatorInsets = indicators;
+    }
+}
+
+#pragma mark State
+
+- (NSString *)bureauRelayName {
+    MainFrameViewController *frame = BureauMainFrame;
+    NSString *name = [frame bureauRelayPCName];
+    return (name.length == 0 || [name isEqualToString:@"un autre PC"]) ? @"Ton PC" : name;
+}
+
+// End of the login: a date, or how soon when it is close (red then); nil when it does not end
+- (NSArray *)bureauExpiryText:(NSDictionary *)ts {
+    long long expiry = [ts[@"expiry"] longLongValue];
+    if (expiry <= 0) {
+        return nil;
+    }
+    NSTimeInterval left = expiry - [NSDate date].timeIntervalSince1970;
+    long days = (long)floor(left / 86400);
+    if (left <= 0) {
+        return @[@"Expirée", @YES];
+    }
+    if (days <= 14) {
+        NSString *soon = days == 0 ? @"Aujourd'hui" : (days == 1 ? @"Demain" : [NSString stringWithFormat:@"Dans %ld jours", days]);
+        return @[soon, @YES];
+    }
+    NSDateFormatter *format = [[NSDateFormatter alloc] init];
+    format.locale = [NSLocale localeWithLocaleIdentifier:@"fr_FR"];
+    format.dateStyle = NSDateFormatterLongStyle;
+    format.timeStyle = NSDateFormatterNoStyle;
+    return @[[format stringFromDate:[NSDate dateWithTimeIntervalSince1970:expiry]], @NO];
+}
+
+- (void)bureauRefresh:(BOOL)animated {
+    if (!self.isViewLoaded) {
+        return;
+    }
+    MainFrameViewController *frame = BureauMainFrame;
+    NSDictionary *ts = [frame bureauTailscaleStatus] ?: @{};
+    BureauRemoteState state = BureauRemoteStateNow();
+    NSString *goalWord = BureauRemoteGoalWord();
+    NSString *goal = BureauRemoteGoal;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (state == BureauRemoteStarting) {
+        if (_startingSince == 0) {
+            _startingSince = now;
+        }
+    } else {
+        _startingSince = 0;
+    }
+    BOOL slow = state == BureauRemoteStarting && now - _startingSince > 15;
+    BOOL searching = now < _searchingUntil && state == BureauRemoteNoPC;
+    NSString *account = [ts[@"account"] isKindOfClass:[NSString class]] ? ts[@"account"] : @"";
+    NSArray *expiry = [self bureauExpiryText:ts];
+    NSString *relay = [self bureauRelayName];
+    BOOL direct = [ts[@"direct"] boolValue];
+    NSUInteger paired = [frame bureauPairedCount];
+
+    NSString *signature = [NSString stringWithFormat:@"%ld|%@|%@|%@|%@|%d|%d|%d|%lu|%d", (long)state, goalWord ?: @"", account,
+                           expiry.firstObject ?: @"", relay, direct, slow, searching, (unsigned long)paired, self.bureauFirstLaunch];
+    if ([signature isEqualToString:_signature]) {
+        return;
+    }
+    _signature = signature;
+    BOOL animate = animated && _hasShown;
+
+    // Hero: the hearth, its wall, its light, the words
+    BureauFlameState flame = BureauFlameOffline;
+    BOOL wall = YES;
+    NSString *title = @"";
+    NSString *text = @"";
+    BOOL showBy = NO;
+    switch (state) {
+        case BureauRemoteSetup:
+        case BureauRemoteSigningIn:
+            flame = BureauFlameUnpaired;
+            title = @"Tes PC, de partout";
+            text = @"En 4G, au travail ou en voyage. Un réseau privé et chiffré, gratuit pour un usage perso.";
+            showBy = YES;
+            break;
+        case BureauRemoteActive:
+            flame = BureauFlameSession;
+            wall = NO;
+            title = @"Actif";
+            text = [NSString stringWithFormat:@"%@ est accessible partout.%@", relay, paired > 1 ? @" Hors du réseau, un seul PC à la fois." : @""];
+            break;
+        case BureauRemoteNoPC:
+            flame = BureauFlameUnpaired;
+            title = @"Aucun PC trouvé";
+            text = @"Cet iPhone est connecté, mais aucun PC du compte ne répond.";
+            break;
+        case BureauRemotePaused:
+            title = @"En pause";
+            text = @"Tes PC ne sont accessibles que sur le même réseau.";
+            break;
+        case BureauRemoteRelogin:
+            title = @"Reconnexion nécessaire";
+            text = @"Tailscale a mis fin à la connexion de cet iPhone : au bout de 6 mois, ou depuis sa console.";
+            break;
+        default:
+            wall = NO;
+            title = @"Démarrage…";
+            text = slow ? @"Tailscale ne répond pas encore. Vérifie la connexion Internet." : @"";
+            break;
+    }
+    if (goalWord != nil) {
+        title = goalWord;
+        text = @"";
+        showBy = NO;
+    }
+    BOOL lit = state == BureauRemoteActive && goal == nil;
+    BOOL bloom = animate && lit && _shown != BureauRemoteActive;
+    _heroHearth.dormant = state == BureauRemoteStarting;
+    [_heroHearth setState:flame animated:animate];
+    [_heroWall setShown:wall animated:animate];
+    // The words cross-fade; the hearth and its wall move by themselves
+    _heroText.hidden = text.length == 0;
+    _heroBy.hidden = !showBy;
+    if (animate) {
+        [UIView transitionWithView:_heroTitle duration:BureauMotionMedium options:UIViewAnimationOptionTransitionCrossDissolve
+                        animations:^{ self->_heroTitle.text = title; } completion:nil];
+        [UIView transitionWithView:_heroText duration:BureauMotionMedium options:UIViewAnimationOptionTransitionCrossDissolve
+                        animations:^{ self->_heroText.text = text; } completion:nil];
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @(_heroGlow.presentationLayer.opacity);
+        fade.toValue = @(lit ? 1 : 0);
+        fade.duration = BureauMotionStandard;
+        [_heroGlow addAnimation:fade forKey:@"lueur"];
+    } else {
+        _heroTitle.text = title;
+        _heroText.text = text;
+    }
+    _heroGlow.opacity = lit ? 1 : 0;
+    if (bloom) {
+        [_heroHearth bloom];
+    }
+
+    // Rows
+    __weak typeof(self) weakSelf = self;
+    BOOL applying = goal != nil;
+    BOOL switchOn = [goal isEqualToString:@"on"] ? YES : ([goal isEqualToString:@"off"] ? NO : state != BureauRemotePaused);
+    NSDictionary *switchRow = @{@"k": @"switch", @"t": @"Accès partout", @"v": @(switchOn),
+                                @"busy": @([goal isEqualToString:@"on"] || [goal isEqualToString:@"off"]), @"off": @(applying),
+                                @"set": BureauCopy(^(NSNumber *v) { [BureauMainFrame bureauSetRemoteOn:[v boolValue]]; })};
+    NSMutableArray *accountRows = [NSMutableArray array];
+    if (account.length > 0) {
+        [accountRows addObject:@{@"k": @"value", @"t": @"Compte", @"val": account}];
+    }
+    if (expiry != nil) {
+        [accountRows addObject:@{@"k": @"value", @"t": @"Reconnexion", @"val": expiry[0], @"warn": expiry[1],
+                                  @"run": BureauCopy(^{ [weakSelf bureauExplainExpiry]; })}];
+    }
+    NSDictionary *logout = @{@"k": @"action", @"t": @"Se déconnecter de Tailscale", @"red": @YES, @"off": @(applying),
+                             @"busy": @([goal isEqualToString:@"logout"]),
+                             @"run": BureauCopy(^{ [BureauMainFrame bureauConfirmTailscaleLogout]; })};
+    NSMutableArray<NSDictionary *> *sections = [NSMutableArray array];
+    NSMutableArray<NSArray *> *buttons = [NSMutableArray array];
+    switch (state) {
+        case BureauRemoteSetup:
+        case BureauRemoteSigningIn: {
+            BOOL waiting = state == BureauRemoteSigningIn;
+            [sections addObject:@{@"r": @[
+                @{@"k": @"step", @"n": @1, @"t": @"Connecte cet iPhone à Tailscale",
+                  @"s": waiting ? @"En attente de Tailscale…" : @"Avec Google, Apple, Microsoft ou GitHub.", @"wait": @(waiting)},
+                @{@"k": @"step", @"n": @2, @"t": @"Connecte le PC au même compte", @"s": @"Installe Tailscale sur le PC.", @"link": @YES},
+                @{@"k": @"step", @"n": @3, @"t": @"C'est prêt", @"s": @"Accio PC trouve le PC tout seul."},
+            ]}];
+            [buttons addObject:@[@"Se connecter à Tailscale", @(BureauMessagePrimary), BureauCopy(^{ [BureauMainFrame bureauOpenFreshTailscaleLogin]; }), @(waiting)]];
+            if (self.bureauFirstLaunch) {
+                [buttons addObject:@[@"Plus tard", @(BureauMessagePlain), BureauCopy(^{ [weakSelf bureauClose]; }), @NO]];
+            }
+            break;
+        }
+        case BureauRemoteRelogin:
+            if (accountRows.count > 0) {
+                [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
+            }
+            [buttons addObject:@[@"Se reconnecter", @(BureauMessagePrimary), BureauCopy(^{ [BureauMainFrame bureauOpenFreshTailscaleLogin]; }), @NO]];
+            break;
+        case BureauRemoteActive:
+            [sections addObject:@{@"r": @[
+                switchRow,
+                @{@"k": @"value", @"t": @"PC relié", @"val": relay},
+                @{@"k": @"value", @"t": @"Liaison", @"val": direct ? @"Directe" : @"Par relais, plus lente", @"dot": @(direct ? 1 : 2)},
+            ]}];
+            if (accountRows.count > 0) {
+                [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
+            }
+            [sections addObject:@{@"r": @[logout]}];
+            break;
+        case BureauRemoteNoPC:
+            [sections addObject:@{@"r": @[switchRow]}];
+            [sections addObject:@{@"h": @"Sur le PC", @"r": @[
+                @{@"k": @"step", @"n": @1, @"t": @"Installe Tailscale", @"s": @"tailscale.com/download", @"link": @YES},
+                @{@"k": @"step", @"n": @2, @"t": @"Connecte-le au même compte", @"s": account.length > 0 ? account : @"Celui de cet iPhone."},
+                @{@"k": @"step", @"n": @3, @"t": @"Laisse-le allumé", @"s": @"Avec Sunshine ouvert."},
+            ]}];
+            if (accountRows.count > 0) {
+                [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
+            }
+            [sections addObject:@{@"r": @[logout]}];
+            [buttons addObject:@[searching ? @"Recherche…" : @"Chercher à nouveau", @(BureauMessagePrimary),
+                                 BureauCopy(^{ [weakSelf bureauSearchAgain]; }), @(searching)]];
+            break;
+        case BureauRemotePaused:
+            [sections addObject:@{@"r": @[switchRow]}];
+            if (accountRows.count > 0) {
+                [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
+            }
+            [sections addObject:@{@"r": @[logout]}];
+            break;
+        default:
+            [sections addObject:@{@"r": @[switchRow]}];
+            if (accountRows.count > 0) {
+                [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
+                [sections addObject:@{@"r": @[logout]}];
+            }
+            break;
+    }
+    _sections = sections;
+    if (animate) {
+        [UIView transitionWithView:_table duration:BureauMotionMedium options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                        animations:^{ [self->_table reloadData]; } completion:nil];
+    } else {
+        [_table reloadData];
+    }
+    [self bureauSetButtons:buttons animated:animate];
+    _shown = state;
+    _hasShown = YES;
+    [self.view setNeedsLayout];
+}
+
+- (void)bureauSetButtons:(NSArray<NSArray *> *)buttons animated:(BOOL)animated {
+    _buttons = buttons;
+    for (UIView *view in [_actions.arrangedSubviews copy]) {
+        [_actions removeArrangedSubview:view];
+        [view removeFromSuperview];
+    }
+    for (NSArray *b in buttons) {
+        void (^run)(void) = b[2];
+        UIButton *button = BureauGlassButton(b[0], (BureauMessageActionStyle)[b[1] integerValue], self.traitCollection, run);
+        button.enabled = ![b[3] boolValue];
+        [_actions addArrangedSubview:button];
+    }
+    _actions.hidden = buttons.count == 0;
+    if (animated && buttons.count > 0) {
+        _actions.alpha = 0;
+        BureauFadeIn(BureauMotionMedium, ^{
+            self->_actions.alpha = 1;
+        }, nil);
+    }
+}
+
+#pragma mark Actions
+
+- (void)bureauSearchAgain {
+    [BureauMainFrame bureauSearchPCAgain];
+    _searchingUntil = CACurrentMediaTime() + 6;
+    [self bureauRefresh:YES];
+}
+
+- (void)bureauShareLink:(UIView *)source {
+    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL URLWithString:@"https://tailscale.com/download"]]
+                                                                        applicationActivities:nil];
+    share.popoverPresentationController.sourceView = source;
+    share.popoverPresentationController.sourceRect = source.bounds;
+    [self presentViewController:share animated:YES completion:nil];
+}
+
+- (void)bureauExplainExpiry {
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Ne plus avoir à se reconnecter"
+        message:@"Tailscale redemande la connexion tous les 6 mois. Pour l'éviter : dans sa console, menu de « iphone-moonlight-bureau », « Disable key expiry »."];
+    card.symbol = @"calendar.badge.clock";
+    [card addButton:@"Ouvrir la console" style:BureauMessagePrimary handler:^{
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://login.tailscale.com/admin/machines"] options:@{} completionHandler:nil];
+    }];
+    [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+    BureauPresentMessage(self, card, 0, BureauHapticNone);
+}
+
+#pragma mark List
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return _sections.count;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return [_sections[section][@"r"] count];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return _sections[section][@"h"];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *row = _sections[indexPath.section][@"r"][indexPath.row];
+    NSString *kind = row[@"k"];
+    if ([kind isEqualToString:@"step"]) {
+        return [self bureauStepCell:row];
+    }
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UIListContentConfiguration *content = [kind isEqualToString:@"value"] ? [UIListContentConfiguration valueCellConfiguration] : [cell defaultContentConfiguration];
+    content.text = row[@"t"];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    if ([kind isEqualToString:@"switch"]) {
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.onTintColor = BureauAccent();
+        toggle.on = [row[@"v"] boolValue];
+        toggle.enabled = ![row[@"off"] boolValue];
+        void (^set)(NSNumber *) = row[@"set"];
+        __weak UISwitch *weakToggle = toggle;
+        [toggle addAction:[UIAction actionWithHandler:^(UIAction *a) {
+            set(@(weakToggle.on));
+        }] forControlEvents:UIControlEventValueChanged];
+        if ([row[@"busy"] boolValue]) {
+            // The chosen position stays, the waiting flame says it is being applied
+            BureauFlameSpinnerView *flame = [[BureauFlameSpinnerView alloc] initWithFrame:CGRectMake(0, 0, 18, 22)];
+            UIStackView *pair = [[UIStackView alloc] initWithArrangedSubviews:@[flame, toggle]];
+            pair.axis = UILayoutConstraintAxisHorizontal;
+            pair.alignment = UIStackViewAlignmentCenter;
+            pair.spacing = 10;
+            CGSize toggleSize = [toggle sizeThatFits:CGSizeZero];
+            [flame.widthAnchor constraintEqualToConstant:18].active = YES;
+            [flame.heightAnchor constraintEqualToConstant:22].active = YES;
+            pair.frame = CGRectMake(0, 0, 18 + 10 + toggleSize.width, MAX(22, toggleSize.height));
+            cell.accessoryView = pair;
+            cell.accessibilityValue = toggle.on ? @"Réactivation en cours" : @"Mise en pause en cours";
+        } else {
+            cell.accessoryView = toggle;
+        }
+    } else if ([kind isEqualToString:@"action"]) {
+        BOOL off = [row[@"off"] boolValue];
+        content.textProperties.color = off ? UIColor.tertiaryLabelColor : ([row[@"red"] boolValue] ? UIColor.systemRedColor : BureauAccent());
+        content.textProperties.alignment = UIListContentTextAlignmentCenter;
+        cell.selectionStyle = off ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
+        cell.accessibilityTraits = UIAccessibilityTraitButton;
+        if ([row[@"busy"] boolValue]) {
+            BureauFlameSpinnerView *flame = [[BureauFlameSpinnerView alloc] initWithFrame:CGRectMake(0, 0, 18, 22)];
+            cell.accessoryView = flame;
+        }
+    } else if ([kind isEqualToString:@"value"]) {
+        NSInteger dot = [row[@"dot"] integerValue];
+        UIColor *valueColor = [row[@"warn"] boolValue] ? BureauLightDark(BureauFailEmber(), BureauFailFlame()) : UIColor.secondaryLabelColor;
+        if (dot > 0) {
+            // Direct: an emerald dot; through a relay: a grey one
+            NSMutableAttributedString *value = [[NSMutableAttributedString alloc] initWithString:@"● " attributes:@{
+                NSForegroundColorAttributeName: dot == 1 ? BureauAccent() : UIColor.tertiaryLabelColor,
+                NSFontAttributeName: [UIFont systemFontOfSize:9],
+                NSBaselineOffsetAttributeName: @2,
+            }];
+            [value appendAttributedString:[[NSAttributedString alloc] initWithString:row[@"val"] attributes:@{
+                NSForegroundColorAttributeName: valueColor,
+                NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleBody],
+            }]];
+            content.secondaryAttributedText = value;
+        } else {
+            content.secondaryText = row[@"val"];
+            content.secondaryTextProperties.color = valueColor;
+        }
+        BOOL acts = row[@"run"] != nil;
+        cell.accessoryType = acts ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
+        cell.selectionStyle = acts ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    }
+    cell.contentConfiguration = content;
+    return cell;
+}
+
+// A step: its number in a round (the waiting flame while it is done), what to do, and the link to
+// send to the PC when there is one
+- (UITableViewCell *)bureauStepCell:(NSDictionary *)row {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UIView *content = cell.contentView;
+    UIView *badge = [[UIView alloc] init];
+    badge.translatesAutoresizingMaskIntoConstraints = NO;
+    badge.layer.cornerRadius = 15;
+    BOOL waiting = [row[@"wait"] boolValue];
+    if (waiting) {
+        BureauFlameSpinnerView *flame = [[BureauFlameSpinnerView alloc] initWithFrame:CGRectMake(0, 0, 18, 22)];
+        flame.translatesAutoresizingMaskIntoConstraints = NO;
+        flame.isAccessibilityElement = NO;
+        [badge addSubview:flame];
+        [NSLayoutConstraint activateConstraints:@[
+            [flame.widthAnchor constraintEqualToConstant:18],
+            [flame.heightAnchor constraintEqualToConstant:22],
+            [flame.centerXAnchor constraintEqualToAnchor:badge.centerXAnchor],
+            [flame.centerYAnchor constraintEqualToAnchor:badge.centerYAnchor],
+        ]];
+    } else {
+        badge.backgroundColor = UIColor.tertiarySystemFillColor;
+        UILabel *number = [[UILabel alloc] init];
+        number.translatesAutoresizingMaskIntoConstraints = NO;
+        number.text = [row[@"n"] stringValue];
+        number.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+        number.textColor = UIColor.labelColor;
+        [badge addSubview:number];
+        [NSLayoutConstraint activateConstraints:@[
+            [number.centerXAnchor constraintEqualToAnchor:badge.centerXAnchor],
+            [number.centerYAnchor constraintEqualToAnchor:badge.centerYAnchor],
+        ]];
+    }
+    UILabel *title = [[UILabel alloc] init];
+    title.text = row[@"t"];
+    title.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[UIFont systemFontOfSize:16 weight:UIFontWeightSemibold]];
+    title.adjustsFontForContentSizeCategory = YES;
+    title.numberOfLines = 0;
+    UILabel *sub = [[UILabel alloc] init];
+    sub.text = row[@"s"];
+    sub.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    sub.adjustsFontForContentSizeCategory = YES;
+    sub.textColor = UIColor.secondaryLabelColor;
+    sub.numberOfLines = 0;
+    UIStackView *words = [[UIStackView alloc] initWithArrangedSubviews:@[title, sub]];
+    words.axis = UILayoutConstraintAxisVertical;
+    words.spacing = 2;
+    words.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:badge];
+    [content addSubview:words];
+    if ([row[@"link"] boolValue]) {
+        UIButtonConfiguration *config = [UIButtonConfiguration grayButtonConfiguration];
+        config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        config.baseForegroundColor = BureauAccent();
+        config.contentInsets = NSDirectionalEdgeInsetsMake(6, 12, 6, 12);
+        config.attributedTitle = [[NSAttributedString alloc] initWithString:@"Lien" attributes:@{
+            NSFontAttributeName: [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]],
+        }];
+        __weak typeof(self) weakSelf = self;
+        __block __weak UIButton *weakLink = nil;
+        UIButton *link = [UIButton buttonWithConfiguration:config primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
+            [weakSelf bureauShareLink:weakLink];
+        }]];
+        weakLink = link;
+        link.translatesAutoresizingMaskIntoConstraints = NO;
+        link.accessibilityLabel = @"Envoyer le lien de Tailscale au PC";
+        [link setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [link setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [content addSubview:link];
+        [NSLayoutConstraint activateConstraints:@[
+            [link.leadingAnchor constraintGreaterThanOrEqualToAnchor:words.trailingAnchor constant:10],
+            [link.trailingAnchor constraintEqualToAnchor:content.layoutMarginsGuide.trailingAnchor],
+            [link.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
+        ]];
+    } else {
+        [words.trailingAnchor constraintEqualToAnchor:content.layoutMarginsGuide.trailingAnchor].active = YES;
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [badge.widthAnchor constraintEqualToConstant:30],
+        [badge.heightAnchor constraintEqualToConstant:30],
+        [badge.leadingAnchor constraintEqualToAnchor:content.layoutMarginsGuide.leadingAnchor],
+        [badge.topAnchor constraintEqualToAnchor:words.topAnchor constant:-4],
+        [words.leadingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:14],
+        [words.topAnchor constraintEqualToAnchor:content.topAnchor constant:13],
+        [words.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-13],
+    ]];
+    cell.separatorInset = UIEdgeInsetsMake(0, 60, 0, 0);
+    // VoiceOver reads the step at once; the link stays a button of its own
+    words.isAccessibilityElement = YES;
+    words.accessibilityLabel = [NSString stringWithFormat:@"Étape %@ : %@. %@", row[@"n"], row[@"t"], row[@"s"]];
+    badge.isAccessibilityElement = NO;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *row = _sections[indexPath.section][@"r"][indexPath.row];
+    void (^run)(void) = row[@"run"];
+    if (run != nil && ![row[@"off"] boolValue]) {
+        run();
+    }
+}
+
 @end
 
 // Bubble that tells what a hearth means, with an arrow to it; closes on the next touch, after a
@@ -2854,6 +3686,8 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
     NSUInteger _bureauAvailableCount;          // "Disponible" or "Disponibles"
     BOOL _bureauPendingFetch;                  // the wait for a PC has started its search
     CFTimeInterval _bureauTsRunningSince;      // Tailscale up since (the PC may not be found yet)
+    ASWebAuthenticationSession *_bureauAuthSession; // the page of Tailscale, open inside the app
+    BOOL _bureauLoginStarting;                 // its link is being asked for
     UIView *_bureauAddBar;
     UIButton *_bureauAddButton;
     BureauGradientView *_bureauAddFade;
@@ -4147,6 +4981,20 @@ static NSMutableSet* hostList;
         _bureauTsRunningSince = CACurrentMediaTime();
     }
     _bureauTailscale = ts;
+    // Signed in once on this iPhone: a login asked again later is a "Reconnexion"
+    NSString *tsAccount = [ts[@"account"] isKindOfClass:[NSString class]] ? ts[@"account"] : @"";
+    if (tsAccount.length > 0 && ![[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_TS_SIGNED_KEY]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:BUREAU_TS_SIGNED_KEY];
+    }
+    // Signed in on the page of Tailscale: it closes by itself, the fire of the page catches
+    if (_bureauAuthSession != nil && [ts[@"state"] isEqual:@"Running"]) {
+        ASWebAuthenticationSession *session = _bureauAuthSession;
+        _bureauAuthSession = nil;
+        [session cancel];
+        BureauHaptic(BureauHapticSuccess);
+        BureauDiagEvent(@"ts_login_ok", nil);
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+    }
     [self bureauCheckRemoteGoal];
     [DiscoveryWorker bureauSetRelayUp:[ts[@"forwarding"] boolValue]];
     [self bureauLearnLanAddresses];
@@ -4308,13 +5156,22 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     }
 }
 
-// Always a fresh link: an old one stays stuck on the error of a failed attempt (wrong account)
+// Always a fresh link: an old one stays stuck on the error of a failed attempt (wrong account).
+// The page of Tailscale opens inside the app (ASWebAuthenticationSession: the accounts of Safari,
+// Google among them, are known; Google refuses a page shown in the app's own web view). It closes
+// by itself once signed in (bureauPollTailscale). The link holds a temporary key: never logged.
 - (void)bureauOpenFreshTailscaleLogin {
+    if (_bureauAuthSession != nil || _bureauLoginStarting) {
+        return;
+    }
     if ([_bureauTailscale[@"paused"] boolValue]) {
         MBTailscaleResume();
     }
-    // A few seconds while Tailscale prepares the link: the waiting box of the app
-    UIView *busy = [MainFrameViewController bureauShowBusy:@"Ouverture de la connexion…"];
+    _bureauLoginStarting = YES;
+    BureauDiagEvent(@"ts_login", nil);
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+    // A few seconds while Tailscale prepares the link: the page says it; elsewhere, the waiting box
+    UIView *busy = [self bureauRemotePageShown] ? nil : [MainFrameViewController bureauShowBusy:@"Ouverture de la connexion…"];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         char *raw = MBTailscaleLogin();
@@ -4322,66 +5179,101 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
         free(raw);
         dispatch_async(dispatch_get_main_queue(), ^{
             [MainFrameViewController bureauHideBusy:busy then:^{
-                if (url.length > 0) {
-                    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil];
-                } else {
-                    [self bureauShowTailscale]; // already connected, or no link: show the state
+                self->_bureauLoginStarting = NO;
+                NSURL *link = url.length > 0 ? [NSURL URLWithString:url] : nil;
+                if (link == nil) {
+                    // Already connected, or no link: the page shows the state
+                    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+                    [self bureauShowTailscale];
+                    return;
                 }
+                [self bureauStartAuthSession:link];
             }];
         });
     });
 }
 
-// "Accès partout" window (first launch, settings): where the PCs can be reached from, the account,
-// pausing it (back at once) or signing out of Tailscale (a new login is then needed). Tailscale is
-// named only where the person has to deal with it.
-- (void)bureauShowTailscale {
-    NSDictionary *ts = _bureauTailscale ?: @{};
-    NSString *state = [ts[@"state"] isKindOfClass:[NSString class]] ? ts[@"state"] : @"";
-    NSString *account = [ts[@"account"] isKindOfClass:[NSString class]] ? ts[@"account"] : @"";
-    BOOL paused = [ts[@"paused"] boolValue];
-    BOOL needsLogin = [state isEqualToString:@"NeedsLogin"];
-    BOOL ready = [ts[@"forwarding"] boolValue];
-    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauRemoteAsked"];
+- (void)bureauStartAuthSession:(NSURL *)link {
+    __weak typeof(self) weakSelf = self;
+    ASWebAuthenticationSession *session = [[ASWebAuthenticationSession alloc] initWithURL:link callbackURLScheme:@"acciopc"
+                                                                         completionHandler:^(NSURL *callback, NSError *error) {
+        // Closed: signed in (closed by the app), or given up (nothing changes, nothing to say)
+        dispatch_async(dispatch_get_main_queue(), ^{
+            MainFrameViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                return;
+            }
+            strongSelf->_bureauAuthSession = nil;
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+        });
+    }];
+    session.presentationContextProvider = self;
+    session.prefersEphemeralWebBrowserSession = NO;
+    _bureauAuthSession = session;
+    if (![session start]) {
+        // Never seen: then Safari, the way of the builds before 0.8.0 (said in the journal)
+        _bureauAuthSession = nil;
+        Log(LOG_W, @"Moonlight Bureau: in-app Tailscale sign-in did not start, opening Safari");
+        BureauDiagEvent(@"ts_login_safari", nil);
+        [[UIApplication sharedApplication] openURL:link options:@{} completionHandler:nil];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+}
 
-    NSString *title;
-    NSString *message;
-    if (needsLogin) {
-        title = @"Accès partout désactivé";
-        message = @"Tes PC ne sont accessibles que sur le même réseau.";
-    } else if (paused) {
-        title = @"Accès partout en pause";
-        message = @"Tes PC ne sont accessibles que sur le même réseau.";
-    } else if (ready) {
-        title = @"Accessible partout";
-        message = nil;   // the PC and the account, in rows
-    } else if ([state isEqualToString:@"Running"]) {
-        title = @"Aucun PC relié";
-        message = [NSString stringWithFormat:@"Sur le PC, connecte Tailscale au compte %@.", account];
-    } else {
-        title = @"Accès partout";
-        message = @"Démarrage…";
+- (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:(ASWebAuthenticationSession *)session {
+    return self.view.window ?: [UIApplication sharedApplication].delegate.window;
+}
+
+- (NSDictionary *)bureauTailscaleStatus {
+    return _bureauTailscale ?: @{};
+}
+
+- (BOOL)bureauSigningIn {
+    return _bureauAuthSession != nil || _bureauLoginStarting;
+}
+
+// Tailscale up for that long (0 when it is not): the PC may take a few seconds to be found
+- (NSTimeInterval)bureauTailscaleRunningFor {
+    BOOL running = [_bureauTailscale[@"state"] isEqual:@"Running"];
+    return running && _bureauTsRunningSince > 0 ? CACurrentMediaTime() - _bureauTsRunningSince : 0;
+}
+
+// "Chercher à nouveau": the relay looks for the PC at once instead of within 15 s
+- (void)bureauSearchPCAgain {
+    BureauDiagEvent(@"ts_search", nil);
+    MBTailscaleSearch();
+    [self bureauPollTailscale];
+}
+
+// The "Accès partout" page is on screen (pushed in the settings, or alone)
+- (BOOL)bureauRemotePageShown {
+    UIViewController *shown = self.presentedViewController;
+    while (shown != nil) {
+        if ([shown isKindOfClass:[UINavigationController class]]) {
+            for (UIViewController *page in ((UINavigationController *)shown).viewControllers) {
+                if ([page isKindOfClass:[BureauRemoteViewController class]]) {
+                    return YES;
+                }
+            }
+        }
+        shown = shown.presentedViewController;
     }
-    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:title message:message];
-    alert.symbol = @"globe";
-    if (ready) {
-        alert.rows = @[@[@"PC", [self bureauRelayPCName] ?: @""], @[@"Compte", account]];
+    return NO;
+}
+
+// The "Accès partout" page alone, as a sheet: first launch, the bubble of a hearth ("Comment
+// faire ?"), a login that gave no link. From the settings, the same page is pushed.
+- (void)bureauShowTailscale {
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauRemoteAsked"];
+    if ([self bureauRemotePageShown]) {
+        return;
     }
-    if (needsLogin) {
-        [alert addButton:@"Se connecter" style:BureauMessagePrimary handler:^{
-            [self bureauOpenFreshTailscaleLogin];
-        }];
-        [alert addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
-    } else {
-        [alert addButton:(paused ? @"Réactiver" : @"Suspendre") style:(paused ? BureauMessagePrimary : BureauMessagePlain) handler:^{
-            [self bureauSetRemoteOn:paused];
-        }];
-        [alert addButton:@"Se déconnecter de Tailscale" style:BureauMessageDestructive handler:^{
-            [self bureauConfirmTailscaleLogout];
-        }];
-        [alert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
-    }
-    BureauPresentMessage([self activeViewController], alert, 0, BureauHapticNone);
+    BureauRemoteViewController *page = [[BureauRemoteViewController alloc] init];
+    page.bureauAlone = YES;
+    page.bureauFirstLaunch = BureauRemoteStateNow() == BureauRemoteSetup;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    BureauPresentMessage([self activeViewController], nav, 0, BureauHapticNone);
 }
 
 // "Accès partout" switched on or off: a pause keeps the Tailscale login, so it comes back at once.
@@ -4427,7 +5319,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     if ([shown isKindOfClass:[UINavigationController class]]) {
         shown = ((UINavigationController *)shown).viewControllers.firstObject;
     }
-    return [shown isKindOfClass:[BureauSettingsViewController class]];
+    return [shown isKindOfClass:[BureauSettingsViewController class]] || [shown isKindOfClass:[BureauRemoteViewController class]];
 }
 
 // Confirmed: paused (Tailscale stopped), on (the relay reaches a PC, or a login is needed), or
@@ -4530,6 +5422,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             MBTailscaleLogout();
             dispatch_async(dispatch_get_main_queue(), ^{
+                [[NSUserDefaults standardUserDefaults] setBool:NO forKey:BUREAU_TS_SIGNED_KEY];
                 [self bureauPollTailscale];
                 [self bureauEndRemoteGoal:YES];
             });
@@ -5463,6 +6356,16 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     return name.length > 0 ? name : @"un autre PC";
 }
 
+- (NSUInteger)bureauPairedCount {
+    NSUInteger count = 0;
+    for (TemporaryHost *h in _bureauHostRows) {
+        if (BureauHostIsPaired(h)) {
+            count++;
+        }
+    }
+    return count;
+}
+
 - (BureauReach)bureauStoredReach:(NSString *)key {
     id value = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauReach"][key];
     return [value isKindOfClass:[NSNumber class]] ? (BureauReach)[value integerValue] : BureauReachUnknown;
@@ -6380,16 +7283,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     }
 }
 
+// "Comment faire ?" (a PC out of reach of "Accès partout"): the page says what to do
 - (void)bureauExplainLink:(TemporaryHost *)host {
-    NSString *name = BureauDisplayName(host);
-    NSString *account = [_bureauTailscale[@"account"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"account"] : @"";
-    NSString *message = account.length > 0
-        ? [NSString stringWithFormat:@"Sur %@, connecte Tailscale au compte %@.", name, account]
-        : [NSString stringWithFormat:@"Sur %@, connecte Tailscale au même compte que cet iPhone.", name];
-    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Rendre %@ accessible partout", name] message:message];
-    alert.symbol = @"globe";
-    [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
-    BureauPresentMessage(self, alert, 0, BureauHapticNone);
+    [self bureauShowTailscale];
 }
 
 // Ports named by Moonlight ("TCP 47984"…), one row each, with the red dot of a problem

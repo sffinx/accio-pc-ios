@@ -11,7 +11,8 @@
 // Starts the Tailscale node once. dir keeps the login between launches.
 void MBTailscaleStart(char *dir, char *hostname, char *peer, int portStart, int portEnd);
 
-// State as JSON (state, authURL, selfIP, target, forwarding, error, log). Free with free().
+// State as JSON (state, authURL, selfIP, target, forwarding, error, log, expiry: end of the login
+// in Unix seconds, 0 when it does not end or is not known). Free with free().
 char *MBTailscaleStatus(void);
 
 // Fresh login link (empty if already connected). Blocks up to 15 s. Free with free().
@@ -24,6 +25,9 @@ void MBTailscaleLogout(void);
 // again at once. Both return at once; "paused" in the status says which.
 void MBTailscaleSuspend(void);
 void MBTailscaleResume(void);
+
+// "Chercher à nouveau": looks for the PC at once instead of within 15 s. Returns at once.
+void MBTailscaleSearch(void);
 
 // Diagnostic: runs Tailscale during a pause without lifting it (the status keeps showing the
 // pause; "probe" holds the real state), then on=0 stops it again. Returns 1 when a probe started.

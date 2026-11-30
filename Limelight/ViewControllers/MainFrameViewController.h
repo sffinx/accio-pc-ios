@@ -55,6 +55,14 @@
 // "Accès partout" on or off (a pause keeps the Tailscale login), and signing out of Tailscale
 - (void)bureauSetRemoteOn:(BOOL)on;
 - (void)bureauConfirmTailscaleLogout;
+// "Accès partout" page: the state of Tailscale, signing in (inside the app), the PC reached
+- (NSDictionary *)bureauTailscaleStatus;
+- (BOOL)bureauSigningIn;
+- (NSTimeInterval)bureauTailscaleRunningFor;
+- (NSString *)bureauRelayPCName;
+- (NSUInteger)bureauPairedCount;
+- (void)bureauOpenFreshTailscaleLogin;
+- (void)bureauSearchPCAgain;
 // Accio PC: soft tap when the closing session lands in its row (chosen disconnection)
 + (void)bureauExpectLanding;
 // Small confirmation with a check mark that draws itself

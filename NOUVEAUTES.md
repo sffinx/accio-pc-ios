@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.8.0-alpha
+
+- Accès partout repensé : une page à lui, dans les réglages. Le foyer dit l'état : derrière son mur, seulement à la maison ; allumé, partout.
+- Première connexion en trois étapes, et la page de Tailscale s'ouvre dans l'appli : elle se ferme seule une fois connecté.
+- PC relié, liaison directe ou par relais, compte, date de la prochaine reconnexion. Aucun PC trouvé : ce qu'il reste à faire sur le PC, et « Chercher à nouveau ».
+
 ## 0.7.2-alpha
 
 - Coller de l'iPhone vers le PC : le texte part par tous les chemins à la fois (même réseau, accès partout) et le plus rapide l'emporte. Plus d'attente puis de fenêtre d'erreur quand l'accès partout tarde.

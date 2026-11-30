@@ -65,6 +65,11 @@ var (
 	pathLAN []string
 	lastError  string
 	logLines   []string
+	// End of this device's login (Unix seconds; 0: no end, or not known). Tailscale asks to sign
+	// in again then (180 days by default, unless key expiry is disabled in its console).
+	keyExpiry int64
+	// "Chercher à nouveau": look for the PC at the next turn instead of within 15 s
+	findNow bool
 )
 
 func addLog(line string) {
@@ -130,6 +135,7 @@ func MBTailscaleStatus() *C.char {
 		"lan":        pathLAN,
 		"error":      lastError,
 		"log":        logLines,
+		"expiry":     keyExpiry,
 	})
 	return C.CString(string(out))
 }
@@ -160,6 +166,7 @@ func MBTailscaleLogout() {
 	loggedOut = true
 	forwarding = false
 	targetIP, targetName, account, authURL = "", "", "", ""
+	keyExpiry = 0
 	state = "NeedsLogin"
 	// Signed out: a pause means nothing any more; at the next login it is on
 	paused = false
@@ -170,6 +177,17 @@ func MBTailscaleLogout() {
 		os.Remove(filepath.Join(dir, "pause"))
 	}
 	addLog("déconnecté de Tailscale")
+}
+
+// MBTailscaleSearch looks for the PC again at once ("Chercher à nouveau"), instead of at the next
+// search (every 15 s while none answers). Returns at once.
+//
+//export MBTailscaleSearch
+func MBTailscaleSearch() {
+	mu.Lock()
+	findNow = true
+	mu.Unlock()
+	addLog("recherche du PC demandée")
 }
 
 // MBTailscaleSuspend stops Tailscale without signing out ("Accès partout" off): the PCs are then
@@ -432,8 +450,15 @@ func run(dir string, hostname string, _ int, _ int) {
 			if u, ok := st.User[st.Self.UserID]; ok {
 				account = u.LoginName
 			}
+			if st.Self.KeyExpiry != nil {
+				keyExpiry = st.Self.KeyExpiry.Unix()
+			} else if st.BackendState == "Running" {
+				keyExpiry = 0 // expiry disabled for this device
+			}
 		}
 		current := targetIP
+		force := findNow
+		findNow = false
 		isPaused := paused && !probing
 		mu.Unlock()
 
@@ -450,7 +475,7 @@ func run(dir string, hostname string, _ int, _ int) {
 			}
 			// Keep the current PC while it is online; otherwise look again (every 15 s)
 			if current == "" || !peerOnline(st, current) {
-				if time.Since(lastProbe) > 15*time.Second || current != "" {
+				if time.Since(lastProbe) > 15*time.Second || current != "" || force {
 					lastProbe = time.Now()
 					ip, name := findTarget(s, st)
 					mu.Lock()
