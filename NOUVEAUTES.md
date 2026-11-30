@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.8.1-alpha
+
+- Page « Accès partout » : le foyer en tête reprend sa taille et sa place, au centre au-dessus du titre.
+
 ## 0.8.0-alpha
 
 - Accès partout repensé : une page à lui, dans les réglages. Le foyer dit l'état : derrière son mur, seulement à la maison ; allumé, partout.

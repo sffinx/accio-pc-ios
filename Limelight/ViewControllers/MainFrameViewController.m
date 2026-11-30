@@ -2425,12 +2425,21 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     _heroGlow.endPoint = CGPointMake(1, 1);
     _heroGlow.opacity = 0;
     [_heroBox.layer addSublayer:_heroGlow];
-    _heroWall = [[BureauBrickWallView alloc] initWithFrame:CGRectMake(0, 0, 112, 112)];
-    _heroWall.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    _heroHearth = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 112, 112)];
-    _heroHearth.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [_heroBox addSubview:_heroWall];
-    [_heroBox addSubview:_heroHearth];
+    // Pinned to the box by constraints: the box is sized by Auto Layout from zero, and an
+    // autoresizing mask added its growth to their 112 pt (a hearth twice as big, off centre;
+    // seen on the iPhone in 0.8.0-alpha)
+    _heroWall = [[BureauBrickWallView alloc] initWithFrame:CGRectZero];
+    _heroHearth = [[BureauRowHearthView alloc] initWithFrame:CGRectZero];
+    for (UIView *layer in @[_heroWall, _heroHearth]) {
+        layer.translatesAutoresizingMaskIntoConstraints = NO;
+        [_heroBox addSubview:layer];
+        [NSLayoutConstraint activateConstraints:@[
+            [layer.leadingAnchor constraintEqualToAnchor:_heroBox.leadingAnchor],
+            [layer.trailingAnchor constraintEqualToAnchor:_heroBox.trailingAnchor],
+            [layer.topAnchor constraintEqualToAnchor:_heroBox.topAnchor],
+            [layer.bottomAnchor constraintEqualToAnchor:_heroBox.bottomAnchor],
+        ]];
+    }
 
     _heroTitle = [[UILabel alloc] init];
     _heroTitle.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle1] scaledFontForFont:[UIFont systemFontOfSize:28 weight:UIFontWeightBold]];
