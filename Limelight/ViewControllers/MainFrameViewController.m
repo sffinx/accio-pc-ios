@@ -3567,7 +3567,8 @@ static NSMutableSet* hostList;
     _streamConfig.appID = app.id;
     _streamConfig.appName = app.name;
     _streamConfig.serverCert = app.host.serverCert;
-    
+    _streamConfig.bureauAddresses = [DiscoveryWorker bureauAddressesForHost:app.host];
+
     DataManager* dataMan = [[DataManager alloc] init];
     TemporarySettings* streamSettings = [dataMan getSettings];
     

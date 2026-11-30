@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.7.2-alpha
+
+- Coller de l'iPhone vers le PC : le texte part par tous les chemins à la fois (même réseau, accès partout) et le plus rapide l'emporte. Plus d'attente puis de fenêtre d'erreur quand l'accès partout tarde.
+- « Collé sur le PC » reste en haut le temps de le lire, comme « Copié sur l'iPhone ».
+- Presse-papiers vide : iOS ne demande plus l'autorisation. Collage refusé par iOS : un bouton ouvre les réglages pour l'autoriser une fois pour toutes.
+
 ## 0.7.1-alpha
 
 - Un message qui arrive pendant qu'une fenêtre attend ta réponse s'affiche une fois celle-ci fermée, au lieu de la recouvrir ou de se perdre.

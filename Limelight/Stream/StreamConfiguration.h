@@ -31,5 +31,7 @@
 @property BOOL multiController;
 @property BOOL useFramePacing;
 @property NSData* serverCert;
+// Accio PC: every known address of the PC ("ip:port", HTTP port), for its clipboard helper
+@property NSArray<NSString *>* bureauAddresses;
 
 @end

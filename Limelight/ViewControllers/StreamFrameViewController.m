@@ -14,6 +14,7 @@
 #import "DataManager.h"
 #import "Connection.h"
 #import "Utils.h"
+#import "DiscoveryWorker.h"
 #import "RelativeTouchHandler.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauPalette.h"
@@ -133,22 +134,96 @@ static NSString *const BUREAU_SHOW_DATA_KEY = @"MoonlightBureauShowData";
 @end
 
 // The clipboard and diagnostics share the same pinned, mutually authenticated connection code.
-static BOOL BureauSendToPCClipboard(NSString *address, unsigned short port, NSData *pin, NSData *data) {
+// Targets: @[address, @(port)] of the PC clipboard helper, one per way to the PC.
+
+// The same request on every way to the PC at once; the first answer wins, the PC takes the others
+// as repeats. A slow way no longer holds the paste back: on 2026-11-30 the relay of "Accès
+// partout" took 25 s to open the connection, while the home network answers at once.
+static NSData *BureauHelperRace(NSArray<NSArray *> *targets, NSData *pin, NSData *payload, BOOL textReply, double timeout, NSString **via) {
+    NSUInteger count = targets.count;
+    if (count == 0) {
+        return nil;
+    }
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    NSObject *lock = [[NSObject alloc] init];
+    __block NSData *winner = nil;
+    __block NSString *winnerVia = nil;
+    __block NSUInteger finished = 0;
+    for (NSArray *target in targets) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSData *reply = BureauHelperExchange(target[0], [target[1] unsignedShortValue], pin, payload, textReply, timeout);
+            BOOL wake = NO;
+            @synchronized (lock) {
+                finished++;
+                if (reply != nil && winner == nil) {
+                    winner = reply;
+                    winnerVia = target[0];
+                    wake = YES;
+                } else if (finished == count && winner == nil) {
+                    wake = YES;
+                }
+            }
+            if (wake) {
+                dispatch_semaphore_signal(done);
+            }
+        });
+    }
+    // Connection (3 s at most), then the request and its answer
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((timeout * 2 + 3) * NSEC_PER_SEC)));
+    @synchronized (lock) {
+        if (via != NULL) {
+            *via = winnerVia;
+        }
+        return winner;
+    }
+}
+
+// The way that answered, alone (repeated requests then take only that one)
+static NSArray<NSArray *> *BureauHelperTargetsVia(NSArray<NSArray *> *targets, NSString *via) {
+    for (NSArray *target in targets) {
+        if (via != nil && [target[0] isEqualToString:via]) {
+            return @[target];
+        }
+    }
+    return targets;
+}
+
+// For the journal: which way answered (never the text)
+static NSString *BureauHelperWayName(NSString *via) {
+    if (via == nil) {
+        return @"aucun";
+    }
+    return [via isEqualToString:@"127.0.0.1"] ? @"partout" : @"direct";
+}
+
+static BOOL BureauSendToPCClipboard(NSArray<NSArray *> *targets, NSData *pin, NSData *data, NSString **via) {
     NSMutableData *message = [[[NSString stringWithFormat:@"MBCLIP1 %lu\n", (unsigned long)data.length]
                                dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
     [message appendData:data];
-    return [BureauHelperRequest(address, port, pin, message, 5) isEqualToString:@"OK"];
+    NSData *reply = BureauHelperRace(targets, pin, message, NO, 5, via);
+    return reply != nil && [[[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding] isEqualToString:@"OK"];
 }
 
-static long long BureauFetchPCClipboardSequence(NSString *address, unsigned short port, NSData *pin) {
-    NSString *line = BureauHelperRequest(address, port, pin, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 5);
+static long long BureauFetchPCClipboardSequence(NSArray<NSArray *> *targets, NSData *pin, NSString **via) {
+    NSData *reply = BureauHelperRace(targets, pin, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], NO, 5, via);
+    NSString *line = reply ? [[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding] : nil;
     long long seq = -1;
     return line && sscanf(line.UTF8String, "MBSEQ %lld", &seq) == 1 ? seq : -1;
 }
 
-static NSString *BureauFetchPCClipboard(NSString *address, unsigned short port, NSData *pin) {
-    NSData *text = BureauHelperExchange(address, port, pin, [@"MBCOPY1\n" dataUsingEncoding:NSUTF8StringEncoding], YES, 5);
+static NSString *BureauFetchPCClipboard(NSArray<NSArray *> *targets, NSData *pin, NSString **via) {
+    NSData *text = BureauHelperRace(targets, pin, [@"MBCOPY1\n" dataUsingEncoding:NSUTF8StringEncoding], YES, 5, via);
     return text ? [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding] : nil;
+}
+
+// "6 caractères", "1 caractère": characters as seen (an emoji is one)
+static NSString *BureauCharacters(NSString *text) {
+    __block NSUInteger count = 0;
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
+                          usingBlock:^(NSString *s, NSRange r, NSRange e, BOOL *stop) {
+        count++;
+    }];
+    return count == 1 ? @"1 caractère" : [NSString stringWithFormat:@"%lu caractères", (unsigned long)count];
 }
 
 #pragma mark - Accio PC: the fire (interfaces in BureauFire.h)
@@ -4385,7 +4460,26 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // paste inserts them as new lines in a text field: they never act as Enter, so a chat app
 // does not send the message halfway. Only final line breaks are dropped.
 - (void)bureauPasteFromPhone {
-    NSString *text = UIPasteboard.generalPasteboard.string ?: @"";
+    // Nothing to paste: said without reading the clipboard (iOS then asks nothing)
+    if (!UIPasteboard.generalPasteboard.hasStrings) {
+        BureauHaptic(BureauHapticWarning);
+        [self bureauShowToast:@"Le presse-papiers de l'iPhone est vide"];
+        return;
+    }
+    NSString *text = UIPasteboard.generalPasteboard.string;
+    if (text == nil) {
+        // Text there, but iOS did not give it: refused at its question, or refused for good
+        BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Collage refusé par iOS"
+                                                           message:@"Pour coller sans que iOS le demande, choisis « Autoriser » dans « Coller depuis d'autres apps », dans les réglages d'Accio PC."];
+        card.symbol = @"doc.on.clipboard";
+        card.alwaysDark = YES;
+        [card addButton:@"Ouvrir les réglages" style:BureauMessagePrimary handler:^{
+            [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+        }];
+        [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+        BureauPresentMessage(self, card, 0, BureauHapticWarning);
+        return;
+    }
     text = [[text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
             stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
     // Nothing but blanks: nothing to paste
@@ -4403,29 +4497,78 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [self bureauPasteText:text];
 }
 
-// The PC clipboard helper (mutual TLS): same address as the stream, port = Sunshine HTTP port - 3
-- (NSString *)bureauHelperAddress:(unsigned short *)port {
-    NSString *active = self.streamConfig.host ?: @"";
-    *port = (unsigned short)([Utils addressPortStringToPort:active] - 3);
-    return [Utils addressPortStringToAddress:active];
+// The PC clipboard helper (mutual TLS, port = Sunshine HTTP port - 3), by every way to the PC:
+// the stream's own address, then the home address when the iPhone is on that network, then the
+// relay of "Accès partout". They are tried at once (BureauHelperRace).
+- (NSArray<NSArray *> *)bureauHelperTargets {
+    NSMutableArray<NSArray *> *targets = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    void (^add)(NSString *) = ^(NSString *hostPort) {
+        NSString *address = [Utils addressPortStringToAddress:hostPort];
+        unsigned short port = (unsigned short)([Utils addressPortStringToPort:hostPort] - 3);
+        NSString *key = [NSString stringWithFormat:@"%@|%u", address, port];
+        if (address.length == 0 || [seen containsObject:key]) {
+            return;
+        }
+        [seen addObject:key];
+        [targets addObject:@[address, @(port)]];
+    };
+    add(self.streamConfig.host ?: @"");
+    for (NSString *hostPort in self.streamConfig.bureauAddresses) {
+        if ([DiscoveryWorker bureauIsOnPhoneNetwork:[Utils addressPortStringToAddress:hostPort] ?: @""]) {
+            add(hostPort);
+        }
+    }
+    for (NSString *hostPort in self.streamConfig.bureauAddresses) {
+        if ([hostPort hasPrefix:@"127.0.0.1:"]) {
+            add(hostPort);
+        }
+    }
+    return targets;
 }
 
 - (void)bureauPasteText:(NSString *)text {
-    unsigned short port = 0;
-    NSString *address = [self bureauHelperAddress:&port];
+    NSArray<NSArray *> *targets = [self bureauHelperTargets];
     NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    // Usually done at once; when the PC is slow to answer, say that the paste is on its way
+    __block BOOL pending = YES;
+    BureauAfter(0.8, ^{
+        if (pending) {
+            [self bureauShowToast:@"Collage sur le PC…"];
+        }
+    });
     dispatch_async(BureauInputQueue(), ^{
-        if (address.length > 0 && BureauSendToPCClipboard(address, port, self.streamConfig.serverCert, data)) {
+        NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
+        NSString *via = nil;
+        BOOL sent = BureauSendToPCClipboard(targets, self.streamConfig.serverCert, data, &via);
+        BureauDiagEvent(@"clip", @{@"op": @"paste", @"ok": @(sent), @"via": BureauHelperWayName(via), @"ways": @(targets.count),
+                                   @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))});
+        if (sent) {
             usleep(50 * 1000);
             [self bureauKeyPressSync:BUREAU_VK_V modifiers:MODIFIER_CTRL];
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self bureauSendFlight:@"Collé sur le PC" fromComposer:NO];
+                pending = NO;
+                // Said like the copy the other way: a message at the top that stays long enough to read
+                BureauHaptic(BureauHapticSuccess);
+                [self bureauShowToast:[NSString stringWithFormat:@"Collé sur le PC (%@)", BureauCharacters(text)]
+                                 icon:@"arrow.up.doc.fill" fromCenter:NO];
             });
             return;
         }
-        Log(LOG_W, @"Moonlight Bureau: PC clipboard helper unreachable on %@:%u", address, port);
+        Log(LOG_W, @"Moonlight Bureau: PC clipboard helper unreachable (%lu ways)", (unsigned long)targets.count);
         BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de coller.");
         dispatch_async(dispatch_get_main_queue(), ^{
+            pending = NO;
+            // "Collage sur le PC…" gives way to the question
+            UIView *waiting = self->_bureauToast;
+            if (waiting != nil) {
+                self->_bureauToast = nil;
+                BureauFadeOut(BureauMotionQuick, ^{
+                    waiting.alpha = 0;
+                }, ^(BOOL finished) {
+                    [waiting removeFromSuperview];
+                });
+            }
             [self bureauOfferTypedPaste:text];
         });
     });
@@ -4433,15 +4576,18 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 // PC -> iPhone. With the selection: Ctrl+C on the PC first, then its clipboard is fetched.
 - (void)bureauCopyFromPC:(BOOL)copySelection {
-    unsigned short port = 0;
-    NSString *address = [self bureauHelperAddress:&port];
+    NSArray<NSArray *> *allTargets = [self bureauHelperTargets];
     dispatch_async(BureauInputQueue(), ^{
+        NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
+        NSArray<NSArray *> *targets = allTargets;
+        NSString *via = nil;
         BOOL nothingSelected = NO;
-        if (copySelection && address.length > 0) {
+        if (copySelection && targets.count > 0) {
             // Ctrl+C, then wait until the PC clipboard really changes (up to 1.5 s): ready as
             // soon as the PC app has copied, and an unchanged clipboard means nothing was
             // selected (before, its old content was taken as if it were the selection)
-            long long before = BureauFetchPCClipboardSequence(address, port, self.streamConfig.serverCert);
+            long long before = BureauFetchPCClipboardSequence(targets, self.streamConfig.serverCert, &via);
+            targets = BureauHelperTargetsVia(targets, via);
             [self bureauKeyPressSync:BUREAU_VK_C modifiers:MODIFIER_CTRL];
             if (before < 0) {
                 usleep(300 * 1000); // helper without the change counter
@@ -4449,7 +4595,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 nothingSelected = YES;
                 for (int i = 0; i < 15; i++) {
                     usleep(100 * 1000);
-                    long long now = BureauFetchPCClipboardSequence(address, port, self.streamConfig.serverCert);
+                    long long now = BureauFetchPCClipboardSequence(targets, self.streamConfig.serverCert, NULL);
                     if (now >= 0 && now != before) {
                         nothingSelected = NO;
                         usleep(50 * 1000); // some apps write several formats one after another
@@ -4461,9 +4607,11 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         NSString *text = nil;
         if (nothingSelected) {
             text = @"";
-        } else if (address.length > 0) {
-            text = BureauFetchPCClipboard(address, port, self.streamConfig.serverCert);
+        } else if (targets.count > 0) {
+            text = BureauFetchPCClipboard(targets, self.streamConfig.serverCert, &via);
         }
+        BureauDiagEvent(@"clip", @{@"op": @"copy", @"ok": @(text != nil), @"via": BureauHelperWayName(via), @"ways": @(allTargets.count),
+                                   @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))});
         dispatch_async(dispatch_get_main_queue(), ^{
             if (text == nil) {
                 BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de copier.");
@@ -4480,7 +4628,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 UIPasteboard.generalPasteboard.string = text;
                 BureauHaptic(BureauHapticSuccess);
                 // Accio! What comes from the PC flies out of the picture towards you
-                [self bureauShowToast:[NSString stringWithFormat:@"Copié sur l'iPhone (%lu caractères)", (unsigned long)text.length]
+                [self bureauShowToast:[NSString stringWithFormat:@"Copié sur l'iPhone (%@)", BureauCharacters(text)]
                                  icon:@"arrow.down.doc.fill" fromCenter:YES];
             }
         });
