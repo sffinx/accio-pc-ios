@@ -2898,21 +2898,11 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         [toggle addAction:[UIAction actionWithHandler:^(UIAction *a) {
             set(@(weakToggle.on));
         }] forControlEvents:UIControlEventValueChanged];
+        // While it applies, the switch keeps the chosen position, greyed; the title of the page
+        // says it ("Mise en pause…"): no waiting sign beside it (0.8.2-alpha, "de trop")
+        cell.accessoryView = toggle;
         if ([row[@"busy"] boolValue]) {
-            // The chosen position stays, the waiting flame says it is being applied
-            BureauFlameSpinnerView *flame = [[BureauFlameSpinnerView alloc] initWithFrame:CGRectMake(0, 0, 18, 22)];
-            UIStackView *pair = [[UIStackView alloc] initWithArrangedSubviews:@[flame, toggle]];
-            pair.axis = UILayoutConstraintAxisHorizontal;
-            pair.alignment = UIStackViewAlignmentCenter;
-            pair.spacing = 10;
-            CGSize toggleSize = [toggle sizeThatFits:CGSizeZero];
-            [flame.widthAnchor constraintEqualToConstant:18].active = YES;
-            [flame.heightAnchor constraintEqualToConstant:22].active = YES;
-            pair.frame = CGRectMake(0, 0, 18 + 10 + toggleSize.width, MAX(22, toggleSize.height));
-            cell.accessoryView = pair;
             cell.accessibilityValue = toggle.on ? @"Réactivation en cours" : @"Mise en pause en cours";
-        } else {
-            cell.accessoryView = toggle;
         }
     } else if ([kind isEqualToString:@"action"]) {
         BOOL off = [row[@"off"] boolValue];
@@ -2921,8 +2911,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         cell.selectionStyle = off ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
         cell.accessibilityTraits = UIAccessibilityTraitButton;
         if ([row[@"busy"] boolValue]) {
-            BureauFlameSpinnerView *flame = [[BureauFlameSpinnerView alloc] initWithFrame:CGRectMake(0, 0, 18, 22)];
-            cell.accessoryView = flame;
+            cell.accessibilityValue = @"En cours";
         }
     } else if ([kind isEqualToString:@"value"]) {
         NSInteger dot = [row[@"dot"] integerValue];
