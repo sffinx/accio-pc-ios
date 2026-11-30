@@ -18,17 +18,6 @@
 
 static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 
-// Key of the bar: its icon 6 pt inside the button, as imageEdgeInsets did before it was deprecated
-// (iOS 15). The coloured square behind the icon is the image view, so its frame must stay the same.
-@interface BureauKeyButton : UIButton
-@end
-
-@implementation BureauKeyButton
-- (CGRect)imageRectForContentRect:(CGRect)contentRect {
-    return [super imageRectForContentRect:UIEdgeInsetsInsetRect(contentRect, UIEdgeInsetsMake(6, 6, 6, 6))];
-}
-@end
-
 @implementation StreamView {
     OnScreenControls* onScreenControls;
     
@@ -440,12 +429,19 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     if (keyCode == 0) {
         image = [image imageWithTintColor:UIColor.systemRedColor renderingMode:UIImageRenderingModeAlwaysOriginal];
     }
-    UIButton *button = [BureauKeyButton buttonWithType:UIButtonTypeCustom];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setImage:image forState:UIControlStateNormal];
     button.frame = CGRectMake(0, 0, 30, 30);
     button.imageView.contentMode = UIViewContentModeScaleAspectFit;
     button.imageView.backgroundColor = backgroundColor;
     button.imageView.layer.cornerRadius = 10.0;
+    // The icon 6 pt inside its coloured square (the image view). Deprecated since iOS 15 for buttons
+    // without UIButtonConfiguration, as is imageRectForContentRect:, but still applied to them; a
+    // configuration would redraw the key
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    button.imageEdgeInsets = UIEdgeInsetsMake(6, 6, 6, 6);
+#pragma clang diagnostic pop
     [button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
     objc_setAssociatedObject(button, "keyCode", @(keyCode), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(button, "isToggleable", @(isToggleable), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
