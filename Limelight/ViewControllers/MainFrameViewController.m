@@ -979,7 +979,7 @@ static const CGFloat BureauMessageGap = 24;    // between the text and the butto
         message:@"iOS l'allume à chaque ouverture. Pour jouer, garde-le : manettes et AirPods répondent plus vite. Pour le bureau seul, éteins-le : centre de contrôle, « Incrustation dans les jeux », puis Commandes › Mode Jeu. iOS retient ce choix."];
     card.symbol = @"gamecontroller";
     [card addButton:@"OK" style:BureauMessageCancel handler:nil];
-    [self presentViewController:card animated:YES completion:nil];
+    BureauPresentMessage(self, card, 0, BureauHapticNone);
 }
 
 - (NSDictionary *)bureauTailscale {
@@ -2926,10 +2926,7 @@ static NSMutableSet* hostList;
     
     [self hideLoadingFrame: ^{
         [self showHostSelectionView];
-#if !TARGET_OS_TV
-        BureauHaptic(BureauHapticError);
-#endif
-        [[self activeViewController] presentViewController:failedDialog animated:YES completion:nil];
+        BureauPresentMessage([self activeViewController], failedDialog, 0, BureauHapticError);
     }];
 }
 
@@ -3051,10 +3048,7 @@ static NSMutableSet* hostList;
                 [applistAlert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
                 [self hideLoadingFrame: ^{
                     [self showHostSelectionView];
-#if !TARGET_OS_TV
-                    BureauHaptic(BureauHapticError);
-#endif
-                    [[self activeViewController] presentViewController:applistAlert animated:YES completion:nil];
+                    BureauPresentMessage([self activeViewController], applistAlert, 0, BureauHapticError);
                 }];
                 host.state = StateOffline;
             });
@@ -3203,10 +3197,7 @@ static NSMutableSet* hostList;
     BureauMessageCard* alert = [BureauMessageCard cardWithTitle:@"Adresse introuvable"
                                           message:@"Aucun appareil ne répond à ce nom. Vérifie l'adresse du PC."];
     [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
-#if !TARGET_OS_TV
-    BureauHaptic(BureauHapticError);
-#endif
-    [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+    BureauPresentMessage([self activeViewController], alert, 0, BureauHapticError);
 }
 
 - (void) hostClicked:(TemporaryHost *)host view:(UIView *)view {
@@ -3310,10 +3301,7 @@ static NSMutableSet* hostList;
                     [self hideLoadingFrame: ^{
                         [self showHostSelectionView];
                         if (view != nil) {
-#if !TARGET_OS_TV
-                            BureauHaptic(BureauHapticError);
-#endif
-                            [[self activeViewController] presentViewController:applistAlert animated:YES completion:nil];
+                            BureauPresentMessage([self activeViewController], applistAlert, 0, BureauHapticError);
                         }
                     }];
                     
@@ -3390,7 +3378,7 @@ static NSMutableSet* hostList;
                 BureauMessageCard* wolAlert = [BureauMessageCard cardWithTitle:@"Réveil impossible"
                                                          message:@"Cet iPhone ne sait pas encore réveiller ce PC. Allume-le une fois à la main, appli ouverte : elle s'en souviendra."];
                 [wolAlert addButton:@"OK" style:BureauMessageCancel handler:nil];
-                [[self activeViewController] presentViewController:wolAlert animated:YES completion:nil];
+                BureauPresentMessage([self activeViewController], wolAlert, 0, BureauHapticError);
             } else {
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                     [WakeOnLanManager wakeHost:host];
@@ -3451,7 +3439,7 @@ static NSMutableSet* hostList;
                         BureauMessageCard* netTestAlert = [BureauMessageCard cardWithTitle:title message:message];
                         netTestAlert.symbol = @"antenna.radiowaves.left.and.right";
                         [netTestAlert addButton:@"OK" style:BureauMessageCancel handler:nil];
-                        [[self activeViewController] presentViewController:netTestAlert animated:YES completion:nil];
+                        BureauPresentMessage([self activeViewController], netTestAlert, 0, BureauHapticNone);
                     }];
                 });
             });
@@ -3510,9 +3498,7 @@ static NSMutableSet* hostList;
                             }];
                         });
                     } else {
-                        unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443,
-                                                                                ML_PORT_FLAG_TCP_47984 | ML_PORT_FLAG_TCP_47989);
-                        // Already in the list: said with the mark, not as a failure
+                        // Already in the list: said at once with the mark, not as a failure
                         if ([error isEqualToString:@"PC déjà dans la liste"]) {
                             dispatch_async(dispatch_get_main_queue(), ^{
                                 [self hideLoadingFrame:^{
@@ -3525,25 +3511,29 @@ static NSMutableSet* hostList;
                             return;
                         }
                         BOOL refused = [error hasPrefix:@"Sur iOS"];
-                        if (!refused && portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-                            error = [error stringByAppendingString:@"\n\nCe réseau bloque la connexion au PC."];
+                        // The PC stays silent: the test servers say whether this network blocks it
+                        if (!refused) {
+                            unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443,
+                                                                                    ML_PORT_FLAG_TCP_47984 | ML_PORT_FLAG_TCP_47989);
+                            if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
+                                error = [error stringByAppendingString:@"\n\nCe réseau bloque la connexion au PC."];
+                            }
                         }
 
                         // The address typed rather than "cette adresse"
                         if (hostAddress.length > 0) {
                             error = [error stringByReplacingOccurrencesOfString:@"à cette adresse" withString:[NSString stringWithFormat:@"à %@", hostAddress]];
                         }
-                        BureauMessageCard* hostNotFoundAlert = [BureauMessageCard cardWithTitle:(refused ? @"Adresse refusée" : @"PC introuvable") message:error];
-                        [hostNotFoundAlert addButton:@"Modifier l'adresse" style:BureauMessagePrimary handler:^{
-                            [self bureauAddHostWithAddress:hostAddress];
-                        }];
-                        [hostNotFoundAlert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+                        NSString *notFoundText = error;
                         dispatch_async(dispatch_get_main_queue(), ^{
+                            // The card is made on the main thread, like all UIKit
+                            BureauMessageCard* hostNotFoundAlert = [BureauMessageCard cardWithTitle:(refused ? @"Adresse refusée" : @"PC introuvable") message:notFoundText];
+                            [hostNotFoundAlert addButton:@"Modifier l'adresse" style:BureauMessagePrimary handler:^{
+                                [self bureauAddHostWithAddress:hostAddress];
+                            }];
+                            [hostNotFoundAlert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
                             [self hideLoadingFrame:^{
-#if !TARGET_OS_TV
-                                BureauHaptic(BureauHapticError);
-#endif
-                                [[self activeViewController] presentViewController:hostNotFoundAlert animated:YES completion:nil];
+                                BureauPresentMessage([self activeViewController], hostNotFoundAlert, 0, BureauHapticError);
                             }];
                         });
                     }
@@ -3768,14 +3758,15 @@ static NSMutableSet* hostList;
 
                                                 // If it fails, display an error and stop the current operation
                                                 if (quitResponse.statusCode != 200) {
-                                                    BureauMessageCard* alert = [BureauMessageCard cardWithTitle:@"Impossible de quitter l'appli"
-                                                                                          message:@"Si l'appli a été lancée depuis un autre appareil, il faut la quitter depuis celui-ci."];
-                                                    alert.hearth = BureauFlameSession;
-                                                    [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
                                                     dispatch_async(dispatch_get_main_queue(), ^{
+                                                        // The card is made on the main thread, like all UIKit
+                                                        BureauMessageCard* alert = [BureauMessageCard cardWithTitle:@"Impossible de quitter l'appli"
+                                                                                              message:@"Si l'appli a été lancée depuis un autre appareil, il faut la quitter depuis celui-ci."];
+                                                        alert.hearth = BureauFlameSession;
+                                                        [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
                                                         [self updateAppsForHost:app.host];
                                                         [self hideLoadingFrame: ^{
-                                                            [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+                                                            BureauPresentMessage([self activeViewController], alert, 0, BureauHapticError);
                                                         }];
                                                     });
                                                 }
@@ -4389,7 +4380,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
         }];
         [alert addButton:@"Fermer" style:BureauMessageCancel handler:nil];
     }
-    [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+    BureauPresentMessage([self activeViewController], alert, 0, BureauHapticNone);
 }
 
 // "Accès partout" switched on or off: a pause keeps the Tailscale login, so it comes back at once.
@@ -6397,7 +6388,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     BureauMessageCard *alert = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Rendre %@ accessible partout", name] message:message];
     alert.symbol = @"globe";
     [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
-    [self presentViewController:alert animated:YES completion:nil];
+    BureauPresentMessage(self, alert, 0, BureauHapticNone);
 }
 
 // Ports named by Moonlight ("TCP 47984"…), one row each, with the red dot of a problem

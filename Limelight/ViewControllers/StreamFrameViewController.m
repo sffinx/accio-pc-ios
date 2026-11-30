@@ -3609,11 +3609,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     alert.rows = [self bureauDataRows];
     [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
     // Over the sheet of the session settings when it is open
-    UIViewController *top = self;
-    while (top.presentedViewController != nil && !top.presentedViewController.isBeingDismissed) {
-        top = top.presentedViewController;
-    }
-    [top presentViewController:alert animated:YES completion:nil];
+    BureauPresentMessage(self, alert, 0, BureauHapticNone);
 }
 
 #pragma mark Two-finger wheel
@@ -4471,13 +4467,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         dispatch_async(dispatch_get_main_queue(), ^{
             if (text == nil) {
                 BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de copier.");
-                BureauHaptic(BureauHapticError);
                 BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"Copie indisponible"
                                                       message:@"Le PC n'a pas répondu : son service de copier-coller n'est pas lancé."];
                 alert.symbol = @"doc.on.clipboard";
                 alert.alwaysDark = YES;
                 [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
-                [self presentViewController:alert animated:YES completion:nil];
+                BureauPresentMessage(self, alert, 0, BureauHapticError);
             } else if (text.length == 0) {
                 BureauHaptic(BureauHapticWarning);
                 [self bureauShowToast:(copySelection ? @"Rien de sélectionné sur le PC" : @"Le presse-papiers du PC est vide")];
@@ -4781,8 +4776,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [self bureauReconnect];
     }];
     [alert addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
-    BureauHaptic(BureauHapticWarning);
-    [self presentViewController:alert animated:YES completion:nil];
+    BureauPresentMessage(self, alert, 0, BureauHapticWarning);
 }
 
 // Home-screen "Déconnecter le PC" while this stream is open: stop it first

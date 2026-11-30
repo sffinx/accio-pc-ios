@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.7.1-alpha
+
+- Un message qui arrive pendant qu'une fenêtre attend ta réponse s'affiche une fois celle-ci fermée, au lieu de la recouvrir ou de se perdre.
+- Ajout d'un PC : « PC déjà dans la liste » s'affiche tout de suite ; le test du réseau ne se lance plus que si le PC ne répond pas.
+
 ## 0.7.0-alpha
 
 - Messages en cartes de verre : en bas de l'écran, avec le foyer du PC, ce qui s'est passé puis quoi faire. Glisser vers le bas les ferme.

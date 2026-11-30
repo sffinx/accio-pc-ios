@@ -10,6 +10,7 @@
 //
 
 #import <UIKit/UIKit.h>
+#import "BureauMessageCard.h"
 
 #pragma mark Motion
 
@@ -134,27 +135,48 @@ static inline void BureauHaptic(BureauHapticKind kind) {
     }
 }
 
-// A message (alert) once what announces it is over: after `after` seconds and a breath (at once
-// when 0), on top of what is shown then; its haptic plays as it appears. Dropped if `from` has
-// left the screen meanwhile.
-static inline void BureauPresentMessage(UIViewController *from, UIViewController *message, NSTimeInterval after, BureauHapticKind haptic) {
-    __weak UIViewController *weakFrom = from;
-    void (^show)(void) = ^{
-        UIViewController *host = weakFrom;
-        if (host == nil || host.view.window == nil) {
-            return;
-        }
-        while (host.presentedViewController != nil && !host.presentedViewController.isBeingDismissed) {
-            host = host.presentedViewController;
-        }
-        BureauHaptic(haptic);
-        [host presentViewController:message animated:YES completion:nil];
-    };
-    if (after <= 0) {
-        show();
-    } else {
-        BureauAfter(after + BureauMotionBreath, show);
+// Shown on top of what is on screen, but never over a window that waits for an answer (an iOS
+// alert or menu), over another message, or during a transition: it waits for them to close
+// (checked every 0.5 s, 20 min at most). One message at a time, none lost or stacked.
+static inline void BureauShowMessageWhenFree(UIViewController *from, UIViewController *message, BureauHapticKind haptic, NSUInteger tries) {
+    UIViewController *host = from;
+    if (host == nil || host.view.window == nil || message.presentingViewController != nil) {
+        return;
     }
+    while (host.presentedViewController != nil && !host.presentedViewController.isBeingDismissed) {
+        host = host.presentedViewController;
+    }
+    BOOL busy = [host isKindOfClass:[UIAlertController class]] || [host isKindOfClass:[BureauMessageCard class]]
+        || host.isBeingPresented || host.presentedViewController != nil;
+    if (busy && tries < 2400) {
+        __weak UIViewController *weakFrom = from;
+        BureauAfter(0.5, ^{
+            BureauShowMessageWhenFree(weakFrom, message, haptic, tries + 1);
+        });
+        return;
+    }
+    BureauHaptic(haptic);
+    [host presentViewController:message animated:YES completion:nil];
+}
+
+// A message (alert or card) once what announces it is over: after `after` seconds and a breath
+// (at once when 0), when the screen is free; its haptic plays as it appears. Dropped if `from`
+// has left the screen meanwhile. Given an alert, a message or a window that is closing, it hangs
+// on what shows it.
+static inline void BureauPresentMessage(UIViewController *from, UIViewController *message, NSTimeInterval after, BureauHapticKind haptic) {
+    UIViewController *anchor = from;
+    while (([anchor isKindOfClass:[UIAlertController class]] || [anchor isKindOfClass:[BureauMessageCard class]] || anchor.isBeingDismissed)
+           && anchor.presentingViewController != nil) {
+        anchor = anchor.presentingViewController;
+    }
+    if (after <= 0) {
+        BureauShowMessageWhenFree(anchor, message, haptic, 0);
+        return;
+    }
+    __weak UIViewController *weakAnchor = anchor;
+    BureauAfter(after + BureauMotionBreath, ^{
+        BureauShowMessageWhenFree(weakAnchor, message, haptic, 0);
+    });
 }
 
 #pragma mark Session transition
