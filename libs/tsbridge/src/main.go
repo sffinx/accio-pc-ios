@@ -68,6 +68,9 @@ var (
 	// End of this device's login (Unix seconds; 0: no end, or not known). Tailscale asks to sign
 	// in again then (180 days by default, unless key expiry is disabled in its console).
 	keyExpiry int64
+	// End of the login of the PC reached last (same units; 0: no end, or not known). Kept while
+	// the PC is out of reach: a PC whose login ended is not reachable any more.
+	pcExpiry int64
 	// "Chercher à nouveau": look for the PC at the next turn instead of within 15 s
 	findNow bool
 )
@@ -136,6 +139,7 @@ func MBTailscaleStatus() *C.char {
 		"error":      lastError,
 		"log":        logLines,
 		"expiry":     keyExpiry,
+		"pcExpiry":   pcExpiry,
 	})
 	return C.CString(string(out))
 }
@@ -167,6 +171,7 @@ func MBTailscaleLogout() {
 	forwarding = false
 	targetIP, targetName, account, authURL = "", "", "", ""
 	keyExpiry = 0
+	pcExpiry = 0
 	state = "NeedsLogin"
 	// Signed out: a pause means nothing any more; at the next login it is on
 	paused = false
@@ -351,6 +356,60 @@ func MBTailscaleLogin() *C.char {
 	return C.CString(url)
 }
 
+// MBTailscaleRenew extends this device's login before Tailscale ends it ("Prolonger"), like
+// "tailscale up --force-reauth": an interactive login on the running node. The node keeps running
+// on its current key until the account confirms on the returned link (seamless key renewal,
+// Tailscale 1.90 and later: connections go on), then the new end shows in "expiry". Empty when no
+// link came: Tailscale not running (during a pause, run it first: MBTailscaleProbe), no network.
+// The link holds a temporary key: never logged. Blocks up to 12 s; call it off the main thread.
+// The caller frees the string with free().
+//
+//export MBTailscaleRenew
+func MBTailscaleRenew() *C.char {
+	mu.Lock()
+	s := server
+	mu.Unlock()
+	if s == nil {
+		return C.CString("")
+	}
+	lc, err := s.LocalClient()
+	if err != nil {
+		setError(err)
+		return C.CString("")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	// A probe started during a pause takes a moment to run
+	for ctx.Err() == nil {
+		st, err := lc.StatusWithoutPeers(ctx)
+		if err == nil && st.BackendState == "Running" {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if ctx.Err() != nil {
+		addLog("prolongation : Tailscale ne tourne pas")
+		return C.CString("")
+	}
+	if err := lc.StartLoginInteractive(ctx); err != nil {
+		addLog("prolongation : " + err.Error())
+		return C.CString("")
+	}
+	for ctx.Err() == nil {
+		st, err := lc.StatusWithoutPeers(ctx)
+		if err == nil && st.AuthURL != "" {
+			mu.Lock()
+			authURL = st.AuthURL
+			mu.Unlock()
+			addLog("lien de prolongation")
+			return C.CString(st.AuthURL)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	addLog("prolongation : pas de lien de Tailscale")
+	return C.CString("")
+}
+
 // Sunshine ports relayed, for both bases: HTTPS, PC clipboard helper, HTTP, video, control,
 // audio, mic, RTSP (offsets -5, -2, 0, +9, +10, +11, +13, +21 from the HTTP port).
 var relayPorts = func() []int {
@@ -505,6 +564,11 @@ func run(dir string, hostname string, _ int, _ int) {
 					pathRelay = p.Relay
 					pathRx, pathTx = p.RxBytes, p.TxBytes
 					pathLAN = privateEndpoints(append([]string{p.CurAddr}, p.Addrs...))
+					if p.KeyExpiry != nil {
+						pcExpiry = p.KeyExpiry.Unix()
+					} else {
+						pcExpiry = 0 // expiry disabled for the PC
+					}
 				}
 			}
 		}

@@ -811,6 +811,39 @@ typedef NS_ENUM(NSInteger, BureauRemoteState) {
 // Signed in to Tailscale once on this iPhone: a login asked again then is a "Reconnexion"
 static NSString *const BUREAU_TS_SIGNED_KEY = @"MoonlightBureauTailscaleSignedIn";
 
+// End of a Tailscale login (Unix seconds) as a day: "26 mai 2027", or "26 mai" in a sentence
+static NSString *BureauExpiryDate(long long expiry) {
+    static NSDateFormatter *format;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        format = [[NSDateFormatter alloc] init];
+        format.locale = [NSLocale localeWithLocaleIdentifier:@"fr_FR"];
+        format.dateStyle = NSDateFormatterLongStyle;
+        format.timeStyle = NSDateFormatterNoStyle;
+    });
+    return [format stringFromDate:[NSDate dateWithTimeIntervalSince1970:expiry]];
+}
+
+static NSString *BureauExpiryDay(long long expiry) {
+    static NSDateFormatter *format;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        format = [[NSDateFormatter alloc] init];
+        format.locale = [NSLocale localeWithLocaleIdentifier:@"fr_FR"];
+        format.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMMM" options:0 locale:format.locale];
+    });
+    return [format stringFromDate:[NSDate dateWithTimeIntervalSince1970:expiry]];
+}
+
+// Calendar days from today to that end: 0 today, 1 tomorrow (an end tomorrow morning is "Demain",
+// even less than 24 h away), negative once past
+static NSInteger BureauDaysUntil(long long expiry) {
+    NSCalendar *calendar = NSCalendar.currentCalendar;
+    NSDate *today = [calendar startOfDayForDate:[NSDate date]];
+    NSDate *day = [calendar startOfDayForDate:[NSDate dateWithTimeIntervalSince1970:expiry]];
+    return [calendar components:NSCalendarUnitDay fromDate:today toDate:day options:0].day;
+}
+
 static BureauRemoteState BureauRemoteStateNow(void) {
     MainFrameViewController *frame = BureauMainFrame;
     NSDictionary *ts = [frame bureauTailscaleStatus] ?: @{};
@@ -2601,26 +2634,28 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     return (name.length == 0 || [name isEqualToString:@"un autre PC"]) ? @"Ton PC" : name;
 }
 
-// End of the login: a date, or how soon when it is close (red then); nil when it does not end
+// End of this iPhone's login: a date, or how soon when it is close (red then); nil when it does not end
 - (NSArray *)bureauExpiryText:(NSDictionary *)ts {
     long long expiry = [ts[@"expiry"] longLongValue];
     if (expiry <= 0) {
         return nil;
     }
-    NSTimeInterval left = expiry - [NSDate date].timeIntervalSince1970;
-    long days = (long)floor(left / 86400);
-    if (left <= 0) {
+    if (expiry <= [NSDate date].timeIntervalSince1970) {
         return @[@"Expirée", @YES];
     }
+    NSInteger days = BureauDaysUntil(expiry);
     if (days <= 14) {
-        NSString *soon = days == 0 ? @"Aujourd'hui" : (days == 1 ? @"Demain" : [NSString stringWithFormat:@"Dans %ld jours", days]);
+        NSString *soon = days <= 0 ? @"Aujourd'hui" : (days == 1 ? @"Demain" : [NSString stringWithFormat:@"Dans %ld jours", (long)days]);
         return @[soon, @YES];
     }
-    NSDateFormatter *format = [[NSDateFormatter alloc] init];
-    format.locale = [NSLocale localeWithLocaleIdentifier:@"fr_FR"];
-    format.dateStyle = NSDateFormatterLongStyle;
-    format.timeStyle = NSDateFormatterNoStyle;
-    return @[[format stringFromDate:[NSDate dateWithTimeIntervalSince1970:expiry]], @NO];
+    return @[BureauExpiryDate(expiry), @NO];
+}
+
+// A device's end of login in the card of the row: red when 14 days or less are left
+- (NSArray *)bureauExpiryRow:(NSString *)label at:(long long)expiry {
+    BOOL past = expiry <= [NSDate date].timeIntervalSince1970;
+    NSString *value = past ? @"Expirée" : BureauExpiryDate(expiry);
+    return past || BureauDaysUntil(expiry) <= 14 ? @[label, value, @"bad"] : @[label, value];
 }
 
 - (void)bureauRefresh:(BOOL)animated {
@@ -2739,7 +2774,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         [accountRows addObject:@{@"k": @"value", @"t": @"Compte", @"val": account}];
     }
     if (expiry != nil) {
-        [accountRows addObject:@{@"k": @"value", @"t": @"Reconnexion", @"val": expiry[0], @"warn": expiry[1],
+        [accountRows addObject:@{@"k": @"value", @"t": @"Valable jusqu'au", @"val": expiry[0], @"warn": expiry[1],
                                   @"run": BureauCopy(^{ [weakSelf bureauExplainExpiry]; })}];
     }
     NSDictionary *logout = @{@"k": @"action", @"t": @"Se déconnecter de Tailscale", @"red": @YES, @"off": @(applying),
@@ -2865,12 +2900,26 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     [self presentViewController:share animated:YES completion:nil];
 }
 
+// The end of the logins, and "Prolonger" at any time. Until 0.9.0 this sent to Tailscale's console
+// ("Disable key expiry" on a device name): not something to ask of everyone. The PC is only shown:
+// the PC companion will extend it (AGENTS.md of the phone, "Prolonger").
 - (void)bureauExplainExpiry {
-    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Ne plus avoir à se reconnecter"
-        message:@"Tailscale redemande la connexion tous les 6 mois. Pour l'éviter : dans sa console, menu de « iphone-moonlight-bureau », « Disable key expiry »."];
-    card.symbol = @"calendar.badge.clock";
-    [card addButton:@"Ouvrir la console" style:BureauMessagePrimary handler:^{
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://login.tailscale.com/admin/machines"] options:@{} completionHandler:nil];
+    NSDictionary *ts = [BureauMainFrame bureauTailscaleStatus] ?: @{};
+    long long mine = [ts[@"expiry"] longLongValue];
+    long long pc = [ts[@"pcExpiry"] longLongValue];
+    if (mine <= 0) {
+        return;
+    }
+    BureauMessageCard *card;
+    if (pc > 0) {
+        card = [BureauMessageCard cardWithTitle:@"Connexion à Tailscale" message:nil];
+        card.rows = @[[self bureauExpiryRow:@"Cet iPhone" at:mine], [self bureauExpiryRow:[self bureauRelayName] at:pc]];
+    } else {
+        card = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Valable jusqu'au %@", BureauExpiryDate(mine)] message:nil];
+    }
+    card.hearth = BureauFlameOnline;
+    [card addButton:(pc > 0 ? @"Prolonger cet iPhone" : @"Prolonger") style:BureauMessagePrimary handler:^{
+        [BureauMainFrame bureauRenewTailscale];
     }];
     [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
     BureauPresentMessage(self, card, 0, BureauHapticNone);
@@ -3704,6 +3753,11 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
     CFTimeInterval _bureauTsRunningSince;      // Tailscale up since (the PC may not be found yet)
     ASWebAuthenticationSession *_bureauAuthSession; // the page of Tailscale, open inside the app
     BOOL _bureauLoginStarting;                 // its link is being asked for
+    BOOL _bureauRenewing;                      // "Prolonger": the page of Tailscale extends the login
+    BOOL _bureauRenewProbe;                    // Tailscale runs during a pause for it
+    long long _bureauRenewFrom;                // end of the login before (the new one replaces it)
+    CFTimeInterval _bureauRenewAt;             // "Prolonger" touched at
+    CFTimeInterval _bureauListShownAt;         // "Mes PC" on screen since (the reminder waits a bit)
     UIView *_bureauAddBar;
     UIButton *_bureauAddButton;
     BureauGradientView *_bureauAddFade;
@@ -5002,8 +5056,25 @@ static NSMutableSet* hostList;
     if (tsAccount.length > 0 && ![[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_TS_SIGNED_KEY]) {
         [[NSUserDefaults standardUserDefaults] setBool:YES forKey:BUREAU_TS_SIGNED_KEY];
     }
+    // Extended on the page of Tailscale: the new end is there, the page closes by itself. Also said
+    // when the page was closed by hand just after confirming (within 3 minutes of "Prolonger").
+    long long expiry = [ts[@"expiry"] longLongValue];
+    if (_bureauRenewFrom > 0 && expiry > _bureauRenewFrom + 3600 && CACurrentMediaTime() - _bureauRenewAt < 180) {
+        _bureauRenewFrom = 0;
+        if (_bureauAuthSession != nil && _bureauRenewing) {
+            ASWebAuthenticationSession *session = _bureauAuthSession;
+            _bureauAuthSession = nil;
+            [session cancel];
+        }
+        if (_bureauRenewing) {
+            [self bureauRenewEnded];
+        }
+        BureauDiagEvent(@"ts_renew_ok", nil);
+        BureauHaptic(BureauHapticSuccess);
+        [MainFrameViewController bureauShowDone:[NSString stringWithFormat:@"Prolongé jusqu'au %@", BureauExpiryDate(expiry)]];
+    }
     // Signed in on the page of Tailscale: it closes by itself, the fire of the page catches
-    if (_bureauAuthSession != nil && [ts[@"state"] isEqual:@"Running"]) {
+    if (_bureauAuthSession != nil && !_bureauRenewing && [ts[@"state"] isEqual:@"Running"]) {
         ASWebAuthenticationSession *session = _bureauAuthSession;
         _bureauAuthSession = nil;
         [session cancel];
@@ -5012,6 +5083,7 @@ static NSMutableSet* hostList;
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
     }
     [self bureauCheckRemoteGoal];
+    [self bureauMaybeRemindRenewal];
     [DiscoveryWorker bureauSetRelayUp:[ts[@"forwarding"] boolValue]];
     [self bureauLearnLanAddresses];
     [self bureauReloadList];
@@ -5220,6 +5292,11 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
                 return;
             }
             strongSelf->_bureauAuthSession = nil;
+            if (strongSelf->_bureauRenewing) {
+                // Given up while extending: the reminder comes back at its time
+                BureauDiagEvent(@"ts_renew_cancel", nil);
+                [strongSelf bureauRenewEnded];
+            }
             [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
         });
     }];
@@ -5231,6 +5308,9 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
         _bureauAuthSession = nil;
         Log(LOG_W, @"Moonlight Bureau: in-app Tailscale sign-in did not start, opening Safari");
         BureauDiagEvent(@"ts_login_safari", nil);
+        if (_bureauRenewing) {
+            [self bureauRenewEnded];
+        }
         [[UIApplication sharedApplication] openURL:link options:@{} completionHandler:nil];
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
@@ -5240,12 +5320,104 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     return self.view.window ?: [UIApplication sharedApplication].delegate.window;
 }
 
+// "Prolonger": Tailscale asks every device to sign in again every 6 months (by default). Its console
+// can lift that per device, but that is not for everyone. Signing in again before the end works
+// from the app instead: Tailscale gives a link to confirm with the account (MBTailscaleRenew), in
+// the same page as the first sign-in, where Safari's accounts are known (often one button). The
+// node keeps running meanwhile (seamless key renewal, Tailscale 1.90 and later), so a session goes
+// on. The page closes by itself once the new end is there (bureauPollTailscale). During a pause,
+// Tailscale runs just for it, then stops again. The link holds a temporary key: never logged.
+- (void)bureauRenewTailscale {
+    if (_bureauAuthSession != nil || _bureauLoginStarting || _bureauRenewing) {
+        return;
+    }
+    _bureauRenewing = YES;
+    _bureauRenewFrom = [_bureauTailscale[@"expiry"] longLongValue];
+    _bureauRenewAt = CACurrentMediaTime();
+    BOOL paused = [_bureauTailscale[@"paused"] boolValue];
+    BureauDiagEvent(@"ts_renew", @{@"pause": @(paused)});
+    UIView *busy = [MainFrameViewController bureauShowBusy:@"Ouverture de Tailscale…"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL probed = paused && MBTailscaleProbe(1) == 1;
+        char *raw = MBTailscaleRenew();
+        NSString *url = raw != NULL ? [NSString stringWithUTF8String:raw] : @"";
+        free(raw);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_bureauRenewProbe = probed;
+            [MainFrameViewController bureauHideBusy:busy then:^{
+                NSURL *link = url.length > 0 ? [NSURL URLWithString:url] : nil;
+                if (link == nil) {
+                    self->_bureauRenewFrom = 0;
+                    [self bureauRenewEnded];
+                    BureauDiagEvent(@"ts_renew_fail", nil);
+                    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Prolongation impossible"
+                                                                       message:@"Tailscale ne répond pas. Réessaie avec du réseau."];
+                    card.symbol = @"wifi.exclamationmark";
+                    [card addButton:@"Réessayer" style:BureauMessagePrimary handler:^{ [self bureauRenewTailscale]; }];
+                    [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+                    // Over the page of "Accès partout" when it is open
+                    BureauPresentMessage(self, card, 0, BureauHapticError);
+                    return;
+                }
+                [self bureauStartAuthSession:link];
+            }];
+        });
+    });
+}
+
+- (void)bureauRenewEnded {
+    _bureauRenewing = NO;
+    if (_bureauRenewProbe) {
+        _bureauRenewProbe = NO;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            MBTailscaleProbe(0);
+        });
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+}
+
+// The last 14 days of this iPhone's login: said when "Mes PC" shows (never in a session, never over
+// another window), every 3 days, then every day for the last 3. The PC's own end is not reminded
+// here: the PC companion will extend it (AGENTS.md of the phone, "Prolonger").
+static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewRemindedAt";
+
+- (void)bureauMaybeRemindRenewal {
+    NSDictionary *ts = _bureauTailscale;
+    long long expiry = [ts[@"expiry"] longLongValue];
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSInteger days = expiry > 0 ? BureauDaysUntil(expiry) : NSIntegerMax;
+    if (expiry <= now || days > 14 || [ts[@"state"] isEqual:@"NeedsLogin"]) {
+        return;
+    }
+    if (_background || _bureauRenewing || [self bureauSigningIn] || self.view.window == nil ||
+        self.navigationController.topViewController != self || self.navigationController.presentedViewController != nil ||
+        self.presentedViewController != nil || CACurrentMediaTime() - _bureauListShownAt < 1.5) {
+        return;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSTimeInterval gap = days <= 3 ? 20 * 3600 : 3 * 86400 - 3600;
+    if (now - [defaults doubleForKey:BUREAU_RENEW_REMINDED_KEY] < gap) {
+        return;
+    }
+    [defaults setDouble:now forKey:BUREAU_RENEW_REMINDED_KEY];
+    NSString *when = days <= 0 ? @"aujourd'hui" : (days == 1 ? @"demain" : [NSString stringWithFormat:@"le %@", BureauExpiryDay(expiry)]);
+    BureauDiagEvent(@"ts_renew_remind", @{@"days": @(days)});
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Accès partout s'arrête %@", when]
+                                                       message:@"Ensuite, tes PC ne seront accessibles que sur le même réseau."];
+    card.hearth = BureauFlameOnline;
+    __weak typeof(self) weakSelf = self;
+    [card addButton:@"Prolonger" style:BureauMessagePrimary handler:^{ [weakSelf bureauRenewTailscale]; }];
+    [card addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
+    BureauPresentMessage(self, card, 0, BureauHapticNone);
+}
+
 - (NSDictionary *)bureauTailscaleStatus {
     return _bureauTailscale ?: @{};
 }
 
+// Signing in (not extending: the page of "Accès partout" stays as it is meanwhile)
 - (BOOL)bureauSigningIn {
-    return _bureauAuthSession != nil || _bureauLoginStarting;
+    return !_bureauRenewing && (_bureauAuthSession != nil || _bureauLoginStarting);
 }
 
 // Tailscale up for that long (0 when it is not): the PC may take a few seconds to be found
@@ -8049,6 +8221,8 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     
 #if !TARGET_OS_TV
     [[self revealViewController] setPrimaryViewController:self];
+    // The reminder to extend "Accès partout" waits until the list has settled
+    _bureauListShownAt = CACurrentMediaTime();
 #endif
     
 #if TARGET_OS_TV

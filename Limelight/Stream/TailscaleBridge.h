@@ -12,11 +12,16 @@
 void MBTailscaleStart(char *dir, char *hostname, char *peer, int portStart, int portEnd);
 
 // State as JSON (state, authURL, selfIP, target, forwarding, error, log, expiry: end of the login
-// in Unix seconds, 0 when it does not end or is not known). Free with free().
+// in Unix seconds, 0 when it does not end or is not known; pcExpiry: the same for the PC reached
+// last). Free with free().
 char *MBTailscaleStatus(void);
 
 // Fresh login link (empty if already connected). Blocks up to 15 s. Free with free().
 char *MBTailscaleLogin(void);
+
+// "Prolonger": link to extend this device's login while it runs (connections go on); empty if
+// none came. During a pause, run MBTailscaleProbe(1) first. Blocks up to 12 s. Free with free().
+char *MBTailscaleRenew(void);
 
 // Signs this device out of Tailscale. Blocks up to 10 s.
 void MBTailscaleLogout(void);

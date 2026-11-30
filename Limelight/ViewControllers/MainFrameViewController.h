@@ -62,6 +62,8 @@
 - (NSString *)bureauRelayPCName;
 - (NSUInteger)bureauPairedCount;
 - (void)bureauOpenFreshTailscaleLogin;
+// "Prolonger": extends this iPhone's Tailscale login before it ends, without cutting a session
+- (void)bureauRenewTailscale;
 - (void)bureauSearchPCAgain;
 // Accio PC: soft tap when the closing session lands in its row (chosen disconnection)
 + (void)bureauExpectLanding;

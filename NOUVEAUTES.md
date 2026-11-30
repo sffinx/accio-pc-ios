@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.10.0-alpha
+
+- Accès partout se prolonge depuis l'appli, sans passer par la console de Tailscale. Les 14 derniers jours, l'appli prévient à l'ouverture ; « Prolonger » reconnecte cet iPhone en un bouton, sans couper la session.
+- Réglages › Accès partout : « Valable jusqu'au » donne la date de l'iPhone et celle du PC, et permet de prolonger à tout moment.
+
 ## 0.9.0-alpha
 
 - Souris : le curseur suit le doigt exactement, comme dans Chrome Remote Desktop, sans accélération ni retard au début du geste. Un simple appui ne le déplace plus.
