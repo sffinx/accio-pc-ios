@@ -17,16 +17,21 @@ static const int REFERENCE_HEIGHT = 720;
 #if !TARGET_OS_TV
 // Moonlight Bureau: the trackpad cursor is tracked here and sent as an absolute position,
 // so the zoomed view can follow it and its speed doesn't depend on the host resolution.
-// Finger movement is measured in StreamView points, which are already divided by the zoom
-// scale: the cursor gets more precise when zoomed in. Gain goes from MIN (slow finger) to
-// MAX (fast finger, ACCEL_POINTS or more per event).
-// Gain follows the smoothed finger speed (points per second), not one event's movement: a
-// single irregular event (late, coalesced, catch-up of a held movement) no longer throws the
-// cursor. Under SLOW: 1:1; over FAST: MAX; smooth curve in between.
-static const CGFloat CURSOR_GAIN_MIN = 1.0;
-static const CGFloat CURSOR_GAIN_MAX = 2.5;
-static const CGFloat CURSOR_SPEED_SLOW = 150.0;
-static const CGFloat CURSOR_SPEED_FAST = 1000.0;
+// As in Chrome Remote Desktop's trackpad mode (remoting/client/input/trackpad_input_strategy.cc:
+// the finger translation goes through the inverse view transform), the cursor moves exactly as
+// far as the finger on screen, divided by the zoom, without any acceleration: same finger
+// movement, same cursor movement, so it can be aimed. Zoomed in, it gets more precise.
+// (Up to 0.8.3 a speed-dependent gain of 1 to 2.5 made the same movement land at different
+// places.)
+//
+// The cursor starts once the finger has moved CURSOR_SLOP points from where it landed, like the
+// iOS pan gesture Chrome Remote Desktop relies on: a tap or a resting finger does not nudge it.
+// The first finger of a two-finger gesture lands a few hundredths of a second before the second
+// one, so the movement is also held for CURSOR_HOLD after the touch, then sent at once (dropped
+// if a second finger comes). Up to 0.8.3 it was held 120 ms and caught up 35 % per event: the
+// start of every movement lagged behind the finger.
+static const CGFloat CURSOR_SLOP = 6.0;            // points on screen
+static const CFTimeInterval CURSOR_HOLD = 0.04;    // seconds after the touch
 // One event moving more than this is not a finger (touch swapped by iOS): ignored
 static const CGFloat CURSOR_MAX_EVENT_POINTS = 120.0;
 
@@ -56,11 +61,12 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     BOOL multiTouchSequence;
     // A touch that only stops a moving cursor or wheel (fling) must not click
     BOOL touchStoppedFling;
-    // The first finger of a two-finger gesture lands a few hundredths of a second before the
-    // second one: its movement is held back during that time, and dropped if a second finger
-    // comes (otherwise the cursor, and the zoomed view following it, jumped at each scroll)
+    // Movement held until the finger passes CURSOR_SLOP and CURSOR_HOLD (see above), dropped if
+    // a second finger comes (otherwise the cursor, and the zoomed view following it, jumped at
+    // each scroll)
     CFTimeInterval firstTouchTime;
     CGPoint heldMove;
+    BOOL cursorStarted;                // this touch moves the cursor (slop and hold passed)
     CFTimeInterval flingStart;
     CGFloat flingSpeed, flingDuration, flingDirX, flingDirY;
     CGPoint flingPrevious;
@@ -105,7 +111,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
 
 #if !TARGET_OS_TV
 - (void)bureauSyncCursor {
-    [self moveCursorByX:0 y:0 accelerate:NO];
+    [self moveCursorByX:0 y:0];
 }
 
 - (void)stopFling {
@@ -142,15 +148,11 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     }
     CGFloat displacement = FLING_TIME_CONSTANT_MS * flingSpeed * -expm1(-elapsed / FLING_TIME_CONSTANT_MS);
     CGPoint position = CGPointMake(displacement * flingDirX, displacement * flingDirY);
-    [self moveCursorByX:position.x - flingPrevious.x y:position.y - flingPrevious.y accelerate:NO];
+    [self moveCursorByX:position.x - flingPrevious.x y:position.y - flingPrevious.y];
     flingPrevious = position;
 }
 
 - (void)moveCursorByX:(CGFloat)dx y:(CGFloat)dy {
-    [self moveCursorByX:dx y:dy accelerate:YES];
-}
-
-- (void)moveCursorByX:(CGFloat)dx y:(CGFloat)dy accelerate:(BOOL)accelerate {
     CGSize videoSize = [view getVideoAreaSize];
     if (videoSize.width < 1 || videoSize.height < 1) {
         return;
@@ -173,18 +175,10 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         cursorKnown = YES;
     }
 
-    // Zoomed in: exactly 1:1 with the finger on screen, no acceleration (as Chrome Remote
-    // Desktop: translation mapped through the inverse view transform). Not zoomed: acceleration.
-    CGFloat gain = 1.0;
-    BOOL zoomed = view.transform.a > 1.01;
-    if (!zoomed && accelerate) {
-        CGFloat t = (hypot(velocity.x, velocity.y) - CURSOR_SPEED_SLOW) / (CURSOR_SPEED_FAST - CURSOR_SPEED_SLOW);
-        t = MIN(MAX(t, 0.0), 1.0);
-        t = t * t * (3 - 2 * t);
-        gain = CURSOR_GAIN_MIN + (CURSOR_GAIN_MAX - CURSOR_GAIN_MIN) * t;
-    }
-    cursorLocation.x = MIN(MAX(cursorLocation.x + dx * gain, origin.x), origin.x + videoSize.width - 0.5);
-    cursorLocation.y = MIN(MAX(cursorLocation.y + dy * gain, origin.y), origin.y + videoSize.height - 0.5);
+    // Exactly the finger's movement (already divided by the zoom), kept on the desktop
+    // (Chrome Remote Desktop: ConstrainPointToDesktop)
+    cursorLocation.x = MIN(MAX(cursorLocation.x + dx, origin.x), origin.x + videoSize.width - 0.5);
+    cursorLocation.y = MIN(MAX(cursorLocation.y + dy, origin.y), origin.y + videoSize.height - 0.5);
 
     // Send in physical pixels rather than points so the host gets full precision
     CGFloat scale = view.window.screen.scale > 0 ? view.window.screen.scale : 1;
@@ -223,22 +217,22 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
             // Smoothed velocity (points per second) for the fling
             velocity = CGPointMake(0.6 * dx / dt + 0.4 * velocity.x, 0.6 * dy / dt + 0.4 * velocity.y);
             lastMoveTime = now;
-            if (now - firstTouchTime < 0.12) {
-                heldMove = CGPointMake(heldMove.x + dx, heldMove.y + dy);
-            } else {
-                // Catch up the held movement gradually (35 % per event): sending it at once
-                // made the cursor, and the zoomed view that follows it, jump ("bug danse")
-                CGPoint take = heldMove;
-                if (fabs(heldMove.x) + fabs(heldMove.y) > 1) {
-                    take = CGPointMake(heldMove.x * 0.35, heldMove.y * 0.35);
-                }
-                heldMove = CGPointMake(heldMove.x - take.x, heldMove.y - take.y);
-                [self moveCursorByX:dx + take.x y:dy + take.y];
-            }
             touchLocation = currentLocation;
-            if ([self isConfirmedMove:screenTouch from:screenOriginal]) {
+            if (hypot(screenTouch.x - screenOriginal.x, screenTouch.y - screenOriginal.y) >= CURSOR_SLOP) {
                 touchMoved = true;
             }
+            if (!cursorStarted) {
+                heldMove = CGPointMake(heldMove.x + dx, heldMove.y + dy);
+                if (!touchMoved || now - firstTouchTime < CURSOR_HOLD) {
+                    return;
+                }
+                // Started: all the finger did so far at once, then 1:1
+                cursorStarted = YES;
+                dx = heldMove.x;
+                dy = heldMove.y;
+                heldMove = CGPointZero;
+            }
+            [self moveCursorByX:dx y:dy];
         }
 }
 #endif
@@ -293,6 +287,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     if ([[event allTouches] count] == [touches count]) {
         firstTouchTime = CACurrentMediaTime();
         heldMove = CGPointZero;
+        cursorStarted = NO;
     }
 #endif
     touchMoved = false;
@@ -422,8 +417,9 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     [dragTimer invalidate];
     dragTimer = nil;
 #if !TARGET_OS_TV
-    // Very quick one-finger flick: send what was held back
-    if (!multiTouchSequence && (heldMove.x != 0 || heldMove.y != 0)) {
+    // Very quick one-finger flick (lifted before CURSOR_HOLD): send what was held back. A tap
+    // (finger within CURSOR_SLOP) does not move the cursor: the click lands where it is.
+    if (!multiTouchSequence && touchMoved && !cursorStarted && (heldMove.x != 0 || heldMove.y != 0)) {
         [self moveCursorByX:heldMove.x y:heldMove.y];
     }
     heldMove = CGPointZero;

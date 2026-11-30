@@ -186,6 +186,24 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     return d;
 }
 
+// Moonlight Bureau: the PC draws the cursor in the picture. A position sent now shows after the
+// network round trip (there and back), the PC's capture and encoding (measured by the PC for each
+// picture), about one and a half pictures of waiting (the PC captures and the phone displays once
+// per picture) and the decoding (about 3 ms). Capped at 300 ms.
+- (double) bureauPictureDelay {
+    uint32_t rtt, variance;
+    if (!_connection || !LiGetEstimatedRttInfo(&rtt, &variance)) {
+        return 0;
+    }
+    double ms = rtt;
+    video_stats_t stats;
+    if ([_connection getVideoStats:&stats] && stats.framesWithHostProcessingLatency != 0) {
+        ms += (double)stats.totalHostProcessingLatency / stats.framesWithHostProcessingLatency / 10.0;
+    }
+    ms += 1.5 * 1000.0 / MAX(_config.frameRate, 30) + 3;
+    return MIN(ms, 300) / 1000.0;
+}
+
 - (NSString*) getStatsOverlayText {
     video_stats_t stats;
     

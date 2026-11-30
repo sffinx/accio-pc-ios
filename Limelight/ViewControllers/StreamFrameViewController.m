@@ -1790,6 +1790,8 @@ static id BureauSheetBlock(id block) {
 @end
 #endif
 
+#define BUREAU_TRAIL_MAX 128
+
 @implementation StreamFrameViewController {
     ControllerSupport *_controllerSupport;
     StreamManager *_streamMan;
@@ -1838,6 +1840,15 @@ static id BureauSheetBlock(id block) {
     BOOL _bureauPinned;
     CGPoint _bureauCursor;
     BOOL _bureauCursorKnown;
+    // Cursor as the picture shows it: the PC draws it, so it appears where it was sent one picture
+    // delay later. The view follows this one (bureauFollowTick), not the one just sent.
+    CGPoint _bureauViewCursor;
+    CGPoint _bureauTrailPoint[BUREAU_TRAIL_MAX]; // sent positions not shown yet, oldest first
+    CFTimeInterval _bureauTrailTime[BUREAU_TRAIL_MAX];
+    NSUInteger _bureauTrailCount;
+    CADisplayLink *_bureauFollowLink;
+    CFTimeInterval _bureauPictureDelay;    // seconds, measured every second
+    CFTimeInterval _bureauPictureDelayAt;
     CGPoint _bureauZoomAnchor;
     BOOL _bureauZoomAnchored;
     BOOL _bureauInBackground;
@@ -2165,32 +2176,59 @@ static id BureauSheetBlock(id block) {
 }
 
 #if !TARGET_OS_TV
-// Moonlight Bureau: viewport behaviour of Chrome Remote Desktop's trackpad mode
+// Moonlight Bureau: viewport of Chrome Remote Desktop's trackpad mode
 // (Chromium remoting/client/input/trackpad_input_strategy.cc, ui/desktop_viewport.cc):
-// - the view is kept centered on the cursor, so the image moves under a still cursor;
-// - the center is clamped to the desktop: at an edge the image stops and the cursor
-//   moves on to the edge;
-// - pinch-zoom uses the cursor as pivot, then re-centers on it.
-// Finger movement is already divided by the zoom (StreamView points), as in CRD.
+// - the center of the visible part is the cursor (SetViewportCenter after every pan and zoom
+//   step), so the image moves under a still cursor; pinch-zoom turns around it (HandleZoom);
+// - that center stays within the desktop itself, not the black bars around it
+//   (GetViewportCenterBounds): at an edge the image stops and the cursor moves on;
+// - in a direction where the zoomed desktop is not larger than the visible part, the center
+//   is the desktop's center: the image does not move that way at all. In portrait the desktop
+//   is a band across the screen; zoomed ×2 it still fits in the height, so only the horizontal
+//   follows. Up to 0.8.3 the band also followed the cursor up and down, over the black bars:
+//   the vertigo in portrait.
+// The cursor followed is the one the picture shows (bureauFollowTick).
+static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, CGFloat visible) {
+    if (high - low <= visible) {
+        return (low + high) / 2;
+    }
+    return MIN(MAX(cursor, low + visible / 2), high - visible / 2);
+}
+
 - (void)bureauCenterOnCursor {
     if (_scrollView == nil || !_bureauCursorKnown) {
         return;
     }
+    BOOL zoomed = _scrollView.zoomScale > 1.01f;
     // Unzoomed and no keyboard: the whole desktop is on screen, nothing to follow
-    if (_scrollView.zoomScale <= 1.01f && _bureauKeyboardOverlap <= 0) {
+    if (!zoomed && _bureauKeyboardOverlap <= 0) {
         if (_scrollView.contentOffset.x != 0 || _scrollView.contentOffset.y != 0) {
             [_scrollView setContentOffset:CGPointZero animated:NO];
         }
         return;
     }
-    CGPoint p = [_streamView convertPoint:_bureauCursor toView:_scrollView];
-    if (_scrollView.zoomScale <= 1.01f) {
+    CGPoint p = [_streamView convertPoint:_bureauViewCursor toView:_scrollView];
+    // The desktop (picture without the black bars) in the scroll view's content
+    CGSize videoSize = [_streamView getVideoAreaSize];
+    CGRect video = CGRectMake((_streamView.bounds.size.width - videoSize.width) / 2,
+                              (_streamView.bounds.size.height - videoSize.height) / 2,
+                              videoSize.width, videoSize.height);
+    video = [_streamView convertRect:video toView:_scrollView];
+    CGSize full = _scrollView.bounds.size;
+    // With the keyboard up, only the part above it is visible
+    CGFloat visibleHeight = MAX(full.height - _bureauKeyboardOverlap, 1);
+    CGFloat x = zoomed ? BureauViewportCenter(p.x, CGRectGetMinX(video), CGRectGetMaxX(video), full.width) - full.width / 2 : 0;
+    CGFloat y;
+    if (video.size.height <= visibleHeight) {
+        // The desktop fits in the visible height (portrait): it stays centered, only lifted as
+        // much as needed to clear the keyboard, and never follows the cursor up and down
+        y = MAX(CGRectGetMidY(video) - full.height / 2, CGRectGetMaxY(video) - visibleHeight);
+    } else if (!zoomed) {
         // Keyboard up, not zoomed: the desktop stays still and only slides up when the
         // cursor would go under the keyboard, just enough to keep it in sight (and back down
         // when it comes back up). Centering on it made the whole image follow every move.
-        CGFloat visibleHeight = MAX(_scrollView.bounds.size.height - _bureauKeyboardOverlap, 1);
         CGFloat margin = MIN(48, visibleHeight / 4);
-        CGFloat y = _scrollView.contentOffset.y;
+        y = _scrollView.contentOffset.y;
         if (p.y - y > visibleHeight - margin) {
             y = p.y - visibleHeight + margin;
         }
@@ -2198,18 +2236,10 @@ static id BureauSheetBlock(id block) {
             y = p.y - margin;
         }
         y = MIN(MAX(y, 0), _bureauKeyboardOverlap);
-        if (_scrollView.contentOffset.x != 0 || fabs(y - _scrollView.contentOffset.y) > 0.5) {
-            [_scrollView setContentOffset:CGPointMake(0, y) animated:NO];
-        }
-        return;
+    } else {
+        y = BureauViewportCenter(p.y, CGRectGetMinY(video), CGRectGetMaxY(video), visibleHeight) - visibleHeight / 2;
     }
-    CGSize visible = _scrollView.bounds.size;
-    // With the keyboard up, only the part above it is visible: the desktop slides up
-    // with the cursor (like Chrome Remote Desktop) and can go up to the keyboard's height
-    visible.height = MAX(visible.height - _bureauKeyboardOverlap, 1);
-    CGFloat x = MIN(MAX(p.x - visible.width / 2, 0), MAX(_scrollView.contentSize.width - visible.width, 0));
-    CGFloat y = MIN(MAX(p.y - visible.height / 2, 0), MAX(_scrollView.contentSize.height - visible.height, 0));
-    if (x != _scrollView.contentOffset.x || y != _scrollView.contentOffset.y) {
+    if (fabs(x - _scrollView.contentOffset.x) > 0.01 || fabs(y - _scrollView.contentOffset.y) > 0.01) {
         [_scrollView setContentOffset:CGPointMake(x, y) animated:NO];
     }
 }
@@ -2234,14 +2264,94 @@ static id BureauSheetBlock(id block) {
     _bureauZoomAnchored = NO;
 }
 
+// Chrome Remote Desktop draws the cursor itself, at once, so it can keep it still in the middle
+// while the image moves. Here the PC draws it in the picture, which arrives one picture delay
+// later (network both ways, capture, encoding, display). Moving the view at once made the image
+// jump ahead of its own cursor, which then caught up: the cursor swam around the middle at every
+// movement. The view now follows the cursor as the picture shows it: the position sent one
+// picture delay ago.
 - (void)trackpadCursorMoved:(NSNotification *)notification {
-    _bureauCursor = [[notification.userInfo objectForKey:@"point"] CGPointValue];
-    _bureauCursorKnown = YES;
+    CGPoint point = [[notification.userInfo objectForKey:@"point"] CGPointValue];
+    _bureauCursor = point;
+    CFTimeInterval delay = [self bureauPictureDelay];
+    if (!_bureauCursorKnown || delay <= 0) {
+        // First position, or delay not measured yet: shown at once
+        _bureauCursorKnown = YES;
+        _bureauTrailCount = 0;
+        [self bureauShowCursorAt:point];
+        return;
+    }
+    if (_bureauTrailCount == BUREAU_TRAIL_MAX) {
+        _bureauViewCursor = _bureauTrailPoint[0];
+        memmove(_bureauTrailPoint, _bureauTrailPoint + 1, (BUREAU_TRAIL_MAX - 1) * sizeof(CGPoint));
+        memmove(_bureauTrailTime, _bureauTrailTime + 1, (BUREAU_TRAIL_MAX - 1) * sizeof(CFTimeInterval));
+        _bureauTrailCount--;
+    }
+    _bureauTrailPoint[_bureauTrailCount] = point;
+    _bureauTrailTime[_bureauTrailCount] = CACurrentMediaTime();
+    _bureauTrailCount++;
+    if (_bureauFollowLink == nil) {
+        _bureauFollowLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(bureauFollowTick:)];
+        if (@available(iOS 15.0, *)) {
+            _bureauFollowLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+        }
+        [_bureauFollowLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    }
+}
+
+// Each screen refresh: the cursor of the picture about to be shown, between two sent positions
+- (void)bureauFollowTick:(CADisplayLink *)link {
+    CFTimeInterval shown = link.targetTimestamp - _bureauPictureDelay;
+    NSUInteger drop = 0;
+    while (_bureauTrailCount - drop >= 2 && _bureauTrailTime[drop + 1] <= shown) {
+        drop++;
+    }
+    if (drop > 0) {
+        _bureauTrailCount -= drop;
+        memmove(_bureauTrailPoint, _bureauTrailPoint + drop, _bureauTrailCount * sizeof(CGPoint));
+        memmove(_bureauTrailTime, _bureauTrailTime + drop, _bureauTrailCount * sizeof(CFTimeInterval));
+    }
+    if (_bureauTrailCount == 0) {
+        [self bureauStopFollow];
+        return;
+    }
+    if (_bureauTrailTime[0] > shown) {
+        return; // not in the picture yet
+    }
+    CGPoint point = _bureauTrailPoint[0];
+    if (_bureauTrailCount == 1) {
+        _bureauTrailCount = 0;
+        [self bureauStopFollow];
+    } else {
+        CGFloat f = (shown - _bureauTrailTime[0]) / MAX(_bureauTrailTime[1] - _bureauTrailTime[0], 0.0001);
+        point = CGPointMake(point.x + (_bureauTrailPoint[1].x - point.x) * f,
+                            point.y + (_bureauTrailPoint[1].y - point.y) * f);
+    }
+    [self bureauShowCursorAt:point];
+}
+
+- (void)bureauShowCursorAt:(CGPoint)point {
+    _bureauViewCursor = point;
     // As in Chrome Remote Desktop, the view stays still while two fingers scroll
     if (_bureauWheelMode != 1) {
         [self bureauCenterOnCursor];
     }
     [self bureauPlaceDragRing];
+}
+
+- (void)bureauStopFollow {
+    [_bureauFollowLink invalidate];
+    _bureauFollowLink = nil;
+}
+
+// Time between sending a cursor position and seeing it in the picture, measured every second
+- (CFTimeInterval)bureauPictureDelay {
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - _bureauPictureDelayAt >= 1) {
+        _bureauPictureDelayAt = now;
+        _bureauPictureDelay = [_streamMan bureauPictureDelay];
+    }
+    return _bureauPictureDelay;
 }
 #endif
 
@@ -2254,6 +2364,7 @@ static id BureauSheetBlock(id block) {
         [_bureauDiagTimer invalidate];
         _bureauDiagTimer = nil;
         [self bureauStopWheelFling];
+        [self bureauStopFollow];
         [self bureauFlushDataUsage];
 #endif
         [_controllerSupport cleanup];
@@ -3242,6 +3353,9 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = @"MoonlightBureauOrientatio
         _scrollView.contentSize = size;
         _scrollView.contentOffset = CGPointZero;
         [_streamView setNeedsLayout];
+        // Positions of the other orientation: none left to show
+        _bureauTrailCount = 0;
+        _bureauViewCursor = _bureauCursor;
         [self bureauCenterOnCursor];
     }
 }
@@ -3822,7 +3936,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         _bureauWheelTravel.y += t.y;
         CGFloat travel = hypot(_bureauWheelTravel.x, _bureauWheelTravel.y);
         CGFloat spread = fabs(BureauTouchDistance(pan) - _bureauWheelStartDistance);
-        if (spread > 30 && spread > travel * 1.5) {
+        // Zoom recognised after 18 points of spread (30 up to 0.8.3: it started late)
+        if (spread > 18 && spread > travel * 1.5) {
             _bureauWheelMode = 2; // fingers move apart/together: zoom
             _bureauWheelStartDistance = BureauTouchDistance(pan); // no jump when zoom starts
         } else if (travel > 8 && travel > spread * 1.5) {
@@ -3838,10 +3953,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         if (distance > 1 && _bureauWheelStartDistance > 1) {
             CGFloat target = _bureauWheelStartZoom * distance / _bureauWheelStartDistance;
             target = MAX(_scrollView.minimumZoomScale, MIN(_scrollView.maximumZoomScale, target));
-            // Smoothed, and ignores the finger jitter of a few points: no trembling
-            CGFloat zoom = _scrollView.zoomScale + (target - _scrollView.zoomScale) * 0.5;
-            if (fabs(target - _scrollView.zoomScale) > 0.01) {
-                [_scrollView setZoomScale:zoom animated:NO];
+            // Exactly the spread of the fingers, at every event (Chrome Remote Desktop: the
+            // pinch's own scale, step after step). Up to 0.8.3 it went halfway there at each event
+            // and only past 1 %: the zoom trailed behind the fingers in small steps. Under 0.1 %
+            // (fingers held still), nothing: no trembling.
+            if (fabs(target / _scrollView.zoomScale - 1) > 0.001) {
+                [_scrollView setZoomScale:target animated:NO];
                 [self bureauCenterOnCursor];
                 [self bureauShowZoomLevel];
             }
@@ -4382,7 +4499,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     if (_bureauDragRing == nil || !_bureauCursorKnown) {
         return;
     }
-    _bureauDragRing.center = [_streamView convertPoint:_bureauCursor toView:self.view];
+    // On the cursor of the picture, which it circles
+    _bureauDragRing.center = [_streamView convertPoint:_bureauViewCursor toView:self.view];
 }
 
 #pragma mark Privacy in the app switcher
@@ -4815,6 +4933,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     extra[@"kbps"] = @(self.streamConfig.bitRate);
     extra[@"data"] = @([MainFrameViewController bureauSessionInDataMode]);
     extra[@"zoom"] = @(round(_scrollView.zoomScale * 100) / 100);
+    extra[@"follow_ms"] = @(round(_bureauPictureDelay * 1000));
     extra[@"kb"] = @(_bureauKeyInput.isFirstResponder);
     extra[@"since_ms"] = @([self bureauSinceStart]);
     CGRect area = _scrollView.frame;

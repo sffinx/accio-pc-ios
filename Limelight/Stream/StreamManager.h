@@ -19,5 +19,7 @@
 
 // Moonlight Bureau diagnostic
 - (NSDictionary*) bureauDiagStats;
+// Seconds between sending a cursor position and seeing it in the picture; 0 if not measured yet
+- (double) bureauPictureDelay;
 
 @end

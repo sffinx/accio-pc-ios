@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.9.0-alpha
+
+- Souris : le curseur suit le doigt exactement, comme dans Chrome Remote Desktop, sans accélération ni retard au début du geste. Un simple appui ne le déplace plus.
+- Zoomé, l'image suit le curseur tel que l'image le montre : il reste au milieu au lieu de flotter autour. En portrait, elle ne monte et ne descend plus tant que le bureau tient dans la hauteur, et ne montre plus les bandes noires.
+- Pincement : le zoom suit les doigts à chaque instant et démarre plus tôt.
+
 ## 0.8.3-alpha
 
 - La lueur du foyer (page « Accès partout », cartes de message) s'affiche tout de suite derrière le foyer, sans passer d'abord par le coin en haut à gauche.
