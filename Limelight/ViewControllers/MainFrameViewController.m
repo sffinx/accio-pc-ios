@@ -6390,6 +6390,8 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
                 : [NSCollectionLayoutDimension estimatedDimension:(title ? 52 : (rows ? 64 : 142))]);
     NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:height];
     NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:size];
+    // The lead under the other cells: its light spreads behind the title and the rows, never over them
+    item.zIndex = hero ? -1 : 0;
     NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[item]];
     NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
     // The rows of a section touch (one rounded block, separators); cards are apart
