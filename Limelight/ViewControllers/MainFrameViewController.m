@@ -3372,6 +3372,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
 - (void)bureauArrange;                          // lays the views out for its look, once
 - (void)bureauSetHearthSide:(CGFloat)side;      // the lead: its hearth follows the screen
 - (void)bureauSetPlace:(BureauRowPlace)place;   // a row: its corners and its separator
+- (void)bureauLayoutButtons;                    // the lead: its button on the axis, once shown or hidden
 @end
 
 @implementation BureauPCCardCell
@@ -3483,6 +3484,9 @@ static BOOL BureauBigText(UITraitCollection *traits) {
 }
 
 - (void)bureauSetPlace:(BureauRowPlace)place {
+}
+
+- (void)bureauLayoutButtons {
 }
 
 - (void)bureauHearthTapped {
@@ -3609,6 +3613,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
 
 @implementation BureauPCHeroCell {
     BureauGradientView *_light;
+    UIView *_balance;           // blank on the left of the button, as wide as ⋯ on its right
     NSLayoutConstraint *_side;
     NSLayoutConstraint *_sideHeight;
     NSLayoutConstraint *_lightLift;
@@ -3643,6 +3648,12 @@ static BOOL BureauBigText(UITraitCollection *traits) {
     labels.axis = UILayoutConstraintAxisVertical;
     labels.alignment = UIStackViewAlignmentCenter;
     labels.spacing = 2;
+    // The button on the axis of the hearth and the name (0.11.1-alpha: it sat left of it, pushed by
+    // ⋯; « le bouton pas centré fait bizarre »): a blank as wide as ⋯ balances it on the left
+    _balance = [[UIView alloc] init];
+    _balance.userInteractionEnabled = NO;
+    _balance.isAccessibilityElement = NO;
+    [self.bureauButtons insertArrangedSubview:_balance atIndex:0];
     [self.bureauButtons addArrangedSubview:self.bureauMore];
     self.bureauButtons.spacing = 10;
     UIStackView *outer = [[UIStackView alloc] initWithArrangedSubviews:@[self.bureauHearthBox, labels, self.bureauButtons]];
@@ -3672,6 +3683,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
         _sideHeight,
         [self.bureauMore.widthAnchor constraintEqualToConstant:52],
         [self.bureauMore.heightAnchor constraintEqualToAnchor:self.bureauMain.heightAnchor],
+        [_balance.widthAnchor constraintEqualToConstant:52],
         [self.bureauMain.heightAnchor constraintGreaterThanOrEqualToConstant:52],
         [self.bureauCancel.widthAnchor constraintEqualToConstant:52],
         [self.bureauCancel.heightAnchor constraintEqualToAnchor:self.bureauMain.heightAnchor],
@@ -3684,6 +3696,14 @@ static BOOL BureauBigText(UITraitCollection *traits) {
     [self.bureauMore setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [self.bureauCancel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [self bureauApplyLight];
+}
+
+// The blank shows when something sits on the right of the button (⋯, or ✕ while waiting). Without a
+// main button, ⋯ alone is centred; with the largest text sizes the button takes the room (its words
+// would be cut)
+- (void)bureauLayoutButtons {
+    BOOL beside = !self.bureauMore.hidden || !self.bureauCancel.hidden;
+    _balance.hidden = self.bureauMain.hidden || !beside || BureauBigText(self.traitCollection);
 }
 
 - (void)bureauSetHearthSide:(CGFloat)side {
@@ -7705,6 +7725,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         cell.bureauButtons.hidden = m.button == BureauCardButtonNone;
     }
     cell.bureauCancel.hidden = m.button != BureauCardButtonWait;
+    [cell bureauLayoutButtons];
     cell.bureauMore.accessibilityLabel = [NSString stringWithFormat:@"Options de %@", m.name];
     NSString *reach = [self bureauReachText:m.reach];
     cell.bureauHearthBox.accessibilityLabel = reach != nil ? [NSString stringWithFormat:@"%@, %@, %@", m.name, m.status, reach]

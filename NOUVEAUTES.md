@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.11.1-alpha
+
+- Mes PC : le bouton du PC en tête est dans l'axe de son foyer et de son nom, ⋯ à côté.
+
 ## 0.11.0-alpha
 
 - Mes PC : ton PC prend la page. Son foyer en grand au milieu, sa lueur éclaire l'écran sur le sombre de l'âtre ; en dessous, son bouton et ⋯. Les autres PC passent en rangées compactes, regroupées par section.
