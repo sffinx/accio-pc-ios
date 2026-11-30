@@ -1974,7 +1974,8 @@ static id BureauSheetBlock(id block) {
 #if TARGET_OS_TV
     [_spinner setActivityIndicatorViewStyle:UIActivityIndicatorViewStyleWhiteLarge];
 #else
-    [_spinner setActivityIndicatorViewStyle:UIActivityIndicatorViewStyleWhite];
+    [_spinner setActivityIndicatorViewStyle:UIActivityIndicatorViewStyleMedium];
+    _spinner.color = UIColor.whiteColor;
 #endif
     [_spinner sizeToFit];
     [_spinner startAnimating];
@@ -2474,7 +2475,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     // Moonlight Bureau: the session stays open while inactive or in the background
     // (see applicationDidEnterBackground:), no 60-second limit
     [self bureauShowPrivacyBlur];
-    if (YES) {
+    if ((YES)) {
         return;
     }
     // Terminate the stream if the app is inactive for 60 seconds
@@ -2544,7 +2545,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
                                                       selector:@selector(bureauBackgroundExpired)
                                                       userInfo:nil
                                                        repeats:NO];
-    if (YES) {
+    if ((YES)) {
         return;
     }
 #endif
@@ -2885,7 +2886,7 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
 #if !TARGET_OS_TV
         // Accio PC: nothing written over the PC; the flame of the round button lowers meanwhile
         [self bureauSetWeakFire:(status == CONN_STATUS_POOR)];
-        if (YES) {
+        if ((YES)) {
             return;
         }
 #endif
@@ -3396,7 +3397,12 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     button.accessibilityLabel = title;
     button.tintColor = UIColor.whiteColor;
     [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    // 10 pt each side of a title. Deprecated since iOS 15 for buttons without UIButtonConfiguration,
+    // still applied to them; a configuration would change the look of the whole toolbar
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     button.contentEdgeInsets = UIEdgeInsetsMake(0, 10, 0, 10);
+#pragma clang diagnostic pop
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     [button.heightAnchor constraintEqualToConstant:40].active = YES;
     [button.widthAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;

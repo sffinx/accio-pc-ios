@@ -87,7 +87,7 @@
 #endif
 
 - (UIViewController*) activeViewController {
-    UIViewController *topController = [UIApplication sharedApplication].keyWindow.rootViewController;
+    UIViewController *topController = [UIApplication sharedApplication].delegate.window.rootViewController;
     
     while (topController.presentedViewController) {
         topController = topController.presentedViewController;

@@ -701,6 +701,11 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+				GCC_WARN_UNINITIALIZED_AUTOS = YES;
+				WARNING_CFLAGS = (
+					"$(inherited)",
+					"-Wno-enum-enum-conversion",
+				);
 			};
 			name = Debug;
 		};
@@ -720,6 +725,11 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
+				GCC_WARN_UNINITIALIZED_AUTOS = YES;
+				WARNING_CFLAGS = (
+					"$(inherited)",
+					"-Wno-enum-enum-conversion",
+				);
 			};
 			name = Release;
 		};

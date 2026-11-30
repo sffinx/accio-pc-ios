@@ -211,7 +211,7 @@ static UIImage* noImage;
     if (_appLabel != nil) {
         [_appLabel setFrame:CGRectMake(padding, padding, frameSize.width - 2 * padding, frameSize.height - 2 * padding)];
     }
-    if (YES) {
+    if ((YES)) {
         return;
     }
 #endif

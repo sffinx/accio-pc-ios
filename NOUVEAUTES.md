@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.11.3-alpha
+
+- Rien de visible : l'appli compile sans aucun avertissement. Les fonctions d'iOS dépréciées sont remplacées, dont celle qui lit le certificat du PC à la connexion.
+
 ## 0.11.2-alpha
 
 - Réglages › Apparence : Comme l'iPhone, Claire ou Sombre.

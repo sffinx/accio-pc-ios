@@ -11,8 +11,10 @@
 
 #include <Limelight.h>
 
+#if TARGET_OS_TV
 static const int REFERENCE_WIDTH = 1280;
 static const int REFERENCE_HEIGHT = 720;
+#endif
 
 #if !TARGET_OS_TV
 // Moonlight Bureau: the trackpad cursor is tracked here and sent as an absolute position,
@@ -338,10 +340,10 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     }
 #endif
     if ([[event allTouches] count] == 1) {
+#if TARGET_OS_TV
         UITouch *touch = [[event allTouches] anyObject];
         CGPoint currentLocation = [touch locationInView:view];
         
-#if TARGET_OS_TV
         if (touchLocation.x != currentLocation.x ||
             touchLocation.y != currentLocation.y)
         {

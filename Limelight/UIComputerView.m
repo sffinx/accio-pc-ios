@@ -42,7 +42,7 @@ static const int LABEL_DY = 20;
     self = [super init];
         
 #if !TARGET_OS_TV
-    if (YES) {
+    if ((YES)) {
         return [self bureauInitCard];
     }
 #endif
@@ -50,7 +50,7 @@ static const int LABEL_DY = 20;
 #if TARGET_OS_TV
     self.frame = CGRectMake(0, 0, 400, 400);
 #else
-    if (UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad) {
+    if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad) {
         self.frame = CGRectMake(0, 0, 200, 200);
     } else {
         self.frame = CGRectMake(0, 0, 100, 100);
@@ -71,7 +71,8 @@ static const int LABEL_DY = 20;
     _hostLabel.textColor = [UIColor whiteColor];
     
     _hostOverlay = [[UIImageView alloc] initWithFrame:CGRectMake(self.frame.size.width / 3, _hostIcon.frame.size.height / 4, _hostIcon.frame.size.width / 3, self.frame.size.height / 3)];
-    _hostSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhiteLarge];
+    _hostSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+    _hostSpinner.color = UIColor.whiteColor;
     [_hostSpinner setFrame:_hostOverlay.frame];
     _hostSpinner.userInteractionEnabled = NO;
     _hostSpinner.hidesWhenStopped = YES;
@@ -206,7 +207,7 @@ static const int LABEL_DY = 20;
     _card.backgroundColor = UIColor.clearColor;
     _card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
     [self bureauSetStatus:@"Adresse IP" color:nil];
-    if (YES) {
+    if ((YES)) {
         return self;
     }
 #endif
@@ -299,7 +300,7 @@ static const int LABEL_DY = 20;
         [_hostSpinner startAnimating];
         [self bureauSetStatus:@"Recherche…" color:nil];
     }
-    if (YES) {
+    if ((YES)) {
         return;
     }
 #endif

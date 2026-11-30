@@ -4255,7 +4255,7 @@ static NSMutableSet* hostList;
 
 - (void)enableUpButton {
 #if !TARGET_OS_TV
-    if (YES) {
+    if ((YES)) {
         [self disableUpButton]; // the list never leaves the screen on iOS
         return;
     }
@@ -4269,7 +4269,7 @@ static NSMutableSet* hostList;
 
 - (void)updateTitle {
 #if !TARGET_OS_TV
-    if (YES) {
+    if ((YES)) {
         self.title = @"Mes PC";
         return;
     }
@@ -4621,7 +4621,7 @@ static NSMutableSet* hostList;
 }
 
 - (UIViewController*) activeViewController {
-    UIViewController *topController = [UIApplication sharedApplication].keyWindow.rootViewController;
+    UIViewController *topController = [UIApplication sharedApplication].delegate.window.rootViewController;
 
     while (topController.presentedViewController) {
         topController = topController.presentedViewController;
@@ -5194,7 +5194,7 @@ static NSMutableSet* hostList;
     if (self.collectionView.contentOffset.x != 0) {
         self.collectionView.contentOffset = CGPointMake(0, self.collectionView.contentOffset.y);
     }
-    if (YES) {
+    if ((YES)) {
         return;
     }
 #endif
@@ -9360,7 +9360,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 - (void)updateHosts {
     Log(LOG_I, @"Updating hosts...");
 #if !TARGET_OS_TV
-    if (YES) {
+    if ((YES)) {
         [self bureauReloadList];
         [self updateHostShortcuts];
         [self updateTitle];
@@ -9519,7 +9519,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGContextRef imageContext =  CGBitmapContextCreate(NULL, width, height, 8, width * 4, colorSpace,
-                                                       kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+                                                       (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(colorSpace);
 
     CGContextDrawImage(imageContext, CGRectMake(0, 0, width, height), cgImage);
