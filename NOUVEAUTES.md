@@ -2,6 +2,13 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.11.0-alpha
+
+- Mes PC : ton PC prend la page. Son foyer en grand au milieu, sa lueur éclaire l'écran sur le sombre de l'âtre ; en dessous, son bouton et ⋯. Les autres PC passent en rangées compactes, regroupées par section.
+- Le PC en tête : celui de la session ouverte, sinon le dernier utilisé qui répond. ⋯ › « Garder en tête » le fixe.
+- La lueur suit le feu : elle s'ouvre quand le PC s'allume, baisse derrière le mur, s'éteint avec la braise. Quand un autre PC prend la tête sous tes yeux, son foyer glisse jusqu'en haut.
+- En paysage, le PC en tête à gauche et les autres à droite. Avec un très grand texte, les rangées redeviennent des cartes.
+
 ## 0.10.0-alpha
 
 - Accès partout se prolonge depuis l'appli, sans passer par la console de Tailscale. Les 14 derniers jours, l'appli prévient à l'ouverture ; « Prolonger » reconnecte cet iPhone en un bouton, sans couper la session.

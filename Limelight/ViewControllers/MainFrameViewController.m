@@ -74,6 +74,18 @@ static void BureauNoteAlive(NSString *key) {
     }
 }
 
+// When each PC was last opened (Unix seconds), by key: the most recently used one takes the lead of
+// "Mes PC" when it answers (0.11.0-alpha)
+static void BureauNoteUsed(NSString *key) {
+    if (key.length == 0) {
+        return;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *used = [[defaults dictionaryForKey:@"MoonlightBureauUsedAt"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    used[key] = @([NSDate date].timeIntervalSince1970);
+    [defaults setObject:used forKey:@"MoonlightBureauUsedAt"];
+}
+
 static BOOL BureauRecentlyAlive(NSString *key) {
     if (key.length == 0) {
         return NO;
@@ -2012,6 +2024,8 @@ static NSString *const BureauSectionAvailable = @"dispo";
 static NSString *const BureauSectionOffline = @"horsligne";
 static NSString *const BureauSectionUnpaired = @"apairer";
 static NSString *const BureauSectionEmpty = @"vide";
+static NSString *const BureauSectionHero = @"tete";
+static NSString *const BureauHeroPrefix = @"tete:";   // item of the PC in the lead: a cell of its own
 static NSString *const BureauItemTitle = @"titre";
 static NSString *const BureauItemEmpty = @"vide";
 // Tag of the hearth of a card: touching it opens its bubble (not the tap that closes bubbles)
@@ -3111,6 +3125,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
 // few seconds, or when the list moves
 @interface BureauTipView : UIView
 @property (nonatomic, copy) void (^onClose)(void);
+@property (nonatomic) BOOL bureauAbove;   // centred above its hearth when there is room (the lead)
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail action:(NSString *)action handler:(void (^)(void))handler;
 - (void)showPointingAt:(UIView *)anchor inView:(UIView *)host visible:(CGRect)visible;
 - (void)close;
@@ -3210,8 +3225,11 @@ static UIColor *BureauTipColor(void) {
     CGFloat width = MIN(maxWidth, ceil(content.width) + 2 * padH);
     CGFloat height = ceil(content.height) + 2 * padV;
     CGRect spot = [anchor convertRect:anchor.bounds toView:host];
-    BOOL below = CGRectGetMaxY(spot) + arrowHeight + height + 4 <= CGRectGetMaxY(visible);
-    CGFloat x = CGRectGetMidX(spot) - 34;
+    BOOL fitsBelow = CGRectGetMaxY(spot) + arrowHeight + height + 4 <= CGRectGetMaxY(visible);
+    BOOL fitsAbove = CGRectGetMinY(spot) - arrowHeight - height - 4 >= CGRectGetMinY(visible);
+    // The lead: centred above its hearth (below, it would hide the name and the buttons)
+    BOOL below = self.bureauAbove ? !fitsAbove : fitsBelow;
+    CGFloat x = self.bureauAbove ? CGRectGetMidX(spot) - width / 2 : CGRectGetMidX(spot) - 34;
     x = MAX(CGRectGetMinX(visible) + margin, MIN(x, CGRectGetMaxX(visible) - margin - width));
     CGFloat y = below ? CGRectGetMaxY(spot) + 2 : CGRectGetMinY(spot) - 2 - arrowHeight - height;
     self.frame = CGRectMake(x, y, width, height + arrowHeight);
@@ -3277,6 +3295,52 @@ static UIColor *BureauTipColor(void) {
 
 // Card of a PC: its live hearth (and the wall when it is reachable on the same network only),
 // its name and state, the ⋯ button, and one big button for what can be done now
+// Look of a PC's card. Since 0.11.0-alpha ("Le foyer"), the PC in the lead takes the page: its hearth
+// large in the middle, its light around it, its name, its state, then its buttons. The other PCs are
+// rows on one line, grouped in one rounded block per section. With the largest text sizes the rows
+// are cards again (button under the name), so nothing is cut. Each look is its own cell class, laid
+// out once: moving views between stacks would drop their constraints with the outside.
+typedef NS_ENUM(NSInteger, BureauCardStyle) {
+    BureauCardStyleCard = 0,
+    BureauCardStyleRow,
+    BureauCardStyleHero,
+};
+
+// Place of a row in its section: the rows of a section form one rounded block with separators
+typedef NS_ENUM(NSInteger, BureauRowPlace) {
+    BureauRowAlone = 0,
+    BureauRowFirst,
+    BureauRowMiddle,
+    BureauRowLast,
+};
+
+// Ground of "Mes PC": the dark of the hearth (the connection screen's) in dark mode, the grey of iOS
+// lists in light mode
+static UIColor *BureauPageGround(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        if (traits.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            return BureauHearth();
+        }
+        return [UIColor.systemGroupedBackgroundColor resolvedColorWithTraitCollection:traits];
+    }];
+}
+
+// Card and row: white in light mode; in dark mode a faint white over the dark of the hearth, so the
+// light of the lead's fire shows through
+static UIColor *BureauListCardColor(void) {
+    return BureauLightDark(UIColor.whiteColor, [UIColor colorWithWhite:1 alpha:0.065]);
+}
+
+// Name of the PC in the lead: Title 1, bold, following the text size
+static UIFont *BureauHeroNameFont(UITraitCollection *traits) {
+    return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle1] scaledFontForFont:[UIFont systemFontOfSize:28 weight:UIFontWeightBold]
+                                                    compatibleWithTraitCollection:traits];
+}
+
+static BOOL BureauBigText(UITraitCollection *traits) {
+    return UIContentSizeCategoryIsAccessibilityCategory(traits.preferredContentSizeCategory);
+}
+
 @interface BureauPCCardCell : UICollectionViewCell
 @property (nonatomic, copy) NSString *bureauKey;
 @property (nonatomic, copy) NSString *bureauSignature;
@@ -3289,11 +3353,16 @@ static UIColor *BureauTipColor(void) {
 @property (nonatomic, readonly) UIButton *bureauMain;
 @property (nonatomic, readonly) UIButton *bureauCancel;
 @property (nonatomic, readonly) UIStackView *bureauButtons;
+@property (nonatomic, readonly) BureauCardStyle bureauStyle;
+@property (nonatomic, readonly) CAGradientLayer *bureauGlow;   // the light of the lead's fire, nil otherwise
 @property (nonatomic, copy) void (^onMain)(void);
 @property (nonatomic, copy) void (^onCancel)(void);
 @property (nonatomic, copy) void (^onMore)(void);
 @property (nonatomic, copy) void (^onHearth)(void);
 @property (nonatomic, copy) void (^onLongPress)(void);
+- (void)bureauArrange;                          // lays the views out for its look, once
+- (void)bureauSetHearthSide:(CGFloat)side;      // the lead: its hearth follows the screen
+- (void)bureauSetPlace:(BureauRowPlace)place;   // a row: its corners and its separator
 @end
 
 @implementation BureauPCCardCell
@@ -3301,11 +3370,6 @@ static UIColor *BureauTipColor(void) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        UIView *content = self.contentView;
-        content.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-        content.layer.cornerRadius = 26;
-        content.layer.cornerCurve = kCACornerCurveContinuous;
-
         _bureauHearthBox = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
         _bureauHearthBox.translatesAutoresizingMaskIntoConstraints = NO;
         _bureauWall = [[BureauBrickWallView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
@@ -3331,19 +3395,11 @@ static UIColor *BureauTipColor(void) {
         _bureauStatus.adjustsFontForContentSizeCategory = YES;
         _bureauStatus.numberOfLines = 2;
         _bureauStatus.isAccessibilityElement = NO;
-        UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[_bureauName, _bureauStatus]];
-        labels.axis = UILayoutConstraintAxisVertical;
-        labels.spacing = 1;
 
         _bureauMore = [UIButton buttonWithType:UIButtonTypeSystem];
         [_bureauMore setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
         _bureauMore.tintColor = UIColor.secondaryLabelColor;
         [_bureauMore addTarget:self action:@selector(bureauMoreTapped) forControlEvents:UIControlEventTouchUpInside];
-
-        UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[_bureauHearthBox, labels, _bureauMore]];
-        top.axis = UILayoutConstraintAxisHorizontal;
-        top.alignment = UIStackViewAlignmentCenter;
-        top.spacing = 12;
 
         _bureauMain = [UIButton buttonWithType:UIButtonTypeSystem];
         [_bureauMain addTarget:self action:@selector(bureauMainTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -3360,35 +3416,64 @@ static UIColor *BureauTipColor(void) {
         _bureauButtons.axis = UILayoutConstraintAxisHorizontal;
         _bureauButtons.spacing = 8;
 
-        UIStackView *outer = [[UIStackView alloc] initWithArrangedSubviews:@[top, _bureauButtons]];
-        outer.axis = UILayoutConstraintAxisVertical;
-        outer.spacing = 14;
-        outer.translatesAutoresizingMaskIntoConstraints = NO;
-        [content addSubview:outer];
-
-        NSLayoutConstraint *bottom = [outer.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-14];
-        bottom.priority = UILayoutPriorityRequired - 1;
-        [NSLayoutConstraint activateConstraints:@[
-            [outer.topAnchor constraintEqualToAnchor:content.topAnchor constant:14],
-            [outer.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
-            [outer.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-14],
-            bottom,
-            [_bureauHearthBox.widthAnchor constraintEqualToConstant:44],
-            [_bureauHearthBox.heightAnchor constraintEqualToConstant:44],
-            [_bureauMore.widthAnchor constraintEqualToConstant:44],
-            [_bureauMore.heightAnchor constraintEqualToConstant:44],
-            [_bureauMain.heightAnchor constraintGreaterThanOrEqualToConstant:50],
-            [_bureauCancel.widthAnchor constraintEqualToConstant:50],
-            [_bureauCancel.heightAnchor constraintEqualToAnchor:_bureauMain.heightAnchor],
-        ]];
-        [labels setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-        [_bureauMore setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [self bureauArrange];
 
         UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(bureauPressed:)];
         press.minimumPressDuration = 0.45;
-        [content addGestureRecognizer:press];
+        [self.contentView addGestureRecognizer:press];
     }
     return self;
+}
+
+- (BureauCardStyle)bureauStyle {
+    return BureauCardStyleCard;
+}
+
+- (CAGradientLayer *)bureauGlow {
+    return nil;
+}
+
+// A card (largest text sizes): hearth, name and ⋯ on top, the big button under them
+- (void)bureauArrange {
+    UIView *content = self.contentView;
+    content.backgroundColor = BureauListCardColor();
+    content.layer.cornerRadius = 26;
+    content.layer.cornerCurve = kCACornerCurveContinuous;
+    UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[self.bureauName, self.bureauStatus]];
+    labels.axis = UILayoutConstraintAxisVertical;
+    labels.spacing = 1;
+    UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[self.bureauHearthBox, labels, self.bureauMore]];
+    top.axis = UILayoutConstraintAxisHorizontal;
+    top.alignment = UIStackViewAlignmentCenter;
+    top.spacing = 12;
+    UIStackView *outer = [[UIStackView alloc] initWithArrangedSubviews:@[top, self.bureauButtons]];
+    outer.axis = UILayoutConstraintAxisVertical;
+    outer.spacing = 14;
+    outer.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:outer];
+    NSLayoutConstraint *bottom = [outer.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-14];
+    bottom.priority = UILayoutPriorityRequired - 1;
+    [NSLayoutConstraint activateConstraints:@[
+        [outer.topAnchor constraintEqualToAnchor:content.topAnchor constant:14],
+        [outer.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:16],
+        [outer.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-14],
+        bottom,
+        [self.bureauHearthBox.widthAnchor constraintEqualToConstant:44],
+        [self.bureauHearthBox.heightAnchor constraintEqualToConstant:44],
+        [self.bureauMore.widthAnchor constraintEqualToConstant:44],
+        [self.bureauMore.heightAnchor constraintEqualToConstant:44],
+        [self.bureauMain.heightAnchor constraintGreaterThanOrEqualToConstant:50],
+        [self.bureauCancel.widthAnchor constraintEqualToConstant:50],
+        [self.bureauCancel.heightAnchor constraintEqualToAnchor:self.bureauMain.heightAnchor],
+    ]];
+    [labels setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [self.bureauMore setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+}
+
+- (void)bureauSetHearthSide:(CGFloat)side {
+}
+
+- (void)bureauSetPlace:(BureauRowPlace)place {
 }
 
 - (void)bureauHearthTapped {
@@ -3423,11 +3508,200 @@ static UIColor *BureauTipColor(void) {
 
 - (void)prepareForReuse {
     [super prepareForReuse];
-    _bureauHearth.alpha = 1;
-    _bureauHearth.hidden = NO;
-    [_bureauHearth setPressed:NO];
-    [_bureauWall setShown:NO animated:NO];
+    self.bureauHearth.alpha = 1;
+    self.bureauHearth.hidden = NO;
+    [self.bureauHearth setPressed:NO];
+    [self.bureauWall setShown:NO animated:NO];
     self.bureauSignature = nil;
+}
+@end
+
+// Another PC: one line (hearth, name and state, a small button, ⋯) in its section's rounded block
+@interface BureauPCRowCell : BureauPCCardCell
+@end
+
+@implementation BureauPCRowCell {
+    UIView *_separator;
+}
+
+- (BureauCardStyle)bureauStyle {
+    return BureauCardStyleRow;
+}
+
+- (void)bureauArrange {
+    UIView *content = self.contentView;
+    content.backgroundColor = BureauListCardColor();
+    content.layer.cornerRadius = 26;
+    content.layer.cornerCurve = kCACornerCurveContinuous;
+    UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[self.bureauName, self.bureauStatus]];
+    labels.axis = UILayoutConstraintAxisVertical;
+    labels.spacing = 1;
+    UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:@[self.bureauHearthBox, labels, self.bureauButtons, self.bureauMore]];
+    line.axis = UILayoutConstraintAxisHorizontal;
+    line.alignment = UIStackViewAlignmentCenter;
+    line.spacing = 12;
+    [line setCustomSpacing:2 afterView:self.bureauButtons];
+    line.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:line];
+    _separator = [[UIView alloc] init];
+    _separator.translatesAutoresizingMaskIntoConstraints = NO;
+    _separator.userInteractionEnabled = NO;
+    _separator.hidden = YES;
+    _separator.backgroundColor = BureauLightDark([UIColor colorWithWhite:0 alpha:0.08], [UIColor colorWithWhite:1 alpha:0.08]);
+    [content addSubview:_separator];
+    NSLayoutConstraint *bottom = [line.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-10];
+    bottom.priority = UILayoutPriorityRequired - 1;
+    [NSLayoutConstraint activateConstraints:@[
+        [line.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
+        [line.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:14],
+        [line.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-6],
+        bottom,
+        [self.bureauHearthBox.widthAnchor constraintEqualToConstant:40],
+        [self.bureauHearthBox.heightAnchor constraintEqualToConstant:40],
+        [self.bureauMore.widthAnchor constraintEqualToConstant:36],
+        [self.bureauMore.heightAnchor constraintEqualToConstant:44],
+        [self.bureauMain.heightAnchor constraintGreaterThanOrEqualToConstant:34],
+        [self.bureauCancel.widthAnchor constraintEqualToConstant:34],
+        [self.bureauCancel.heightAnchor constraintEqualToAnchor:self.bureauMain.heightAnchor],
+        [_separator.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [_separator.leadingAnchor constraintEqualToAnchor:labels.leadingAnchor],
+        [_separator.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [_separator.heightAnchor constraintEqualToConstant:1.0 / MAX(UIScreen.mainScreen.scale, 1)],
+    ]];
+    [labels setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [labels setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [self.bureauButtons setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.bureauButtons setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.bureauMore setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+}
+
+- (void)bureauSetPlace:(BureauRowPlace)place {
+    CACornerMask top = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+    CACornerMask bottom = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+    CACornerMask mask = top | bottom;
+    if (place == BureauRowFirst) {
+        mask = top;
+    } else if (place == BureauRowMiddle) {
+        mask = 0;
+    } else if (place == BureauRowLast) {
+        mask = bottom;
+    }
+    self.contentView.layer.maskedCorners = mask;
+    _separator.hidden = place == BureauRowAlone || place == BureauRowFirst;
+}
+@end
+
+// The PC in the lead: its hearth large in the middle, its light around it (4 times the hearth, a
+// little under it, where the fire burns; pinned to it, in place from the first image), its name, its
+// state, then its buttons across, 520 pt at most, with ⋯ at the end. All of it centred in the height
+// the list gives it (all the free height: no empty half of the screen).
+@interface BureauPCHeroCell : BureauPCCardCell
+@end
+
+@implementation BureauPCHeroCell {
+    BureauGradientView *_light;
+    NSLayoutConstraint *_side;
+    NSLayoutConstraint *_sideHeight;
+    NSLayoutConstraint *_lightLift;
+}
+
+- (BureauCardStyle)bureauStyle {
+    return BureauCardStyleHero;
+}
+
+- (CAGradientLayer *)bureauGlow {
+    return (CAGradientLayer *)_light.layer;
+}
+
+- (void)bureauArrange {
+    UIView *content = self.contentView;
+    content.backgroundColor = UIColor.clearColor;
+    _light = [[BureauGradientView alloc] init];
+    _light.translatesAutoresizingMaskIntoConstraints = NO;
+    _light.userInteractionEnabled = NO;
+    CAGradientLayer *glow = (CAGradientLayer *)_light.layer;
+    glow.type = kCAGradientLayerRadial;
+    glow.startPoint = CGPointMake(0.5, 0.5);
+    glow.endPoint = CGPointMake(1, 1);
+    glow.locations = @[@0, @0.34, @0.66];
+    glow.opacity = 0;
+    [content addSubview:_light];
+    self.bureauName.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle1] scaledFontForFont:[UIFont systemFontOfSize:28 weight:UIFontWeightBold]];
+    self.bureauName.textAlignment = NSTextAlignmentCenter;
+    self.bureauStatus.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    self.bureauStatus.textAlignment = NSTextAlignmentCenter;
+    UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[self.bureauName, self.bureauStatus]];
+    labels.axis = UILayoutConstraintAxisVertical;
+    labels.alignment = UIStackViewAlignmentCenter;
+    labels.spacing = 2;
+    [self.bureauButtons addArrangedSubview:self.bureauMore];
+    self.bureauButtons.spacing = 10;
+    UIStackView *outer = [[UIStackView alloc] initWithArrangedSubviews:@[self.bureauHearthBox, labels, self.bureauButtons]];
+    outer.axis = UILayoutConstraintAxisVertical;
+    outer.alignment = UIStackViewAlignmentCenter;
+    [outer setCustomSpacing:10 afterView:self.bureauHearthBox];
+    [outer setCustomSpacing:20 afterView:labels];
+    outer.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:outer];
+    NSLayoutConstraint *middle = [outer.centerYAnchor constraintEqualToAnchor:content.centerYAnchor];
+    middle.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *across = [self.bureauButtons.widthAnchor constraintEqualToAnchor:outer.widthAnchor];
+    across.priority = UILayoutPriorityDefaultHigh;
+    _side = [self.bureauHearthBox.widthAnchor constraintEqualToConstant:148];
+    _sideHeight = [self.bureauHearthBox.heightAnchor constraintEqualToConstant:148];
+    _lightLift = [_light.centerYAnchor constraintEqualToAnchor:self.bureauHearthBox.centerYAnchor constant:12];
+    [NSLayoutConstraint activateConstraints:@[
+        middle,
+        [outer.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:16],
+        [outer.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor constant:-18],
+        [outer.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:20],
+        [outer.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-20],
+        across,
+        [self.bureauButtons.widthAnchor constraintLessThanOrEqualToConstant:520],
+        [labels.widthAnchor constraintLessThanOrEqualToAnchor:outer.widthAnchor],
+        _side,
+        _sideHeight,
+        [self.bureauMore.widthAnchor constraintEqualToConstant:52],
+        [self.bureauMore.heightAnchor constraintEqualToAnchor:self.bureauMain.heightAnchor],
+        [self.bureauMain.heightAnchor constraintGreaterThanOrEqualToConstant:52],
+        [self.bureauCancel.widthAnchor constraintEqualToConstant:52],
+        [self.bureauCancel.heightAnchor constraintEqualToAnchor:self.bureauMain.heightAnchor],
+        [_light.centerXAnchor constraintEqualToAnchor:self.bureauHearthBox.centerXAnchor],
+        _lightLift,
+        [_light.widthAnchor constraintEqualToAnchor:self.bureauHearthBox.widthAnchor multiplier:4],
+        [_light.heightAnchor constraintEqualToAnchor:_light.widthAnchor],
+    ]];
+    [self.bureauMain setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [self.bureauMore setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.bureauCancel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self bureauApplyLight];
+}
+
+- (void)bureauSetHearthSide:(CGFloat)side {
+    if (fabs(_side.constant - side) < 0.5) {
+        return;
+    }
+    _side.constant = side;
+    _sideHeight.constant = side;
+    _lightLift.constant = round(side * 0.08);
+}
+
+// The emerald of the fire, faint (stronger in the dark)
+- (void)bureauApplyLight {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    UIColor *flame = dark ? BureauFlame() : BureauListFlameLight();
+    CGFloat alpha = dark ? 0.20 : 0.13;
+    CAGradientLayer *glow = (CAGradientLayer *)_light.layer;
+    glow.colors = @[(id)[flame colorWithAlphaComponent:alpha].CGColor,
+                    (id)[flame colorWithAlphaComponent:alpha * 0.3].CGColor,
+                    (id)[flame colorWithAlphaComponent:0].CGColor];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self bureauApplyLight];
+    }
 }
 @end
 
@@ -3778,6 +4052,21 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
     NSString *_bureauTipKey;
     UITapGestureRecognizer *_bureauTipTap;
     BOOL _bureauTipScheduled;
+    NSString *_bureauHeroKey;                  // PC in the lead of "Mes PC" (0.11.0-alpha)
+    CGFloat _bureauHeroHeight;                 // its cell: all the free height, at least its natural one
+    CGFloat _bureauHeroNatural;
+    BOOL _bureauFittingHero;
+    BOOL _bureauSplit;                         // landscape on a phone: the lead on the left of the list
+    BOOL _bureauReloadAll;                     // the text size crossed the large sizes: cells built again
+    BureauPCCardCell *_bureauHeroSide;         // the lead in landscape, beside the list
+    NSLayoutConstraint *_bureauSideLeading;
+    NSLayoutConstraint *_bureauSideTop;
+    NSLayoutConstraint *_bureauSideBottom;
+    NSLayoutConstraint *_bureauSideWidth;
+    NSLayoutConstraint *_bureauAddBarLeading;
+    NSDictionary<NSString *, NSNumber *> *_bureauSectionCounts; // rows per section, for their corners
+    BureauGradientView *_bureauGround;         // the dark of the hearth, lighter in the middle
+    CFTimeInterval _bureauTouchedAt;           // last touch on the list: the lead never changes under it
 #endif
 #if !TARGET_OS_TV
     CAGradientLayer* _bureauBackground;
@@ -4464,6 +4753,9 @@ static NSMutableSet* hostList;
 - (void) prepareToStreamApp:(TemporaryApp *)app {
     if (app.host.uuid != nil) {
         [[NSUserDefaults standardUserDefaults] setObject:app.host.uuid forKey:@"MoonlightBureauLastHost"];
+#if !TARGET_OS_TV
+        BureauNoteUsed(app.host.uuid);
+#endif
     }
     _streamConfig = [[StreamConfiguration alloc] init];
     _streamConfig.host = app.host.activeAddress;
@@ -5585,7 +5877,13 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewReminde
         self.presentedViewController != nil || _bureauTip != nil) {
         return;
     }
-    for (TemporaryHost *h in _bureauHostRows) {
+    NSMutableArray<TemporaryHost *> *hosts = [NSMutableArray array];
+    BureauCardModel *lead = _bureauHeroKey != nil ? _bureauModels[_bureauHeroKey] : nil;
+    if (lead.host != nil) {
+        [hosts addObject:lead.host];
+    }
+    [hosts addObjectsFromArray:_bureauHostRows];
+    for (TemporaryHost *h in hosts) {
         NSString *key = BureauHostKey(h);
         BureauCardModel *m = _bureauModels[key];
         if (!BureauHostIsPaired(h) || m == nil || m.reach == BureauReachUnknown || [self bureauCardForKey:key] == nil) {
@@ -6021,11 +6319,21 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         return [weakSelf bureauLayoutSection:index environment:environment];
     }];
     [cv registerClass:[BureauPCCardCell class] forCellWithReuseIdentifier:@"BureauCard"];
+    [cv registerClass:[BureauPCRowCell class] forCellWithReuseIdentifier:@"BureauRow"];
+    [cv registerClass:[BureauPCHeroCell class] forCellWithReuseIdentifier:@"BureauHero"];
     [cv registerClass:[BureauEmptyCell class] forCellWithReuseIdentifier:@"BureauEmpty"];
     [cv registerClass:[BureauTitleCell class] forCellWithReuseIdentifier:@"BureauTitle"];
     [cv registerClass:[BureauSectionHeaderView class] forSupplementaryViewOfKind:UICollectionElementKindSectionHeader withReuseIdentifier:@"BureauSection"];
-    cv.backgroundView = nil;
-    cv.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    // The dark of the hearth, a little lighter around the lead (0.11.0-alpha): the same dark as the
+    // connection screen, so the hearth that flies there leaves from its own room
+    _bureauGround = [[BureauGradientView alloc] init];
+    CAGradientLayer *ground = (CAGradientLayer *)_bureauGround.layer;
+    ground.type = kCAGradientLayerRadial;
+    ground.startPoint = CGPointMake(0.5, 0.3);
+    ground.endPoint = CGPointMake(1.15, 1.0);
+    cv.backgroundView = _bureauGround;
+    cv.backgroundColor = BureauPageGround();
+    _bureauHeroKey = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauHero"];
     // Pulled down even when short: that refreshes the PCs (0.5.0-alpha; before, a still screen)
     cv.alwaysBounceVertical = YES;
     cv.alwaysBounceHorizontal = NO;
@@ -6053,13 +6361,21 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     [self bureauReloadList];
 }
 
-// One column of cards, 600 pt wide at most (landscape, large phones), centered
+// One column, 600 pt wide at most (large phones, iPad), centered: the lead, then the rows of the
+// other PCs. Landscape on a phone: the lead on the left (outside the list), the rows on the right.
 - (NSCollectionLayoutSection *)bureauLayoutSection:(NSInteger)index environment:(id<NSCollectionLayoutEnvironment>)environment {
     NSString *sid = index < (NSInteger)_bureauSectionIds.count ? _bureauSectionIds[index] : BureauSectionAvailable;
     CGSize area = environment.container.effectiveContentSize;
     CGFloat side = MAX(20, floor((area.width - 600) / 2));
     BOOL empty = [sid isEqualToString:BureauSectionEmpty];
     BOOL title = [sid isEqualToString:BureauSectionTitle];
+    BOOL hero = [sid isEqualToString:BureauSectionHero];
+    BOOL rows = !empty && !title && !hero && !BureauBigText(self.traitCollection);
+    CGFloat leading = side, trailing = side;
+    if (_bureauSplit && !title) {
+        leading = [self bureauHeroColumn:area.width] + 8;
+        trailing = 20;
+    }
     CGFloat emptyHeight = 0;
     if (empty) {
         // The visible height under the title, at least what the message needs: in landscape it no
@@ -6070,14 +6386,16 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     }
     NSCollectionLayoutDimension *height = empty
         ? [NSCollectionLayoutDimension absoluteDimension:emptyHeight]
-        : [NSCollectionLayoutDimension estimatedDimension:(title ? 52 : 142)];
+        : (hero ? [NSCollectionLayoutDimension absoluteDimension:MAX(_bureauHeroHeight, 120)]
+                : [NSCollectionLayoutDimension estimatedDimension:(title ? 52 : (rows ? 64 : 142))]);
     NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:height];
     NSCollectionLayoutItem *item = [NSCollectionLayoutItem itemWithLayoutSize:size];
     NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[item]];
     NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithGroup:group];
-    section.interGroupSpacing = 12;
-    section.contentInsets = NSDirectionalEdgeInsetsMake(0, side, 0, side);
-    if (!empty && !title) {
+    // The rows of a section touch (one rounded block, separators); cards are apart
+    section.interGroupSpacing = rows ? 0 : 12;
+    section.contentInsets = NSDirectionalEdgeInsetsMake(0, leading, 0, trailing);
+    if (!empty && !title && !hero) {
         NSCollectionLayoutSize *headerSize = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
                                                                             heightDimension:[NSCollectionLayoutDimension estimatedDimension:48]];
         section.boundarySupplementaryItems = @[[NSCollectionLayoutBoundarySupplementaryItem boundarySupplementaryItemWithLayoutSize:headerSize
@@ -6102,6 +6420,15 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 }
 
 - (UICollectionViewCell *)bureauCellIn:(UICollectionView *)cv at:(NSIndexPath *)indexPath key:(NSString *)key {
+    if ([key hasPrefix:BureauHeroPrefix]) {
+        BureauPCCardCell *hero = [cv dequeueReusableCellWithReuseIdentifier:@"BureauHero" forIndexPath:indexPath];
+        [hero bureauSetHearthSide:[self bureauHeroSide]];
+        BureauCardModel *model = _bureauModels[[key substringFromIndex:BureauHeroPrefix.length]];
+        if (model != nil) {
+            [self bureauConfigureCard:hero model:model animated:NO];
+        }
+        return hero;
+    }
     if ([key isEqualToString:BureauItemTitle]) {
         BureauTitleCell *cell = [cv dequeueReusableCellWithReuseIdentifier:@"BureauTitle" forIndexPath:indexPath];
         [cell.bureauGear removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
@@ -6111,12 +6438,263 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     if ([key isEqualToString:BureauItemEmpty]) {
         return [cv dequeueReusableCellWithReuseIdentifier:@"BureauEmpty" forIndexPath:indexPath];
     }
-    BureauPCCardCell *cell = [cv dequeueReusableCellWithReuseIdentifier:@"BureauCard" forIndexPath:indexPath];
+    BureauPCCardCell *cell = [cv dequeueReusableCellWithReuseIdentifier:(BureauBigText(self.traitCollection) ? @"BureauCard" : @"BureauRow")
+                                                          forIndexPath:indexPath];
+    [cell bureauSetPlace:[self bureauPlaceAt:indexPath]];
     BureauCardModel *model = _bureauModels[key];
     if (model != nil) {
         [self bureauConfigureCard:cell model:model animated:NO];
     }
     return cell;
+}
+
+// Place of a row in its section (corners, separator)
+- (BureauRowPlace)bureauPlaceAt:(NSIndexPath *)path {
+    NSString *sid = path.section < (NSInteger)_bureauSectionIds.count ? _bureauSectionIds[path.section] : nil;
+    NSInteger count = sid != nil ? [_bureauSectionCounts[sid] integerValue] : 1;
+    if (count <= 1) {
+        return BureauRowAlone;
+    }
+    if (path.item == 0) {
+        return BureauRowFirst;
+    }
+    return path.item >= count - 1 ? BureauRowLast : BureauRowMiddle;
+}
+
+- (void)bureauUpdateRowPlaces {
+    UICollectionView *cv = self.collectionView;
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        if (![cell isKindOfClass:[BureauPCRowCell class]]) {
+            continue;
+        }
+        NSIndexPath *path = [cv indexPathForCell:cell];
+        if (path != nil) {
+            [(BureauPCCardCell *)cell bureauSetPlace:[self bureauPlaceAt:path]];
+        }
+    }
+}
+
+#pragma mark Moonlight Bureau: the PC in the lead (0.11.0-alpha, "Le foyer")
+
+// Hearth of the lead: 16 % of the screen's height between 96 and 148 pt (SE 107, mini 130, Pro Max
+// 148); in landscape on the left, 26 % between 80 and 112 pt; with the largest text sizes, 120 at
+// most so its button stays in sight
+- (CGFloat)bureauHeroSide {
+    CGSize size = self.collectionView.bounds.size;
+    if (_bureauSplit) {
+        return MIN(112, MAX(80, round(size.height * 0.26)));
+    }
+    CGFloat side = MIN(148, MAX(96, round(size.height * 0.16)));
+    return BureauBigText(self.traitCollection) ? MIN(side, 120) : side;
+}
+
+// Width of the lead's column in landscape (the rows take the rest)
+- (CGFloat)bureauHeroColumn:(CGFloat)width {
+    return round(width * (width > 800 ? 0.44 : 0.40));
+}
+
+// Landscape on a phone; not with the largest text sizes (the lead would not fit in its column: it
+// stays at the top of the list, which scrolls)
+- (BOOL)bureauWantsSplit {
+    CGSize size = self.collectionView.bounds.size;
+    return size.width > size.height && self.traitCollection.verticalSizeClass == UIUserInterfaceSizeClassCompact &&
+        !BureauBigText(self.traitCollection);
+}
+
+// Height the lead needs: hearth, name (two lines at most), state, buttons, and its margins
+- (CGFloat)bureauHeroNaturalFor:(BureauCardModel *)m {
+    UICollectionView *cv = self.collectionView;
+    UITraitCollection *traits = self.traitCollection;
+    CGFloat width = MIN(cv.bounds.size.width - cv.safeAreaInsets.left - cv.safeAreaInsets.right, 600) - 40;
+    width = MAX(width, 100);
+    UIFont *nameFont = BureauHeroNameFont(traits);
+    UIFont *stateFont = [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:traits];
+    UIFont *buttonFont = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline compatibleWithTraitCollection:traits];
+    CGRect name = [(m.name ?: @"") boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin
+                                          attributes:@{NSFontAttributeName: nameFont} context:nil];
+    CGRect state = [(m.status ?: @"") boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin
+                                              attributes:@{NSFontAttributeName: stateFont} context:nil];
+    CGFloat nameHeight = MIN(ceil(name.size.height), ceil(nameFont.lineHeight * 2));
+    CGFloat stateHeight = MIN(ceil(state.size.height), ceil(stateFont.lineHeight * 2));
+    CGFloat button = MAX(52, ceil(buttonFont.lineHeight) + 28);
+    return ceil(16 + [self bureauHeroSide] + 10 + nameHeight + 2 + stateHeight + 20 + button + 18);
+}
+
+// The lead takes all the free height (the rows of the other PCs at the bottom, above "Ajouter un PC"):
+// no empty half of the screen; with many PCs, its natural height, and the page scrolls
+- (void)bureauFitHero {
+    if (_bureauFittingHero || _bureauSplit || _bureauHeroKey == nil || _bureauHeroNatural <= 0 || _bureauDataSource == nil) {
+        return;
+    }
+    if ([_bureauDataSource indexPathForItemIdentifier:[BureauHeroPrefix stringByAppendingString:_bureauHeroKey]] == nil) {
+        return;
+    }
+    _bureauFittingHero = YES;
+    UICollectionView *cv = self.collectionView;
+    CGFloat content = cv.collectionViewLayout.collectionViewContentSize.height;
+    CGFloat visible = cv.bounds.size.height - cv.adjustedContentInset.top - cv.adjustedContentInset.bottom;
+    CGFloat others = content - MAX(_bureauHeroHeight, 120);
+    CGFloat want = MAX(_bureauHeroNatural, floor(visible - others));
+    if (fabs(want - _bureauHeroHeight) > 1) {
+        _bureauHeroHeight = want;
+        [cv.collectionViewLayout invalidateLayout];
+    }
+    _bureauFittingHero = NO;
+}
+
+// Who takes the lead, in this order: an open session (the most recent if two); the PC kept in the
+// lead (⋯ › Garder en tête); the last used PC if it answers, else another paired PC that answers
+// (away from home: the one "Accès partout" reaches); the last used, even off; with no paired PC,
+// the first one found, to pair it
+- (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<TemporaryHost *> *)hosts {
+    if (models.count == 0) {
+        return nil;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSDictionary *usedAt = [defaults dictionaryForKey:@"MoonlightBureauUsedAt"] ?: @{};
+    NSString *last = [defaults stringForKey:@"MoonlightBureauLastHost"];
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (TemporaryHost *h in hosts) {
+        NSString *key = BureauHostKey(h);
+        if (key != nil && models[key] != nil && ![keys containsObject:key]) {
+            [keys addObject:key];
+        }
+    }
+    double (^used)(NSString *) = ^double(NSString *key) {
+        NSNumber *at = [usedAt[key] isKindOfClass:[NSNumber class]] ? usedAt[key] : nil;
+        return at != nil ? at.doubleValue : ([key isEqualToString:last] ? 1 : 0);
+    };
+    NSArray<NSString *> *byUse = [keys sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        double ua = used(a), ub = used(b);
+        return ua > ub ? NSOrderedAscending : (ua < ub ? NSOrderedDescending : NSOrderedSame);
+    }];
+    for (NSString *key in byUse) {
+        BureauCardModel *m = models[key];
+        if (BureauHostIsPaired(m.host) && m.flame == BureauFlameSession) {
+            return key;
+        }
+    }
+    NSString *pinned = [defaults stringForKey:@"MoonlightBureauPinned"];
+    if (pinned != nil && models[pinned] != nil && BureauHostIsPaired(models[pinned].host)) {
+        return pinned;
+    }
+    for (NSString *key in byUse) {
+        BureauCardModel *m = models[key];
+        if (BureauHostIsPaired(m.host) && m.statusOn && m.reach != BureauReachOtherPC) {
+            return key;
+        }
+    }
+    for (NSString *key in byUse) {
+        if (BureauHostIsPaired(models[key].host)) {
+            return key;
+        }
+    }
+    for (NSString *key in keys) {
+        if (models[key].button == BureauCardButtonPair) {
+            return key;
+        }
+    }
+    return keys.firstObject;
+}
+
+// The lead never changes under the finger: not while its PC is busy (waiting, waking up, closing),
+// in the 1.5 s after a touch, during a flight, under a sheet or a bubble, nor while the PC of the
+// last time is still looked for at launch. It is checked again a moment later.
+- (NSString *)bureauSteadyHero:(NSString *)wanted models:(NSDictionary<NSString *, BureauCardModel *> *)models {
+    NSString *current = _bureauHeroKey;
+    if (current == nil || wanted == nil || [current isEqualToString:wanted] || models[current] == nil) {
+        return wanted;
+    }
+    BureauCardModel *now = models[current];
+    BOOL busy = now.closing || now.waking || now.button == BureauCardButtonWait;
+    BOOL touched = CACurrentMediaTime() - _bureauTouchedAt < 1.5;
+    BOOL moving = self.navigationController.transitionCoordinator != nil;
+    BOOL covered = self.navigationController.topViewController == self && (self.presentedViewController != nil || _bureauTip != nil);
+    BOOL looking = [now.status isEqualToString:@"Recherche…"] && now.flame == BureauFlameSearching;
+    if (!(busy || touched || moving || covered || looking)) {
+        return wanted;
+    }
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(bureauReloadList) object:nil];
+    [self performSelector:@selector(bureauReloadList) withObject:nil afterDelay:1.6];
+    return current;
+}
+
+// The lead changed under the eyes (PC removed, "Garder en tête"): its hearth glides from its row to
+// the top, on the curve of the flight (0.45 s); the rest fades. Not with "Réduire les animations".
+- (void)bureauGlideHeroFrom:(CGRect)from {
+    BureauPCCardCell *hero = [self bureauCardForKey:_bureauHeroKey];
+    if (hero == nil || hero.bureauStyle != BureauCardStyleHero || from.size.width < 1) {
+        return;
+    }
+    UICollectionView *cv = self.collectionView;
+    [cv layoutIfNeeded];
+    BureauRowHearthView *target = hero.bureauHearth;
+    UIView *flier = [target snapshotViewAfterScreenUpdates:YES];
+    if (flier == nil || target.bounds.size.width < 1) {
+        return;
+    }
+    CGRect to = [target convertRect:target.bounds toView:cv];
+    flier.frame = to;
+    flier.center = CGPointMake(CGRectGetMidX(from), CGRectGetMidY(from));
+    CGFloat scale = from.size.width / to.size.width;
+    flier.transform = CGAffineTransformMakeScale(scale, scale);
+    flier.userInteractionEnabled = NO;
+    flier.layer.zPosition = 40;
+    [cv addSubview:flier];
+    target.hidden = YES;
+    BureauSpring(BureauMotionStandard, ^{
+        flier.transform = CGAffineTransformIdentity;
+        flier.center = CGPointMake(CGRectGetMidX(to), CGRectGetMidY(to));
+    }, ^(BOOL finished) {
+        target.hidden = NO;
+        [flier removeFromSuperview];
+    });
+}
+
+// Landscape on a phone: the lead lives beside the list (pinned to its frame, it does not scroll)
+- (void)bureauUpdateSideHero:(BureauCardModel *)m animated:(BOOL)animated {
+    UICollectionView *cv = self.collectionView;
+    if (m == nil) {
+        if (_bureauHeroSide != nil) {
+            _bureauHeroSide.hidden = YES;
+            _bureauHeroSide.bureauKey = nil;
+            _bureauHeroSide.bureauSignature = nil;
+        }
+        [self bureauLayoutBars];
+        return;
+    }
+    if (_bureauHeroSide == nil) {
+        BureauPCCardCell *side = [[BureauPCHeroCell alloc] initWithFrame:CGRectMake(0, 0, 320, 320)];
+        side.translatesAutoresizingMaskIntoConstraints = NO;
+        [cv addSubview:side];
+        _bureauSideLeading = [side.leadingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.leadingAnchor];
+        _bureauSideTop = [side.topAnchor constraintEqualToAnchor:cv.frameLayoutGuide.topAnchor];
+        _bureauSideBottom = [side.bottomAnchor constraintEqualToAnchor:cv.frameLayoutGuide.bottomAnchor];
+        _bureauSideWidth = [side.widthAnchor constraintEqualToConstant:300];
+        [NSLayoutConstraint activateConstraints:@[_bureauSideLeading, _bureauSideTop, _bureauSideBottom, _bureauSideWidth]];
+        _bureauHeroSide = side;
+    }
+    _bureauHeroSide.hidden = NO;
+    [_bureauHeroSide bureauSetHearthSide:[self bureauHeroSide]];
+    BOOL same = [_bureauHeroSide.bureauKey isEqualToString:m.key];
+    if (!same || ![_bureauHeroSide.bureauSignature isEqualToString:m.signature]) {
+        [self bureauConfigureCard:_bureauHeroSide model:m animated:(animated && same)];
+    }
+    [self bureauLayoutBars];
+}
+
+- (void)bureauLayoutSplit {
+    UICollectionView *cv = self.collectionView;
+    UIEdgeInsets safe = cv.safeAreaInsets;
+    CGFloat column = _bureauSplit ? [self bureauHeroColumn:cv.bounds.size.width - safe.left - safe.right] : 0;
+    _bureauAddBarLeading.constant = _bureauSplit ? safe.left + column : 0;
+    if (_bureauHeroSide == nil || _bureauHeroSide.hidden) {
+        return;
+    }
+    _bureauSideLeading.constant = safe.left;
+    _bureauSideTop.constant = safe.top + [BureauTitleCell bureauHeight] + 4;
+    _bureauSideBottom.constant = -(safe.bottom + 6);
+    _bureauSideWidth.constant = column;
 }
 
 // "Ajouter un PC" stays at the bottom (the list fades under it); a blur appears under the status
@@ -6142,7 +6720,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     UIView *solid = [[UIView alloc] init];
     solid.translatesAutoresizingMaskIntoConstraints = NO;
     solid.userInteractionEnabled = NO;
-    solid.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    solid.backgroundColor = BureauPageGround();
     UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
     c.title = @"Ajouter un PC";
     c.image = [UIImage systemImageNamed:@"plus"];
@@ -6174,12 +6752,14 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     }]];
     _bureauAddFade = fade;
     _bureauAddBottom = [add.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor constant:-4];
+    // Landscape on a phone: only under the rows (the lead is on the left)
+    _bureauAddBarLeading = [bar.leadingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.leadingAnchor];
     [NSLayoutConstraint activateConstraints:@[
         [shade.topAnchor constraintEqualToAnchor:cv.frameLayoutGuide.topAnchor],
         [shade.leadingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.leadingAnchor],
         [shade.trailingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.trailingAnchor],
         _bureauTopShadeHeight,
-        [bar.leadingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.leadingAnchor],
+        _bureauAddBarLeading,
         [bar.trailingAnchor constraintEqualToAnchor:cv.frameLayoutGuide.trailingAnchor],
         [bar.bottomAnchor constraintEqualToAnchor:cv.frameLayoutGuide.bottomAnchor],
         [fade.topAnchor constraintEqualToAnchor:bar.topAnchor],
@@ -6200,9 +6780,15 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 }
 
 - (void)bureauApplyBarColors {
-    UIColor *ground = [UIColor.systemGroupedBackgroundColor resolvedColorWithTraitCollection:self.traitCollection];
+    UIColor *ground = [BureauPageGround() resolvedColorWithTraitCollection:self.traitCollection];
     CAGradientLayer *gradient = (CAGradientLayer *)_bureauAddFade.layer;
     gradient.colors = @[(id)[ground colorWithAlphaComponent:0].CGColor, (id)ground.CGColor];
+    if (_bureauGround != nil) {
+        BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        // oklch(0.23 0.012 158) #18201C in the dark, a breath lighter than the list grey in the light
+        UIColor *middle = dark ? BureauSRGB(0.0941, 0.1255, 0.1098) : BureauSRGB(0.9686, 0.9725, 0.9686);
+        ((CAGradientLayer *)_bureauGround.layer).colors = @[(id)middle.CGColor, (id)ground.CGColor];
+    }
 }
 
 - (void)bureauLayoutBars {
@@ -6212,6 +6798,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     }
     _bureauAddBottom.constant = -(cv.safeAreaInsets.bottom + 4);
     _bureauTopShadeHeight.constant = cv.safeAreaInsets.top;
+    [self bureauLayoutSplit];
     // Room under the last card for the whole bar above the safe area (fade, button, which grows with
     // the text size) and the gap between two cards: in landscape the list is longer than the screen,
     // and with 64 pt its last card stopped partly under the bar (0.4.3-alpha and before)
@@ -6229,11 +6816,20 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         [cv bringSubviewToFront:_bureauTip];
     }
     [self bureauRefreshTrack];
+    [self bureauFitHero];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     [self bureauApplyBarColors];
+    BOOL textSize = ![self.traitCollection.preferredContentSizeCategory isEqualToString:previousTraitCollection.preferredContentSizeCategory];
+    if (textSize || self.traitCollection.verticalSizeClass != previousTraitCollection.verticalSizeClass) {
+        // Rows become cards (or back) across the largest text sizes: their cells are built again
+        if (textSize && BureauBigText(self.traitCollection) != BureauBigText(previousTraitCollection)) {
+            _bureauReloadAll = YES;
+        }
+        [self bureauReloadList];
+    }
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
@@ -6379,6 +6975,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    _bureauTouchedAt = CACurrentMediaTime();
     [self bureauCloseTip];
 }
 
@@ -6745,6 +7342,30 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         [defaults setObject:reaches forKey:@"MoonlightBureauReach"];
     }
 
+    // The PC in the lead (0.11.0-alpha) leaves its section: at the top of the page, or on the left of
+    // the list in landscape on a phone
+    BOOL firstTime = _bureauModels == nil;
+    UICollectionView *list = self.collectionView;
+    NSString *hero = [self bureauSteadyHero:[self bureauChooseHero:models hosts:hosts] models:models];
+    BOOL split = hero != nil && [self bureauWantsSplit];
+    CGRect glideFrom = CGRectNull;
+    if (hero != nil && ![hero isEqualToString:_bureauHeroKey ?: @""]) {
+        BureauPCCardCell *row = [self bureauCardForKey:hero];
+        if (!firstTime && row != nil && row.bureauStyle != BureauCardStyleHero && list.window != nil &&
+            self.navigationController.topViewController == self && !UIAccessibilityIsReduceMotionEnabled()) {
+            glideFrom = [row.bureauHearth convertRect:row.bureauHearth.bounds toView:list];
+        }
+        BureauDiagEvent(@"hero", @{@"pc": models[hero].host.name ?: @"", @"glide": @(!CGRectIsNull(glideFrom))});
+        [defaults setObject:hero forKey:@"MoonlightBureauHero"];
+    }
+    _bureauHeroKey = hero;
+    _bureauSplit = split;
+    if (hero != nil) {
+        for (NSString *sid in order) {
+            [bySection[sid] removeObject:hero];
+        }
+    }
+
     NSDiffableDataSourceSnapshot<NSString *, NSString *> *snapshot = [[NSDiffableDataSourceSnapshot alloc] init];
     NSMutableArray *sectionIds = [NSMutableArray arrayWithObject:BureauSectionTitle];
     [snapshot appendSectionsWithIdentifiers:@[BureauSectionTitle]];
@@ -6754,6 +7375,12 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         [snapshot appendSectionsWithIdentifiers:@[BureauSectionEmpty]];
         [snapshot appendItemsWithIdentifiers:@[BureauItemEmpty] intoSectionWithIdentifier:BureauSectionEmpty];
     }
+    if (hero != nil && !split) {
+        [sectionIds addObject:BureauSectionHero];
+        [snapshot appendSectionsWithIdentifiers:@[BureauSectionHero]];
+        [snapshot appendItemsWithIdentifiers:@[[BureauHeroPrefix stringByAppendingString:hero]] intoSectionWithIdentifier:BureauSectionHero];
+    }
+    NSMutableDictionary<NSString *, NSNumber *> *counts = [NSMutableDictionary dictionary];
     for (NSString *sid in order) {
         if (bySection[sid].count == 0) {
             continue;
@@ -6761,16 +7388,33 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         [sectionIds addObject:sid];
         [snapshot appendSectionsWithIdentifiers:@[sid]];
         [snapshot appendItemsWithIdentifiers:bySection[sid] intoSectionWithIdentifier:sid];
+        counts[sid] = @(bySection[sid].count);
     }
-    BOOL firstTime = _bureauModels == nil;
+    if (_bureauReloadAll) {
+        _bureauReloadAll = NO;
+        [snapshot reloadItemsWithIdentifiers:snapshot.itemIdentifiers];
+    }
     _bureauModels = models;
     _bureauSectionIds = sectionIds;
+    _bureauSectionCounts = counts;
     _bureauAvailableCount = bySection[BureauSectionAvailable].count;
-    BOOL animate = !firstTime && self.collectionView.window != nil && !UIAccessibilityIsReduceMotionEnabled();
+    if (hero != nil && !split) {
+        _bureauHeroNatural = [self bureauHeroNaturalFor:models[hero]];
+        _bureauHeroHeight = MAX(_bureauHeroHeight, _bureauHeroNatural);
+    }
+    BOOL animate = !firstTime && list.window != nil && !UIAccessibilityIsReduceMotionEnabled();
     __weak typeof(self) weakSelf = self;
     [_bureauDataSource applySnapshot:snapshot animatingDifferences:animate completion:^{
-        [weakSelf bureauRefreshHeaders];
+        MainFrameViewController *strongSelf = weakSelf;
+        [strongSelf bureauRefreshHeaders];
+        [strongSelf bureauUpdateRowPlaces];
+        [strongSelf bureauFitHero];
     }];
+    [self bureauUpdateRowPlaces];
+    [self bureauUpdateSideHero:(split ? models[hero] : nil) animated:!firstTime];
+    if (!CGRectIsNull(glideFrom)) {
+        [self bureauGlideHeroFrom:glideFrom];
+    }
 
     // Cards already on screen whose content changed: redrawn in place, their hearth shows it
     BOOL resized = NO;
@@ -6870,6 +7514,142 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     button.userInteractionEnabled = kind != BureauCardButtonWait;
 }
 
+// Buttons of a row (small capsules) and of the lead (glass on iOS 26, filled and grey before, like
+// the cards of messages; the main action in emerald, the others with emerald text)
+- (void)bureauStyleButton:(UIButton *)button kind:(BureauCardButton)kind style:(BureauCardStyle)style {
+    if (style == BureauCardStyleCard) {
+        [self bureauStyleButton:button kind:kind];
+        return;
+    }
+    NSString *title = nil, *symbol = nil;
+    switch (kind) {
+        case BureauCardButtonConnect:
+        case BureauCardButtonBusy:
+            title = @"Se connecter";
+            symbol = @"play.fill";
+            break;
+        case BureauCardButtonResume:
+            title = @"Reprendre";
+            symbol = @"play.fill";
+            break;
+        case BureauCardButtonWait:
+            title = @"Connexion…";
+            break;
+        case BureauCardButtonWake:
+            title = @"Réveiller";
+            symbol = @"power";
+            break;
+        case BureauCardButtonPair:
+            title = @"Appairer";
+            break;
+        case BureauCardButtonNone:
+            break;
+    }
+    BOOL hero = style == BureauCardStyleHero;
+    BOOL primary = [symbol isEqualToString:@"play.fill"];
+    BOOL tinted = primary || kind == BureauCardButtonWait;
+    UIButtonConfiguration *c = nil;
+    if (hero) {
+        if (@available(iOS 26.0, *)) {
+            c = primary ? [UIButtonConfiguration prominentGlassButtonConfiguration] : [UIButtonConfiguration glassButtonConfiguration];
+        }
+    }
+    if (c == nil) {
+        c = primary ? [UIButtonConfiguration filledButtonConfiguration]
+            : (kind == BureauCardButtonWait ? [UIButtonConfiguration tintedButtonConfiguration] : [UIButtonConfiguration grayButtonConfiguration]);
+    }
+    UIColor *color = primary ? BureauOnAccent() : BureauAccent();
+    if (tinted) {
+        c.baseBackgroundColor = BureauAccent();
+    }
+    c.baseForegroundColor = color;
+    c.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    UIFont *font = hero ? [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]
+        : [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]];
+    // The font through the attributed title: glass configurations ignore titleLabel.font
+    c.attributedTitle = title != nil ? [[NSAttributedString alloc] initWithString:title attributes:@{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: color,
+    }] : nil;
+    c.image = nil;
+    if (hero && symbol != nil) {
+        c.image = [UIImage systemImageNamed:symbol];
+        c.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleSubheadline scale:UIImageSymbolScaleSmall];
+        c.imagePadding = 8;
+    }
+    c.contentInsets = hero ? NSDirectionalEdgeInsetsMake(14, 20, 14, 20) : NSDirectionalEdgeInsetsMake(7, 14, 7, 14);
+    c.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    button.configuration = c;
+    button.tintColor = tinted ? BureauAccent() : nil;
+    button.enabled = kind != BureauCardButtonBusy;
+    // "Connexion…" is a state: only the ✕ next to it acts
+    button.userInteractionEnabled = kind != BureauCardButtonWait;
+}
+
+// ⋯ and ✕: round glass buttons beside the lead's button; in a row, a plain ⋯ and a small capsule
+- (void)bureauStyleSmallButtons:(BureauPCCardCell *)cell {
+    BureauCardStyle style = cell.bureauStyle;
+    if (style == BureauCardStyleCard) {
+        return;
+    }
+    UIButtonConfiguration *more = nil, *cancel = nil;
+    if (style == BureauCardStyleHero) {
+        if (@available(iOS 26.0, *)) {
+            more = [UIButtonConfiguration glassButtonConfiguration];
+            cancel = [UIButtonConfiguration glassButtonConfiguration];
+        }
+        if (more == nil) {
+            more = [UIButtonConfiguration grayButtonConfiguration];
+            cancel = [UIButtonConfiguration grayButtonConfiguration];
+        }
+        more.image = [UIImage systemImageNamed:@"ellipsis" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold]];
+        more.baseForegroundColor = UIColor.labelColor;
+        cancel.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    } else {
+        more = [UIButtonConfiguration plainButtonConfiguration];
+        more.image = [UIImage systemImageNamed:@"ellipsis" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold]];
+        more.baseForegroundColor = UIColor.secondaryLabelColor;
+        cancel = [UIButtonConfiguration grayButtonConfiguration];
+    }
+    more.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    more.contentInsets = NSDirectionalEdgeInsetsZero;
+    cancel.image = [UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:(style == BureauCardStyleHero ? 15 : 13) weight:UIImageSymbolWeightBold]];
+    cancel.baseForegroundColor = UIColor.labelColor;
+    cancel.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    cancel.contentInsets = NSDirectionalEdgeInsetsZero;
+    cell.bureauMore.configuration = more;
+    cell.bureauCancel.configuration = cancel;
+}
+
+// The lead's light follows its fire: open when it burns (partout), low behind a wall or while the PC
+// is looked for, out with an ember. It opens with the halo (0.45 s), lowers in 0.3 s, goes out in
+// 0.45 s. "Réduire les animations": it simply changes.
+- (void)bureauSetGlowOf:(BureauPCCardCell *)cell model:(BureauCardModel *)m animated:(BOOL)animated {
+    CAGradientLayer *glow = cell.bureauGlow;
+    if (glow == nil) {
+        return;
+    }
+    float target = 0;
+    if (m.flame == BureauFlameOnline || m.flame == BureauFlameSession) {
+        target = BureauReachIsWalled(m.reach) ? 0.45f : 1;
+    } else if (m.flame == BureauFlameSearching) {
+        target = 0.35f;
+    }
+    if (fabsf(target - glow.opacity) < 0.01f) {
+        return;
+    }
+    float from = glow.presentationLayer != nil ? glow.presentationLayer.opacity : glow.opacity;
+    glow.opacity = target;
+    if (animated && cell.window != nil && !UIAccessibilityIsReduceMotionEnabled()) {
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @(from);
+        fade.toValue = @(target);
+        fade.duration = (target > 0 && target < from) ? BureauMotionMedium : BureauMotionStandard;
+        fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [glow addAnimation:fade forKey:@"lueur"];
+    }
+}
+
 - (void)bureauConfigureCard:(BureauPCCardCell *)cell model:(BureauCardModel *)m animated:(BOOL)animated {
     BOOL sameRow = [cell.bureauKey isEqualToString:m.key];
     cell.bureauKey = m.key;
@@ -6902,8 +7682,19 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         [hearth setState:m.flame animated:(sameRow && animated && !quiet)];
     }
     [cell.bureauWall setShown:BureauReachIsWalled(m.reach) animated:(sameRow && animated && !quiet)];
-    [self bureauStyleButton:cell.bureauMain kind:m.button];
-    cell.bureauButtons.hidden = m.button == BureauCardButtonNone;
+    BureauCardStyle style = cell.bureauStyle;
+    [self bureauStyleButton:cell.bureauMain kind:m.button style:style];
+    [self bureauStyleSmallButtons:cell];
+    if (style == BureauCardStyleHero) {
+        // The lead keeps its ⋯ even without a button (off, nothing to wake it); while waiting, the
+        // ✕ takes its place
+        cell.bureauButtons.hidden = NO;
+        cell.bureauMain.hidden = m.button == BureauCardButtonNone;
+        cell.bureauMore.hidden = m.button == BureauCardButtonWait;
+        [self bureauSetGlowOf:cell model:m animated:(sameRow && animated && !quiet)];
+    } else {
+        cell.bureauButtons.hidden = m.button == BureauCardButtonNone;
+    }
     cell.bureauCancel.hidden = m.button != BureauCardButtonWait;
     cell.bureauMore.accessibilityLabel = [NSString stringWithFormat:@"Options de %@", m.name];
     NSString *reach = [self bureauReachText:m.reach];
@@ -6930,12 +7721,15 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     };
 }
 
-// Visible card of a PC, if any
+// Visible card of a PC, if any: the lead (at the top, or beside the list in landscape) or its row
 - (BureauPCCardCell *)bureauCardForKey:(NSString *)key {
     if (key == nil || _bureauDataSource == nil) {
         return nil;
     }
-    NSIndexPath *path = [_bureauDataSource indexPathForItemIdentifier:key];
+    if (_bureauHeroSide != nil && !_bureauHeroSide.hidden && [_bureauHeroSide.bureauKey isEqualToString:key]) {
+        return _bureauHeroSide;
+    }
+    NSIndexPath *path = [_bureauDataSource indexPathForItemIdentifier:[BureauHeroPrefix stringByAppendingString:key]] ?: [_bureauDataSource indexPathForItemIdentifier:key];
     if (path == nil) {
         return nil;
     }
@@ -6975,6 +7769,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 #pragma mark Moonlight Bureau: what the buttons of a card do
 
 - (void)bureauCardMain:(NSString *)key {
+    _bureauTouchedAt = CACurrentMediaTime();
     BureauCardModel *m = _bureauModels[key];
     TemporaryHost *host = m.host;
     if (host == nil) {
@@ -7103,6 +7898,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 #pragma mark Moonlight Bureau: the ⋯ panel of a PC
 
 - (void)bureauShowPanelForKey:(NSString *)key {
+    _bureauTouchedAt = CACurrentMediaTime();
     BureauCardModel *m = _bureauModels[key];
     TemporaryHost *host = m.host;
     if (host == nil || self.presentedViewController != nil) {
@@ -7149,7 +7945,26 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     if (session.count > 0) {
         [sections addObject:session];
     }
-    [sections addObject:@[
+    NSMutableArray *general = [NSMutableArray array];
+    if (paired) {
+        // Garder en tête (0.11.0-alpha): this PC stays in the lead of "Mes PC" (a session open on
+        // another PC still goes first); off, the lead follows the last used PC
+        [general addObject:@{@"t": @"Garder en tête", @"i": @"pin",
+                             @"on": BureauCopy(^BOOL {
+                                 return [[[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauPinned"] isEqualToString:key];
+                             }),
+                             @"set": BureauCopy(^(BOOL on) {
+                                 NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+                                 if (on) {
+                                     [defaults setObject:key forKey:@"MoonlightBureauPinned"];
+                                 } else if ([[defaults stringForKey:@"MoonlightBureauPinned"] isEqualToString:key]) {
+                                     [defaults removeObjectForKey:@"MoonlightBureauPinned"];
+                                 }
+                                 BureauDiagEvent(@"pin", @{@"pc": host.name ?: @"", @"on": @(on)});
+                                 [weakSelf bureauReloadList];
+                             })}];
+    }
+    [sections addObject:[general arrayByAddingObjectsFromArray:@[
         @{@"t": @"Renommer…", @"i": @"pencil", @"run": BureauCopy(^(BureauPanelPage *page) {
             dismissThen(page, ^{
                 [weakSelf bureauRenameHost:host];
@@ -7179,7 +7994,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
             ]];
             [page.navigationController pushViewController:help animated:YES];
         })},
-    ]];
+    ]]];
     [sections addObject:@[@{@"t": @"Retirer ce PC…", @"i": @"trash", @"red": @YES, @"run": BureauCopy(^(BureauPanelPage *page) {
         dismissThen(page, ^{
             [weakSelf bureauConfirmRemoveHost:host];
@@ -7343,6 +8158,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     }
     TemporaryHost *host = m.host;
     __weak typeof(self) weakSelf = self;
+    if (!automatic) {
+        _bureauTouchedAt = CACurrentMediaTime();
+    }
     NSString *title = @"Seulement sur le même réseau";
     NSString *detail = nil, *action = nil;
     void (^handler)(void) = nil;
@@ -7383,6 +8201,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
             return;
     }
     BureauTipView *tip = [[BureauTipView alloc] initWithTitle:title detail:detail action:action handler:handler];
+    tip.bureauAbove = cell.bureauStyle == BureauCardStyleHero;
     UICollectionView *cv = self.collectionView;
     CGRect visible = UIEdgeInsetsInsetRect(cv.bounds, cv.adjustedContentInset);
     [tip showPointingAt:cell.bureauHearthBox inView:cv visible:visible];
@@ -7443,12 +8262,17 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     if (_bureauTipScheduled || [[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauWallTipShown"]) {
         return;
     }
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    if (_bureauHeroSide != nil && !_bureauHeroSide.hidden && _bureauHeroSide.bureauKey != nil) {
+        [keys addObject:_bureauHeroSide.bureauKey];
+    }
     for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
-        if (![cell isKindOfClass:[BureauPCCardCell class]]) {
-            continue;
+        if ([cell isKindOfClass:[BureauPCCardCell class]] && ((BureauPCCardCell *)cell).bureauKey != nil) {
+            [keys addObject:((BureauPCCardCell *)cell).bureauKey];
         }
-        NSString *key = ((BureauPCCardCell *)cell).bureauKey;
-        if (key == nil || !BureauReachIsWalled(_bureauModels[key].reach)) {
+    }
+    for (NSString *key in keys) {
+        if (!BureauReachIsWalled(_bureauModels[key].reach)) {
             continue;
         }
         _bureauTipScheduled = YES;
@@ -8191,6 +9015,8 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         [self.collectionView.collectionViewLayout invalidateLayout];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        // The lead moves to the left in landscape, back to the top in portrait
+        [self bureauReloadList];
         [self.collectionView layoutIfNeeded];
         [self bureauCheckTiles];
     }];
@@ -8250,12 +9076,12 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     navBar.backgroundColor = nil;
     [navBar setBackgroundImage:nil forBarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
     [navBar setShadowImage:nil];
-    self.revealViewController.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.revealViewController.view.backgroundColor = BureauPageGround();
     self.revealViewController.rearViewController.view.hidden = YES;
     navBar.tintColor = nil;
     navBar.barStyle = UIBarStyleDefault;
     navBar.translucent = YES;
-    self.navigationController.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.navigationController.view.backgroundColor = BureauPageGround();
     [self bureauReloadList];
 #endif
 
