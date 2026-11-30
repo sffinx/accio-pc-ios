@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.6.0-alpha
+
+- Animations harmonisées : plus aucun rebond, un message d'erreur attend la fin de l'animation qui l'annonce, une fenêtre d'attente ne clignote plus.
+- Messages d'erreur réécrits : ce qui s'est passé, puis quoi faire, en français partout (appairage, ajout d'un PC, connexion).
+- Presse-papiers de l'iPhone vide : un message bref plutôt qu'une fenêtre.
+
 ## 0.5.2-alpha
 
 - Réglages : section « Mode Jeu » (iOS 18 et plus). iOS le gère seul ; la ligne dit quand le garder (jouer à la manette, AirPods) et où l'éteindre pour le bureau seul.

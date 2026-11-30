@@ -13,10 +13,27 @@
 
 #pragma mark Motion
 
-// A state that changes (text, icon, small control)
+// Four durations for the interface (0.6.0-alpha, "Charte des animations et des erreurs.md"); the
+// fire keeps its own rhythms. What leaves is never slower than what came.
+// The finger lands: the reaction is immediate
+static const NSTimeInterval BureauMotionPress = 0.08;
+// A state that changes (text, icon, small control); a small element that leaves
 static const NSTimeInterval BureauMotionQuick = 0.2;
-// A panel or a screen that comes or goes
+// Something that appears over the rest: bubble, message, working box, veil, cover
+static const NSTimeInterval BureauMotionMedium = 0.3;
+// A panel or a screen that comes or goes, a long move
 static const NSTimeInterval BureauMotionStandard = 0.45;
+// The pause between the end of one motion and the start of the next
+static const NSTimeInterval BureauMotionBreath = 0.1;
+// A failure told by the fire (red, sputters, ember: 0.62 s): what follows waits for it
+static const NSTimeInterval BureauMotionAfterFireOut = 0.75;
+// A working box, once seen, stays this long at least: it never flashes
+static const NSTimeInterval BureauMotionBusyMinimum = 0.6;
+
+// Runs `block` on the main queue after `delay` seconds
+static inline void BureauAfter(NSTimeInterval delay, void (^block)(void)) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+}
 
 // Spring without visible bounce, for anything that moves or grows
 static inline void BureauSpring(NSTimeInterval duration, void (^animations)(void), void (^completion)(BOOL finished)) {
@@ -29,7 +46,7 @@ static inline void BureauSpring(NSTimeInterval duration, void (^animations)(void
                      completion:completion];
 }
 
-// Plain fade, for what only appears or disappears
+// Plain fade, for what changes from one state to another
 static inline void BureauFade(NSTimeInterval duration, void (^animations)(void), void (^completion)(BOOL finished)) {
     [UIView animateWithDuration:duration
                           delay:0
@@ -38,9 +55,28 @@ static inline void BureauFade(NSTimeInterval duration, void (^animations)(void),
                      completion:completion];
 }
 
+// What appears: it slows down as it arrives
+static inline void BureauFadeIn(NSTimeInterval duration, void (^animations)(void), void (^completion)(BOOL finished)) {
+    [UIView animateWithDuration:duration
+                          delay:0
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:animations
+                     completion:completion];
+}
+
+// What leaves: it speeds up as it goes
+static inline void BureauFadeOut(NSTimeInterval duration, void (^animations)(void), void (^completion)(BOOL finished)) {
+    [UIView animateWithDuration:duration
+                          delay:0
+                        options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:animations
+                     completion:completion];
+}
+
 #pragma mark Haptics
 
 typedef NS_ENUM(NSInteger, BureauHapticKind) {
+    BureauHapticNone = -1,  // a message that needs none (an answer to a question, an information)
     BureauHapticKey,        // a key or shortcut sent to the PC: barely there, like the iOS keyboard
     BureauHapticTap,        // a touch that starts something: opening a PC, a drag that lifts
     BureauHapticLand,       // something arrives: the PC picture after the connection
@@ -63,6 +99,8 @@ static inline void BureauHaptic(BureauHapticKind kind) {
     static UISelectionFeedbackGenerator *selection;
     static UINotificationFeedbackGenerator *notification;
     switch (kind) {
+        case BureauHapticNone:
+            break;
         case BureauHapticKey:
         case BureauHapticTap:
             if (light == nil) {
@@ -93,6 +131,29 @@ static inline void BureauHaptic(BureauHapticKind kind) {
                                                 : kind == BureauHapticWarning ? UINotificationFeedbackTypeWarning
                                                 : UINotificationFeedbackTypeError)];
             break;
+    }
+}
+
+// A message (alert) once what announces it is over: after `after` seconds and a breath (at once
+// when 0), on top of what is shown then; its haptic plays as it appears. Dropped if `from` has
+// left the screen meanwhile.
+static inline void BureauPresentMessage(UIViewController *from, UIViewController *message, NSTimeInterval after, BureauHapticKind haptic) {
+    __weak UIViewController *weakFrom = from;
+    void (^show)(void) = ^{
+        UIViewController *host = weakFrom;
+        if (host == nil || host.view.window == nil) {
+            return;
+        }
+        while (host.presentedViewController != nil && !host.presentedViewController.isBeingDismissed) {
+            host = host.presentedViewController;
+        }
+        BureauHaptic(haptic);
+        [host presentViewController:message animated:YES completion:nil];
+    };
+    if (after <= 0) {
+        show();
+    } else {
+        BureauAfter(after + BureauMotionBreath, show);
     }
 }
 

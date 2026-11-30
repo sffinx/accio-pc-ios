@@ -72,12 +72,7 @@ NSString *const deviceName = @"roth";
 #endif
 
 + (void) addHelpOptionToDialog:(UIAlertController*)dialog {
-#if !TARGET_OS_TV
-    // tvOS doesn't have a browser
-    [dialog addAction:[UIAlertAction actionWithTitle:@"Aide (anglais)" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-        [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting"];
-    }]];
-#endif
+    // Accio PC (0.6.0-alpha): no button to Moonlight's English wiki; each message says what to do
 }
 
 + (BOOL) parseAddressPortString:(NSString*)addressPort address:(NSRange*)address port:(NSRange*)port {

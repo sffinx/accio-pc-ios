@@ -14,6 +14,7 @@
 #import "ServerInfoResponse.h"
 
 #include <dispatch/dispatch.h>
+#include <errno.h>
 
 @implementation PairManager {
     HttpManager* _httpManager;
@@ -64,8 +65,17 @@
     }
     
     if (![resp isStatusOk]) {
-        // Use the response error if the request failed
-        errorMsg = resp.statusMessage;
+        // Accio PC: the request failed. The PC's own text is English (and iOS's says little): the
+        // stage's text, or "no answer", then the code, merged with "(étape N)" when there is one.
+        if (resp.statusCode < 0 || resp.statusCode == EHOSTDOWN) {
+            errorMsg = @"Le PC ne répond pas. Vérifie qu'il est allumé et que Sunshine tourne.";
+        }
+        NSString *code = [NSString stringWithFormat:@"code %ld", (long)resp.statusCode];
+        if ([errorMsg hasSuffix:@")"]) {
+            errorMsg = [NSString stringWithFormat:@"%@, %@)", [errorMsg substringToIndex:errorMsg.length - 1], code];
+        } else {
+            errorMsg = [NSString stringWithFormat:@"%@ (%@)", errorMsg, code];
+        }
     }
     
     [_callback pairFailed:errorMsg];
@@ -98,24 +108,24 @@
     if (![self verifyResponseStatus:pairResp]) {
         // GFE does not allow pairing while a server is busy, but Sunshine does. We give it a try and display the busy error if it fails.
         if ([state hasSuffix:@"_SERVER_BUSY"]) {
-            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"You cannot pair while a previous session is still running on the host PC. Quit any running games or reboot the host PC, then try pairing again."];
+            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Une session est ouverte sur le PC. Ferme-la, puis recommence."];
         }
         else {
-            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Pairing was declined by the target."];
+            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Le PC a refusé l'appairage."];
         }
         return;
     }
     
     NSString* plainCert = [pairResp getStringTag:@"plaincert"];
     if ([plainCert length] == 0) {
-        [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Another pairing attempt is already in progress."];
+        [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Un autre appairage est en cours sur le PC. Termine-le, puis recommence."];
         return;
     }
     
     // Pin the cert for TLS usage on this host
     NSData* derCertBytes = [CryptoManager pemToDer:[Utils hexToBytes:plainCert]];
     if (!derCertBytes.length) {
-        [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Certificat du PC invalide."];
+        [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Le PC n'a pas pu prouver son identité. Recommence l'appairage."];
         return;
     }
     [_httpManager setServerCert:derCertBytes];
@@ -140,13 +150,13 @@
     HttpResponse* challengeResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:challengeResp withUrlRequest:[_httpManager newChallengeRequest:encryptedChallenge]]];
     if (![self verifyResponseStatus:challengeResp]) {
-        [self finishPairing:bgId forResponse:challengeResp withFallbackError:@"Pairing stage #2 failed"];
+        [self finishPairing:bgId forResponse:challengeResp withFallbackError:@"L'appairage s'est interrompu. Recommence. (étape 2)"];
         return;
     }
     
     NSData* encServerChallengeResp = [Utils hexToBytes:[challengeResp getStringTag:@"challengeresponse"]];
     if (encServerChallengeResp.length != 48) {
-        [self finishPairing:bgId forResponse:challengeResp withFallbackError:@"Réponse d’appairage invalide."];
+        [self finishPairing:bgId forResponse:challengeResp withFallbackError:@"L'appairage s'est interrompu. Recommence. (étape 2)"];
         return;
     }
     NSData* decServerChallengeResp = [cryptoMan aesDecrypt:encServerChallengeResp withKey:aesKey];
@@ -173,20 +183,20 @@
     HttpResponse* secretResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:secretResp withUrlRequest:[_httpManager newChallengeRespRequest:challengeRespEncrypted]]];
     if (![self verifyResponseStatus:secretResp]) {
-        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Pairing stage #3 failed"];
+        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"L'appairage s'est interrompu. Recommence. (étape 3)"];
         return;
     }
     
     NSData* serverSecretResp = [Utils hexToBytes:[secretResp getStringTag:@"pairingsecret"]];
     if (serverSecretResp.length <= 16) {
-        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Signature du PC incomplète."];
+        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"L'appairage s'est interrompu. Recommence. (étape 3)"];
         return;
     }
     NSData* serverSecret = [serverSecretResp subdataWithRange:NSMakeRange(0, 16)];
     NSData* serverSignature = [serverSecretResp subdataWithRange:NSMakeRange(16, serverSecretResp.length - 16)];
     
     if (![cryptoMan verifySignature:serverSecret withSignature:serverSignature andCert:[Utils hexToBytes:plainCert]]) {
-        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Server certificate invalid"];
+        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Le PC n'a pas pu prouver son identité. Recommence l'appairage."];
         return;
     }
     
@@ -199,7 +209,7 @@
         serverChallengeRespHash = [cryptoMan SHA1HashData: serverChallengeRespHashInput];
     }
     if (![serverChallengeRespHash isEqual:serverResponse]) {
-        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Incorrect PIN"];
+        [self finishPairing:bgId forResponse:secretResp withFallbackError:@"Code incorrect. Recommence et saisis le nouveau code dans Sunshine."];
         return;
     }
     
@@ -207,14 +217,14 @@
     HttpResponse* clientSecretResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:clientSecretResp withUrlRequest:[_httpManager newClientSecretRespRequest:[Utils bytesToHex:clientPairingSecret]]]];
     if (![self verifyResponseStatus:clientSecretResp]) {
-        [self finishPairing:bgId forResponse:clientSecretResp withFallbackError:@"Pairing stage #4 failed"];
+        [self finishPairing:bgId forResponse:clientSecretResp withFallbackError:@"L'appairage s'est interrompu. Recommence. (étape 4)"];
         return;
     }
     
     HttpResponse* clientPairChallengeResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:clientPairChallengeResp withUrlRequest:[_httpManager newPairChallenge]]];
     if (![self verifyResponseStatus:clientPairChallengeResp]) {
-        [self finishPairing:bgId forResponse:clientPairChallengeResp withFallbackError:@"Pairing stage #5 failed"];
+        [self finishPairing:bgId forResponse:clientPairChallengeResp withFallbackError:@"L'appairage s'est interrompu. Recommence. (étape 5)"];
         return;
     }
     

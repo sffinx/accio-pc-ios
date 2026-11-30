@@ -197,12 +197,12 @@
         }
         
         if (![self addHostToDiscovery:host]) {
-            callback(nil, @"Host information updated");
+            callback(nil, @"PC déjà dans la liste");
         } else {
             callback(host, nil);
         }
     } else if (!prohibitedAddress) {
-        callback(nil, @"Could not connect to host.\n\nIf you're hosting using GeForce Experience, make sure you've enabled the toggle on the SHIELD tab.\n\nIf you're hosting using Sunshine, ensure it is running properly. If you're using a non-default port, you will need to include that here.");
+        callback(nil, @"Aucun PC ne répond à cette adresse. Vérifie l'adresse, et que Sunshine tourne sur le PC.");
     } else {
         callback(nil, prohibitedAddressMessage);
     }

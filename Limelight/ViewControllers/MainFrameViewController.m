@@ -638,7 +638,7 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
     if (duration == 0 || UIAccessibilityIsReduceMotionEnabled() || CGRectIsNull(hearth) || hearth.size.width < 1) {
         // Reduce Motion: the session simply fades in
         toView.alpha = 0;
-        [UIView animateWithDuration:(duration > 0 ? 0.3 : 0) animations:^{
+        [UIView animateWithDuration:(duration > 0 ? BureauMotionMedium : 0) animations:^{
             toView.alpha = 1;
         } completion:^(BOOL finished) {
             finish();
@@ -759,7 +759,7 @@ static CGFloat BureauTileCorner(CGFloat width, CGFloat height) {
     }
     if (picture == nil) {
         // Reduce Motion: the session simply fades out
-        [UIView animateWithDuration:(duration > 0 ? 0.3 : 0) animations:^{
+        [UIView animateWithDuration:(duration > 0 ? BureauMotionMedium : 0) animations:^{
             fromView.alpha = 0;
         } completion:^(BOOL finished) {
             BOOL done = ![context transitionWasCancelled];
@@ -1715,7 +1715,7 @@ static UIColor *BureauTipColor(void) {
     [host addSubview:self];
     self.alpha = 0;
     self.transform = CGAffineTransformMakeScale(0.9, 0.9);
-    BureauSpring(0.3, ^{
+    BureauSpring(BureauMotionMedium, ^{
         self.alpha = 1;
         self.transform = CGAffineTransformIdentity;
     }, nil);
@@ -1740,7 +1740,7 @@ static UIColor *BureauTipColor(void) {
     _closing = YES;
     void (^onClose)(void) = self.onClose;
     self.onClose = nil;
-    BureauFade(0.15, ^{
+    BureauFadeOut(BureauMotionQuick, ^{
         self.alpha = 0;
         self.transform = CGAffineTransformMakeScale(0.95, 0.95);
     }, ^(BOOL finished) {
@@ -2286,7 +2286,6 @@ static NSMutableSet* hostList;
     UIAlertController* failedDialog = [UIAlertController alertControllerWithTitle:@"Appairage échoué"
                                                                           message:message
                                                                    preferredStyle:UIAlertControllerStyleAlert];
-    [Utils addHelpOptionToDialog:failedDialog];
     [failedDialog addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     
     [_discMan startDiscovery];
@@ -2410,10 +2409,9 @@ static NSMutableSet* hostList;
                     return;
                 }
                 
-                UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Connexion interrompue"
-                                                                                      message:appListResp.statusMessage
+                UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Applis du PC indisponibles"
+                                                                                      message:@"Le PC n'a pas envoyé ses applis. Réessaie ; sinon, redémarre Sunshine sur le PC."
                                                                                preferredStyle:UIAlertControllerStyleAlert];
-                [Utils addHelpOptionToDialog:applistAlert];
                 [applistAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                 [self hideLoadingFrame: ^{
                     [self showHostSelectionView];
@@ -2566,11 +2564,13 @@ static NSMutableSet* hostList;
 }
 
 - (void)displayDnsFailedDialog {
-    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Erreur réseau"
-                                                                   message:@"Adresse du PC introuvable."
+    UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Adresse introuvable"
+                                                                   message:@"Aucun appareil ne répond à ce nom. Vérifie l'adresse du PC."
                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [Utils addHelpOptionToDialog:alert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+#if !TARGET_OS_TV
+    BureauHaptic(BureauHapticError);
+#endif
     [[self activeViewController] presentViewController:alert animated:YES completion:nil];
 }
 
@@ -2664,9 +2664,8 @@ static NSMutableSet* hostList;
                     }
                     
                     UIAlertController* applistAlert = [UIAlertController alertControllerWithTitle:@"Connexion impossible"
-                                                                            message:serverInfoResp.statusMessage
+                                                                            message:@"Le PC ne répond pas. Vérifie qu'il est allumé et que Sunshine tourne."
                                                                                    preferredStyle:UIAlertControllerStyleAlert];
-                    [Utils addHelpOptionToDialog:applistAlert];
                     [applistAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                     
                     // Only display an alert if this was the result of a real
@@ -2750,15 +2749,16 @@ static NSMutableSet* hostList;
     UIAlertController* longClickAlert = [UIAlertController alertControllerWithTitle:host.name message:message preferredStyle:UIAlertControllerStyleActionSheet];
     if (host.state != StateOnline) {
         [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Réveiller le PC" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
-            UIAlertController* wolAlert = [UIAlertController alertControllerWithTitle:@"Wake-On-LAN" message:@"" preferredStyle:UIAlertControllerStyleAlert];
+            UIAlertController* wolAlert = [UIAlertController alertControllerWithTitle:@"Réveil envoyé" message:@"" preferredStyle:UIAlertControllerStyleAlert];
             [wolAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
             if (host.mac == nil || [host.mac isEqualToString:@"00:00:00:00:00:00"]) {
-                wolAlert.message = @"Host MAC unknown, unable to send WOL Packet";
+                wolAlert.title = @"Réveil impossible";
+                wolAlert.message = @"L'adresse matérielle du PC est inconnue.";
             } else {
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                     [WakeOnLanManager wakeHost:host];
                 });
-                wolAlert.message = @"Successfully sent wake-up request. It may take a few moments for the PC to wake. If it never wakes up, ensure it's properly configured for Wake-on-LAN.";
+                wolAlert.message = @"Le PC peut mettre quelques secondes à s'allumer.";
             }
             [[self activeViewController] presentViewController:wolAlert animated:YES completion:nil];
         }]];
@@ -2794,20 +2794,24 @@ static NSMutableSet* hostList;
                 dispatch_sync(dispatch_get_main_queue(), ^{
                     [self hideLoadingFrame:^{
                         NSString* message;
-                        
+                        NSString* title;
+
                         if (portTestResult == 0) {
+                            title = @"Réseau compatible";
                             message = @"Ce réseau ne bloque pas la connexion au PC.";
                         }
                         else if (portTestResult == ML_TEST_RESULT_INCONCLUSIVE) {
-                            message = @"Test impossible : les serveurs de test ne répondent pas. Vérifier la connexion Internet.";
+                            title = @"Test impossible";
+                            message = @"Les serveurs de test ne répondent pas. Vérifie la connexion Internet.";
                         }
                         else {
                             char blockedPorts[512];
                             LiStringifyPortFlags(portTestResult, "\n", blockedPorts, sizeof(blockedPorts));
-                            message = [NSString stringWithFormat:@"Ce réseau bloque la connexion directe au PC. Tailscale passe quand même.\n\nPorts bloqués :\n%s", blockedPorts];
+                            title = @"Ports bloqués sur ce réseau";
+                            message = [NSString stringWithFormat:@"La connexion directe peut échouer ici ; l'accès partout passe quand même.\n\nPorts bloqués :\n%s", blockedPorts];
                         }
-                        
-                        UIAlertController* netTestAlert = [UIAlertController alertControllerWithTitle:@"Test réseau terminé" message:message preferredStyle:UIAlertControllerStyleAlert];
+
+                        UIAlertController* netTestAlert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
                         [netTestAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                         [[self activeViewController] presentViewController:netTestAlert animated:YES completion:nil];
                     }];
@@ -2865,15 +2869,30 @@ static NSMutableSet* hostList;
                     } else {
                         unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443,
                                                                                 ML_PORT_FLAG_TCP_47984 | ML_PORT_FLAG_TCP_47989);
-                        if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
+                        // Already in the list: said with the mark, not as a failure
+                        if ([error isEqualToString:@"PC déjà dans la liste"]) {
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                [self hideLoadingFrame:^{
+#if !TARGET_OS_TV
+                                    BureauHaptic(BureauHapticSuccess);
+                                    [MainFrameViewController bureauShowDone:error];
+#endif
+                                }];
+                            });
+                            return;
+                        }
+                        BOOL refused = [error hasPrefix:@"Sur iOS"];
+                        if (!refused && portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
                             error = [error stringByAppendingString:@"\n\nCe réseau bloque la connexion au PC."];
                         }
-                        
-                        UIAlertController* hostNotFoundAlert = [UIAlertController alertControllerWithTitle:@"Ajouter un PC" message:error preferredStyle:UIAlertControllerStyleAlert];
-                        [Utils addHelpOptionToDialog:hostNotFoundAlert];
+
+                        UIAlertController* hostNotFoundAlert = [UIAlertController alertControllerWithTitle:(refused ? @"Adresse refusée" : @"PC introuvable") message:error preferredStyle:UIAlertControllerStyleAlert];
                         [hostNotFoundAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                         dispatch_async(dispatch_get_main_queue(), ^{
                             [self hideLoadingFrame:^{
+#if !TARGET_OS_TV
+                                BureauHaptic(BureauHapticError);
+#endif
                                 [[self activeViewController] presentViewController:hostNotFoundAlert animated:YES completion:nil];
                             }];
                         });
@@ -4007,7 +4026,9 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     ]];
     box.alpha = 0;
     box.transform = CGAffineTransformMakeScale(0.94, 0.94);
-    [UIView animateWithDuration:0.35 delay:0.25 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
+    // Shown only if the work lasts more than 0.25 s
+    [box.layer setValue:@(CACurrentMediaTime() + 0.25) forKey:@"bureauVisibleAt"];
+    [UIView animateWithDuration:BureauMotionMedium delay:0.25 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
         box.alpha = 1;
         box.transform = CGAffineTransformIdentity;
     } completion:nil];
@@ -4015,15 +4036,40 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 }
 
 + (void)bureauHideBusy:(UIView *)box {
-    if (box == nil) {
+    [self bureauHideBusy:box then:nil];
+}
+
+// Never seen: gone at once. Seen: it stays BureauMotionBusyMinimum at least, then leaves.
+// `then` runs once it has left, after a breath (a message never covers a box still leaving).
++ (void)bureauHideBusy:(UIView *)box then:(void (^)(void))then {
+    if (box == nil || box.superview == nil) {
+        if (then != nil) {
+            then();
+        }
         return;
     }
-    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
-        box.alpha = 0;
-        box.transform = CGAffineTransformMakeScale(0.96, 0.96);
-    } completion:^(BOOL finished) {
+    NSNumber *visibleAt = [box.layer valueForKey:@"bureauVisibleAt"];
+    CFTimeInterval now = CACurrentMediaTime();
+    if (visibleAt != nil && now < visibleAt.doubleValue) {
+        [box.layer removeAllAnimations];
         [box removeFromSuperview];
-    }];
+        if (then != nil) {
+            then();
+        }
+        return;
+    }
+    NSTimeInterval wait = visibleAt != nil ? MAX(0, BureauMotionBusyMinimum - (now - visibleAt.doubleValue)) : 0;
+    BureauAfter(wait, ^{
+        [UIView animateWithDuration:BureauMotionQuick delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            box.alpha = 0;
+            box.transform = CGAffineTransformMakeScale(0.96, 0.96);
+        } completion:^(BOOL finished) {
+            [box removeFromSuperview];
+            if (then != nil) {
+                BureauAfter(BureauMotionBreath, then);
+            }
+        }];
+    });
 }
 
 + (void)bureauExpectLanding {
@@ -4082,7 +4128,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     if (!still) {
         box.transform = CGAffineTransformMakeScale(0.94, 0.94);
     }
-    [UIView animateWithDuration:0.4 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
+    [UIView animateWithDuration:BureauMotionMedium delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
         box.alpha = 1;
         box.transform = CGAffineTransformIdentity;
     } completion:nil];
@@ -4174,8 +4220,8 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         BureauAfterLanding(^{
             BureauClosingHostUUID = nil;
             [BureauMainFrame bureauReleaseRowsAfter:2.5];
-            [self bureauHideBusy:busy];
             if (answered) {
+                [self bureauHideBusy:busy];
                 if (closed && uuid != nil) {
                     // The PC said so: the row shows it at once, the next search confirms it
                     @synchronized (hostList) {
@@ -4191,12 +4237,13 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
                 return;
             }
             [BureauMainFrame bureauReloadList];
-            BureauHaptic(BureauHapticError);
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC injoignable"
-                message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être restée ouverte. Elle se fermera à la prochaine connexion ou avec l'appui long sur l'icône de l'appli."
+                message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être encore ouverte. Elle se fermera à la prochaine connexion, ou avec « Déconnecter le PC » (appui long sur l'icône)."
                 preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-            [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+            [self bureauHideBusy:busy then:^{
+                BureauPresentMessage([self bureauTopViewController], alert, 0, BureauHapticError);
+            }];
         });
     }];
 }
@@ -4229,15 +4276,14 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         }
         [cover extinguish];
         BureauHaptic(BureauHapticError);
-        [cover hideAfter:0.8];
+        [cover hideAfter:BureauMotionAfterFireOut];
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"PC non déconnecté"
             message:(answered ? @"Le PC a refusé la demande : sa session est peut-être déjà fermée."
-                              : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès à distance est connecté.")
+                              : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès partout est actif.")
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
-        });
+        // The fire said it (haptic with it); the words come once it is out
+        BureauPresentMessage([self bureauTopViewController], alert, BureauMotionAfterFireOut, BureauHapticNone);
     }];
 }
 
@@ -4596,7 +4642,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     UICollectionView *cv = self.collectionView;
     BureauRefreshRing *ring = _bureauRefreshRing;
     BOOL atTop = cv.contentOffset.y <= -(cv.safeAreaInsets.top + 1);
-    BureauSpring(0.35, ^{
+    BureauSpring(BureauMotionMedium, ^{
         ring.alpha = 0;
         UIEdgeInsets insets = cv.contentInset;
         insets.top = 0;
@@ -5015,7 +5061,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     }
     if (resized && !firstTime) {
         UICollectionView *cv = self.collectionView;
-        BureauSpring(0.3, ^{
+        BureauSpring(BureauMotionMedium, ^{
             [cv.collectionViewLayout invalidateLayout];
             [cv layoutIfNeeded];
         }, nil);
@@ -5119,7 +5165,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     if (quiet && sameRow && hearth.state != m.flame && hearth.window != nil) {
         // Let go after a disconnection: the change shows without the light or the smoke of
         // something happening to this PC
-        [UIView transitionWithView:hearth duration:0.3 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
+        [UIView transitionWithView:hearth duration:BureauMotionMedium options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
             [hearth setState:m.flame animated:NO];
         } completion:nil];
     } else {
@@ -5531,7 +5577,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Retirer" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         [[self bureauCellForHost:host].bureauHearth putOut];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BureauAfter(0.45 + BureauMotionBreath, ^{
             NSString *key = BureauHostKey(host);
             BureauSetDisplayName(host, @"");
             NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
@@ -5714,25 +5760,27 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         unsigned int result = LiTestClientConnectivity(CONN_TEST_SERVER, 443, ML_PORT_FLAG_ALL);
         dispatch_async(dispatch_get_main_queue(), ^{
-            [MainFrameViewController bureauHideBusy:busy];
-            NSString *message;
-            if (result == 0) {
-                message = @"Ce réseau ne bloque pas la connexion au PC.";
-            } else if (result == ML_TEST_RESULT_INCONCLUSIVE) {
-                message = @"Test impossible : les serveurs de test ne répondent pas. Vérifie la connexion Internet.";
-            } else {
+            NSString *title = nil;
+            NSString *message = nil;
+            if (result == ML_TEST_RESULT_INCONCLUSIVE) {
+                title = @"Test impossible";
+                message = @"Les serveurs de test ne répondent pas. Vérifie la connexion Internet.";
+            } else if (result != 0) {
                 char blocked[512];
                 LiStringifyPortFlags(result, "\n", blocked, sizeof(blocked));
-                message = [NSString stringWithFormat:@"Ce réseau bloque certains ports. La connexion directe peut échouer ici ; l'accès à distance (Tailscale) contourne ce blocage.\n\nPorts bloqués :\n%s", blocked];
+                title = @"Ports bloqués sur ce réseau";
+                message = [NSString stringWithFormat:@"La connexion directe peut échouer ici ; l'accès partout passe quand même.\n\nPorts bloqués :\n%s", blocked];
             }
-            BureauHaptic(result == 0 ? BureauHapticSuccess : BureauHapticWarning);
-            if (result == 0) {
-                [MainFrameViewController bureauShowDone:@"Réseau compatible"];
-                return;
-            }
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Test du réseau" message:message preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:alert animated:YES completion:nil];
+            [MainFrameViewController bureauHideBusy:busy then:^{
+                if (result == 0) {
+                    BureauHaptic(BureauHapticSuccess);
+                    [MainFrameViewController bureauShowDone:@"Réseau compatible"];
+                    return;
+                }
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+                BureauPresentMessage(self, alert, 0, BureauHapticWarning);
+            }];
         });
     });
 }
@@ -6185,7 +6233,6 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         BOOL sent = [reply isEqualToString:@"OK"];
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            [MainFrameViewController bureauHideBusy:busy];
             BureauDiagEvent(@"report", @{@"why": reason ?: @"", @"sent": @(sent), @"issues": @(issues.count)});
             if (silent) {
                 return;
@@ -6237,7 +6284,9 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
                 [top presentViewController:share animated:YES completion:nil];
             }]];
             [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-            [[self bureauTopViewController] presentViewController:alert animated:YES completion:nil];
+            [MainFrameViewController bureauHideBusy:busy then:^{
+                BureauPresentMessage([self bureauTopViewController], alert, 0, BureauHapticNone);
+            }];
         });
     });
 }

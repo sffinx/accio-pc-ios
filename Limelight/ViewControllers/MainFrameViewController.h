@@ -59,6 +59,9 @@
 + (void)bureauExpectLanding;
 // Small confirmation with a check mark that draws itself
 + (void)bureauShowDone:(NSString *)text;
++ (UIView *)bureauShowBusy:(NSString *)text;
++ (void)bureauHideBusy:(UIView *)box;
++ (void)bureauHideBusy:(UIView *)box then:(void (^)(void))then;
 #endif
 
 @end

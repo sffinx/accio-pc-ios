@@ -1452,7 +1452,7 @@ static __weak BureauHearthCover *BureauCurrentCover;
         cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         cover.alpha = 0;
         [window addSubview:cover];
-        BureauFade(0.25, ^{
+        BureauFadeIn(BureauMotionMedium, ^{
             cover.alpha = 1;
         }, nil);
         BureauCurrentCover = cover;
@@ -1522,7 +1522,7 @@ static __weak BureauHearthCover *BureauCurrentCover;
     if (BureauCurrentCover == self) {
         BureauCurrentCover = nil;
     }
-    [UIView animateWithDuration:0.3 delay:delay options:UIViewAnimationOptionCurveEaseInOut animations:^{
+    [UIView animateWithDuration:BureauMotionMedium delay:delay options:UIViewAnimationOptionCurveEaseIn animations:^{
         self.alpha = 0;
     } completion:^(BOOL finished) {
         [self removeFromSuperview];
@@ -2393,7 +2393,7 @@ static id BureauSheetBlock(id block) {
         self->_tipLabel.hidden = YES;
 #else
         // Accio PC: the text fades, the hearth stays until the picture arrives
-        BureauFade(0.25, ^{
+        BureauFadeOut(BureauMotionQuick, ^{
             self->_stageLabel.alpha = 0;
             self->_tipLabel.alpha = 0;
             self->_bureauCancelButton.alpha = 0;
@@ -2463,29 +2463,29 @@ static id BureauSheetBlock(id block) {
                     return;
                     
                 case ML_ERROR_NO_VIDEO_TRAFFIC:
-                    title = @"Erreur de connexion";
-                    message = @"Aucune image reçue du PC.";
+                    title = @"Aucune image reçue";
+                    message = @"Le PC n'envoie pas d'image. Vérifie son pare-feu.";
                     if (portFlags != 0) {
                         char failingPorts[256];
                         LiStringifyPortFlags(portFlags, "\n", failingPorts, sizeof(failingPorts));
-                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nPorts à vérifier (pare-feu, Tailscale) :\n%s", failingPorts]];
+                        message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nPorts à vérifier sur le PC (pare-feu) :\n%s", failingPorts]];
                     }
                     break;
-                    
+
                 case ML_ERROR_NO_VIDEO_FRAME:
-                    title = @"Erreur de connexion";
-                    message = @"La connexion est trop faible. Baisser le débit dans les réglages ou changer de réseau.";
+                    title = @"Connexion trop faible";
+                    message = @"L'image n'arrive plus. Baisse la qualité dans les réglages ou change de réseau.";
                     break;
-                    
+
                 case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
                 case ML_ERROR_PROTECTED_CONTENT:
-                    title = @"Erreur de connexion";
-                    message = @"Le PC n'a pas pu démarrer la session. Fermer un contenu protégé (DRM) ouvert sur le PC, ou redémarrer le PC.";
+                    title = @"Session non démarrée";
+                    message = @"Le PC n'a pas pu ouvrir la session. Ferme une vidéo protégée ouverte sur le PC, ou redémarre-le.";
                     break;
-                    
+
                 case ML_ERROR_FRAME_CONVERSION:
-                    title = @"Erreur de connexion";
-                    message = @"Le PC n'arrive plus à encoder l'image. Essayer une autre définition ou désactiver le HDR.";
+                    title = @"Image impossible à encoder";
+                    message = @"Le PC n'arrive plus à encoder l'image. Essaie une autre définition, ou désactive le HDR sur le PC.";
                     break;
                     
                 default:
@@ -2501,7 +2501,7 @@ static id BureauSheetBlock(id block) {
                     }
                     
                     title = @"Connexion interrompue";
-                    message = [NSString stringWithFormat: @"La connexion a été coupée.\n\nCode d'erreur : %@", errorString];
+                    message = [NSString stringWithFormat:@"La connexion au PC a été coupée. (code %@)", errorString];
                     break;
                 }
             }
@@ -2519,7 +2519,6 @@ static id BureauSheetBlock(id block) {
         UIAlertController* conTermAlert = [UIAlertController alertControllerWithTitle:title
                                                                               message:message
                                                                        preferredStyle:UIAlertControllerStyleAlert];
-        [Utils addHelpOptionToDialog:conTermAlert];
         [conTermAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
@@ -2571,21 +2570,20 @@ static id BureauSheetBlock(id block) {
         self->_bureauFireOut = YES;
         [self->_bureauHearth bureauExtinguish];
         BureauHaptic(BureauHapticError);
-        NSString* message = [NSString stringWithFormat:@"Étape « %@ » en échec (code %d).", BureauStageName(stageName), errorCode];
+        NSString* message = [NSString stringWithFormat:@"La connexion au PC a échoué à l'étape « %@ ». (code %d)", BureauStageName(stageName), errorCode];
 #endif
         if (portTestFlags != 0) {
             char failingPorts[256];
             LiStringifyPortFlags(portTestFlags, "\n", failingPorts, sizeof(failingPorts));
-            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nPorts à vérifier (pare-feu, Tailscale) :\n%s", failingPorts]];
+            message = [message stringByAppendingString:[NSString stringWithFormat:@"\n\nPorts à vérifier sur le PC (pare-feu) :\n%s", failingPorts]];
         }
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            message = [message stringByAppendingString:@"\n\nLe réseau du téléphone bloque la connexion au PC : la session risque de ne pas marcher sur ce réseau."];
+            message = [message stringByAppendingString:@"\n\nLe réseau de l'iPhone bloque la connexion au PC : essaie un autre réseau ou l'accès partout."];
         }
-        
+
         UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Connexion impossible"
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
-        [Utils addHelpOptionToDialog:alert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
@@ -2612,10 +2610,9 @@ static id BureauSheetBlock(id block) {
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-        UIAlertController* alert = [UIAlertController alertControllerWithTitle:@"Erreur de connexion"
+        UIAlertController* alert = [UIAlertController alertControllerWithTitle:([message hasPrefix:@"Le PC ne répond pas"] ? @"PC injoignable" : @"Session refusée")
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
-        [Utils addHelpOptionToDialog:alert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [self returnToMainFrame];
         }]];
@@ -2764,7 +2761,7 @@ static id BureauSheetBlock(id block) {
         _stageLabel.alpha = 0;
         return;
     }
-    BureauFade(0.3, ^{
+    BureauFadeIn(BureauMotionMedium, ^{
         self->_stageLabel.alpha = 1;
         self->_tipLabel.alpha = 1;
     }, nil);
@@ -2801,7 +2798,7 @@ static id BureauSheetBlock(id block) {
         [cancel.heightAnchor constraintGreaterThanOrEqualToConstant:44],
     ]];
     _bureauCancelButton = cancel;
-    BureauFade(0.4, ^{
+    BureauFadeIn(BureauMotionMedium, ^{
         cancel.alpha = 1;
     }, nil);
 }
@@ -2817,7 +2814,7 @@ static id BureauSheetBlock(id block) {
     UIButton *cancel = _bureauCancelButton;
     _bureauCancelButton = nil;
     if (cancel != nil) {
-        BureauFade(0.2, ^{
+        BureauFadeOut(BureauMotionQuick, ^{
             cancel.alpha = 0;
         }, ^(BOOL finished) {
             [cancel removeFromSuperview];
@@ -2867,7 +2864,7 @@ static id BureauSheetBlock(id block) {
     hearth.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
                               UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
     [dim addSubview:hearth];
-    BureauFade(0.35, ^{
+    BureauFadeIn(BureauMotionMedium, ^{
         dim.alpha = 1;
     }, nil);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2877,14 +2874,8 @@ static id BureauSheetBlock(id block) {
 
 // The fire tells it first (red, then an ember), the alert comes after
 - (void)bureauPresentAfterFire:(UIViewController *)alert {
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        StreamFrameViewController *strongSelf = weakSelf;
-        if (strongSelf == nil || strongSelf.view.window == nil) {
-            return;
-        }
-        [strongSelf presentViewController:alert animated:YES completion:nil];
-    });
+    // The haptic went with the fire; the words come once it is out (0.62 s), after a breath
+    BureauPresentMessage(self, alert, BureauMotionAfterFireOut, BureauHapticNone);
 }
 
 #endif
@@ -3190,18 +3181,18 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
 
 - (void)bureauFabWake {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(bureauFabSleep) object:nil];
-    [UIView animateWithDuration:0.15 animations:^{
+    BureauFadeIn(BureauMotionQuick, ^{
         self->_bureauFab.alpha = 1;
         self->_bureauKeyRowButton.alpha = 1;
-    }];
+    }, nil);
     [self performSelector:@selector(bureauFabSleep) withObject:nil afterDelay:4];
 }
 
 - (void)bureauFabSleep {
-    [UIView animateWithDuration:0.4 animations:^{
+    BureauFade(BureauMotionMedium, ^{
         self->_bureauFab.alpha = 0.4;
         self->_bureauKeyRowButton.alpha = 0.6;
-    }];
+    }, nil);
 }
 
 // Accio PC: pressing the round button sinks it a little, it springs back
@@ -3209,13 +3200,13 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     if (UIAccessibilityIsReduceMotionEnabled()) {
         return;
     }
-    [UIView animateWithDuration:0.08 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+    [UIView animateWithDuration:BureauMotionPress delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         self->_bureauFab.transform = CGAffineTransformMakeScale(0.9, 0.9);
     } completion:^(BOOL finished) {
-        [UIView animateWithDuration:0.4 delay:0 usingSpringWithDamping:0.7 initialSpringVelocity:0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        // Back in place without bouncing
+        BureauSpring(BureauMotionMedium, ^{
             self->_bureauFab.transform = CGAffineTransformIdentity;
-        } completion:nil];
+        }, nil);
     }];
 }
 
@@ -3226,7 +3217,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     }
     _bureauWeakFire = weak;
     UIImage *glyph = BureauFlameGlyph(22, weak ? 0.62 : 1);
-    [UIView transitionWithView:_bureauFab duration:0.4 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
+    [UIView transitionWithView:_bureauFab duration:BureauMotionMedium options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction animations:^{
         UIButtonConfiguration *config = self->_bureauFab.configuration;
         if (config != nil) {
             config.image = glyph;
@@ -3335,7 +3326,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     [self.view bringSubviewToFront:_bureauZoomPill];
     UIView *pill = _bureauZoomPill;
     if (pill.alpha < 1) {
-        BureauFade(0.15, ^{
+        BureauFadeIn(BureauMotionQuick, ^{
             pill.alpha = 1;
         }, nil);
     }
@@ -3345,7 +3336,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
 
 - (void)bureauHideZoomLevel {
     UIView *pill = _bureauZoomPill;
-    BureauFade(0.3, ^{
+    BureauFadeOut(BureauMotionQuick, ^{
         pill.alpha = 0;
     }, nil);
 }
@@ -4248,10 +4239,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     _bureauDragRing.alpha = 0;
     _bureauDragRing.transform = CGAffineTransformMakeScale(1.6, 1.6);
     [self.view bringSubviewToFront:_bureauDragRing];
-    [UIView animateWithDuration:0.15 animations:^{
+    BureauSpring(BureauMotionQuick, ^{
         self->_bureauDragRing.alpha = 1;
         self->_bureauDragRing.transform = CGAffineTransformIdentity;
-    }];
+    }, nil);
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         CABasicAnimation *beat = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
         beat.fromValue = @1.0;
@@ -4259,7 +4250,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         beat.duration = 0.55;
         beat.autoreverses = YES;
         beat.repeatCount = HUGE_VALF;
-        beat.beginTime = CACurrentMediaTime() + 0.15;
+        beat.beginTime = CACurrentMediaTime() + BureauMotionQuick;
         beat.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
         [_bureauDragRing.layer addAnimation:beat forKey:@"battement"];
     }
@@ -4271,9 +4262,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         BureauHaptic(BureauHapticKey); // the button of the PC is released
     }
     [_bureauDragRing.layer removeAnimationForKey:@"battement"];
-    [UIView animateWithDuration:0.2 animations:^{
+    BureauFadeOut(BureauMotionQuick, ^{
         self->_bureauDragRing.alpha = 0;
-    }];
+    }, nil);
 }
 
 - (void)bureauPlaceDragRing {
@@ -4312,7 +4303,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     if (blur == nil) {
         return;
     }
-    BureauFade(0.25, ^{
+    BureauFadeOut(BureauMotionQuick, ^{
         blur.alpha = 0;
     }, ^(BOOL finished) {
         [blur removeFromSuperview];
@@ -4363,12 +4354,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
     // Nothing but blanks: nothing to paste
     if ([text rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet].invertedSet].location == NSNotFound) {
-        UIAlertController *empty = [UIAlertController alertControllerWithTitle:@"Rien à coller"
-                                                                        message:@"Copie d'abord un texte sur l'iPhone."
-                                                                 preferredStyle:UIAlertControllerStyleAlert];
-        [empty addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        // An information, not a question: a message at the top, like an empty clipboard on the PC
         BureauHaptic(BureauHapticWarning);
-        [self presentViewController:empty animated:YES completion:nil];
+        [self bureauShowToast:@"Le presse-papiers de l'iPhone est vide"];
         return;
     }
     // Final line breaks only (a final space is part of the text)
@@ -4445,7 +4433,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de copier.");
                 BureauHaptic(BureauHapticError);
                 UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Copie indisponible"
-                                                                               message:@"Le PC n'a pas répondu : le service de copier-coller n'y est pas lancé."
+                                                                               message:@"Le PC n'a pas répondu : son service de copier-coller n'est pas lancé."
                                                                         preferredStyle:UIAlertControllerStyleAlert];
                 [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
                 [self presentViewController:alert animated:YES completion:nil];
@@ -4499,7 +4487,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     // One message at a time: the previous one gives way
     UIView *previous = _bureauToast;
     if (previous != nil) {
-        BureauFade(0.15, ^{
+        BureauFadeOut(BureauMotionQuick, ^{
             previous.alpha = 0;
         }, ^(BOOL finished) {
             [previous removeFromSuperview];
@@ -4540,14 +4528,15 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         if (!still) {
             box.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(0.96, 0.96), CGAffineTransformMakeTranslation(0, -8));
         }
-        BureauSpring(BureauMotionStandard, ^{
+        BureauSpring(BureauMotionMedium, ^{
             box.alpha = 1;
             box.transform = CGAffineTransformIdentity;
         }, nil);
     }
     if (icon != nil && !still) {
+        // The icon opens as the message lands, without bouncing
         icon.transform = CGAffineTransformMakeScale(0.4, 0.4);
-        [UIView animateWithDuration:0.5 delay:0.15 usingSpringWithDamping:0.6 initialSpringVelocity:0 options:0 animations:^{
+        [UIView animateWithDuration:BureauMotionMedium delay:BureauMotionBreath usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
             icon.transform = CGAffineTransformIdentity;
         } completion:nil];
     }
@@ -4558,7 +4547,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         if (leaving == nil || leaving.superview == nil) {
             return;
         }
-        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState animations:^{
+        [UIView animateWithDuration:BureauMotionQuick delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState animations:^{
             leaving.alpha = 0;
             if (!still) {
                 leaving.transform = CGAffineTransformMakeTranslation(0, -6);
@@ -4759,13 +4748,13 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // Never a silent switch to key-by-key typing: it is slower and can mix letters up
 - (void)bureauOfferTypedPaste:(NSString *)text {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Collage d'un coup indisponible"
-                                                                   message:@"Le PC n'a pas répondu : le service de collage n'y est pas lancé. Le texte peut être tapé touche par touche à la place, plus lentement."
+                                                                   message:@"Le PC n'a pas répondu : son service de copier-coller n'est pas lancé. Le texte peut être tapé touche par touche, plus lentement."
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Taper le texte" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         [self bureauSendTextToPC:text];
     }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    BureauPresentMessage(self, alert, 0, BureauHapticWarning);
 }
 
 #pragma mark Composer

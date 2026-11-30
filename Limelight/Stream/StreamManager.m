@@ -18,6 +18,18 @@
 #import "IdManager.h"
 
 #include <Limelight.h>
+#include <errno.h>
+
+// Accio PC: what failed, then the PC's code (its own text is English; it stays in the log)
+static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
+    if (resp.statusCode < 0 || resp.statusCode == EHOSTDOWN) {
+        return [NSString stringWithFormat:@"Le PC ne répond pas. (code %ld)", (long)resp.statusCode];
+    }
+    if (resp.statusCode == 401) {
+        return @"Cet iPhone n'est plus appairé au PC. Appaire-le de nouveau.";
+    }
+    return [NSString stringWithFormat:@"%@ (code %ld)", what, (long)resp.statusCode];
+}
 
 @implementation StreamManager {
     StreamConfiguration* _config;
@@ -51,17 +63,18 @@
     NSString* gfeVersion = [serverInfoResp getStringTag:@"GfeVersion"];
     NSString* serverState = [serverInfoResp getStringTag:@"state"];
     if (![serverInfoResp isStatusOk]) {
-        [_callbacks launchFailed:serverInfoResp.statusMessage];
+        Log(LOG_E, @"Failed serverinfo: %ld %@", (long)serverInfoResp.statusCode, serverInfoResp.statusMessage);
+        [_callbacks launchFailed:BureauLaunchError(@"Le PC a refusé la connexion.", serverInfoResp)];
         return;
     }
     else if (pairStatus == NULL || appversion == NULL || serverState == NULL) {
-        [_callbacks launchFailed:@"Failed to connect to PC"];
+        [_callbacks launchFailed:@"Le PC ne répond pas."];
         return;
     }
     
     if (![pairStatus isEqualToString:@"1"]) {
         // Not paired
-        [_callbacks launchFailed:@"Device not paired to PC"];
+        [_callbacks launchFailed:@"Cet iPhone n'est plus appairé au PC. Appaire-le de nouveau."];
         return;
     }
     
@@ -71,7 +84,7 @@
         // We can't directly identify Pascal, but we can look for HEVC Main10 which was added in the same generation.
         NSString* codecSupport = [serverInfoResp getStringTag:@"ServerCodecModeSupport"];
         if (codecSupport == nil || !([codecSupport intValue] & 0x200)) {
-            [_callbacks launchFailed:@"Your host PC's GPU doesn't support streaming video resolutions over 4K."];
+            [_callbacks launchFailed:@"La carte graphique du PC ne diffuse pas au-delà de la 4K."];
             return;
         }
     }
@@ -116,11 +129,11 @@
     [hMan executeRequestSynchronously:[HttpRequest requestForResponse:launchResp withUrlRequest:[hMan newLaunchOrResumeRequest:@"launch" config:_config]]];
     NSString *gameSession = [launchResp getStringTag:@"gamesession"];
     if (![launchResp isStatusOk]) {
-        [_callbacks launchFailed:launchResp.statusMessage];
+        [_callbacks launchFailed:BureauLaunchError(@"Le PC n'a pas ouvert la session.", launchResp)];
         Log(LOG_E, @"Failed Launch Response: %@", launchResp.statusMessage);
         return FALSE;
     } else if (gameSession == NULL || [gameSession isEqualToString:@"0"]) {
-        [_callbacks launchFailed:@"Failed to launch app"];
+        [_callbacks launchFailed:@"Le PC n'a pas pu lancer l'appli."];
         Log(LOG_E, @"Failed to parse game session");
         return FALSE;
     }
@@ -134,11 +147,11 @@
     [hMan executeRequestSynchronously:[HttpRequest requestForResponse:resumeResp withUrlRequest:[hMan newLaunchOrResumeRequest:@"resume" config:_config]]];
     NSString* resume = [resumeResp getStringTag:@"resume"];
     if (![resumeResp isStatusOk]) {
-        [_callbacks launchFailed:resumeResp.statusMessage];
+        [_callbacks launchFailed:BureauLaunchError(@"Le PC n'a pas repris la session.", resumeResp)];
         Log(LOG_E, @"Failed Resume Response: %@", resumeResp.statusMessage);
         return FALSE;
     } else if (resume == NULL || [resume isEqualToString:@"0"]) {
-        [_callbacks launchFailed:@"Failed to resume app"];
+        [_callbacks launchFailed:@"Le PC n'a pas pu reprendre la session."];
         Log(LOG_E, @"Failed to parse resume response");
         return FALSE;
     }
