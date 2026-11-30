@@ -147,6 +147,45 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice"
     return [CAGradientLayer class];
 }
 @end
+
+// Top of the list, once it goes under the status bar (0.11.2-alpha): the ground of the page itself,
+// the size of the screen, cut at the top and fading into the list over its last 16 pt. The ground is
+// lighter around the lead, so a plain colour would show a step; a blur before, grey over the dark.
+@interface BureauTopShadeView : UIView
+@property (nonatomic, readonly) CAGradientLayer *ground;
+@end
+
+@implementation BureauTopShadeView {
+    CAGradientLayer *_fade;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.clipsToBounds = YES;
+        _ground = [CAGradientLayer layer];
+        _ground.type = kCAGradientLayerRadial;
+        [self.layer addSublayer:_ground];
+        _fade = [CAGradientLayer layer];
+        _fade.colors = @[(id)UIColor.blackColor.CGColor, (id)UIColor.clearColor.CGColor];
+        self.layer.mask = _fade;
+    }
+    return self;
+}
+
+// The ground covers the frame of the list, as its background does
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect bounds = self.bounds;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _ground.frame = CGRectMake(0, 0, bounds.size.width, MAX(self.superview.bounds.size.height, bounds.size.height));
+    _fade.frame = bounds;
+    CGFloat solid = bounds.size.height > 16 ? (bounds.size.height - 16) / bounds.size.height : 0;
+    _fade.locations = @[@(solid), @1];
+    [CATransaction commit];
+}
+@end
 #endif
 
 
@@ -156,6 +195,17 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice"
 // Blocks kept in dictionaries must live on the heap
 static id BureauCopy(id block) {
     return [block copy];
+}
+
+// Appearance of the app (0.11.2-alpha): like the iPhone (until then the only way: an iPhone in dark
+// mode never showed the light one), light or dark. The session screen keeps its own dark look.
+static NSString *const BUREAU_APPEARANCE_KEY = @"MoonlightBureauAppearance";
+
+static void BureauApplyAppearance(void) {
+    NSInteger choice = [[NSUserDefaults standardUserDefaults] integerForKey:BUREAU_APPEARANCE_KEY];
+    UIUserInterfaceStyle style = choice == 1 ? UIUserInterfaceStyleLight : (choice == 2 ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified);
+    UIWindow *window = [UIApplication sharedApplication].delegate.window;
+    window.overrideUserInterfaceStyle = style;
 }
 
 // Liquid Glass on iOS 26+, system material before
@@ -1016,6 +1066,15 @@ static NSString *BureauRemoteWord(void) {
                               @"run": BureauCopy(^{ [weakSelf bureauOpenRemotePage]; })}];
 
     _sections = @[
+        @{@"r": @[
+              @{@"t": @"Apparence", @"k": @"menu",
+                @"o": @[@[@"Comme l'iPhone", @0], @[@"Claire", @1], @[@"Sombre", @2]],
+                @"v": @([[NSUserDefaults standardUserDefaults] integerForKey:BUREAU_APPEARANCE_KEY]),
+                @"set": BureauCopy(^(NSNumber *v) {
+                    [[NSUserDefaults standardUserDefaults] setInteger:[v integerValue] forKey:BUREAU_APPEARANCE_KEY];
+                    BureauApplyAppearance();
+                })},
+          ]},
         @{@"h": @"Image",
           @"f": [NSString stringWithFormat:@"%.0f Go/h au plus à %d Mb/s.", mbps * 0.45, mbps],
           @"r": @[
@@ -3553,7 +3612,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
     line.axis = UILayoutConstraintAxisHorizontal;
     line.alignment = UIStackViewAlignmentCenter;
     line.spacing = 12;
-    [line setCustomSpacing:2 afterView:self.bureauButtons];
+    [line setCustomSpacing:6 afterView:self.bureauButtons];
     line.translatesAutoresizingMaskIntoConstraints = NO;
     [content addSubview:line];
     _separator = [[UIView alloc] init];
@@ -3567,24 +3626,28 @@ static BOOL BureauBigText(UITraitCollection *traits) {
     [NSLayoutConstraint activateConstraints:@[
         [line.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
         [line.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:14],
-        [line.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-6],
+        [line.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12],
         bottom,
         [self.bureauHearthBox.widthAnchor constraintEqualToConstant:40],
         [self.bureauHearthBox.heightAnchor constraintEqualToConstant:40],
-        [self.bureauMore.widthAnchor constraintEqualToConstant:36],
+        [self.bureauMore.widthAnchor constraintEqualToConstant:40],
         [self.bureauMore.heightAnchor constraintEqualToConstant:44],
-        [self.bureauMain.heightAnchor constraintGreaterThanOrEqualToConstant:34],
-        [self.bureauCancel.widthAnchor constraintEqualToConstant:34],
+        [self.bureauMain.heightAnchor constraintGreaterThanOrEqualToConstant:30],
+        [self.bureauCancel.widthAnchor constraintEqualToConstant:30],
         [self.bureauCancel.heightAnchor constraintEqualToAnchor:self.bureauMain.heightAnchor],
         [_separator.topAnchor constraintEqualToAnchor:content.topAnchor],
         [_separator.leadingAnchor constraintEqualToAnchor:labels.leadingAnchor],
         [_separator.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
         [_separator.heightAnchor constraintEqualToConstant:1.0 / MAX(UIScreen.mainScreen.scale, 1)],
     ]];
-    [labels setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    // The name takes the room; the button keeps the size of its word (0.11.2-alpha: the priorities
+    // were set on the stack of buttons, which has no size of its own, so the button took the room)
+    [labels setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
     [labels setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [self.bureauButtons setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [self.bureauButtons setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    for (UIView *button in @[self.bureauMain, self.bureauCancel]) {
+        [button setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [button setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    }
     [self.bureauMore setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 }
 
@@ -4075,7 +4138,7 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
     NSTimer *_bureauRefreshTimer;
     NSTimer *_bureauRemoteFastPoll;            // quicker checks until the change is confirmed
     NSLayoutConstraint *_bureauAddBottom;
-    UIVisualEffectView *_bureauTopShade;
+    BureauTopShadeView *_bureauTopShade;
     NSLayoutConstraint *_bureauTopShadeHeight;
     BureauTipView *_bureauTip;                 // bubble of a hearth, if open
     NSString *_bureauTipKey;
@@ -6362,6 +6425,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     ground.endPoint = CGPointMake(1.15, 1.0);
     cv.backgroundView = _bureauGround;
     cv.backgroundColor = BureauPageGround();
+    BureauApplyAppearance();
     _bureauHeroKey = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauHero"];
     // Pulled down even when short: that refreshes the PCs (0.5.0-alpha; before, a still screen)
     cv.alwaysBounceVertical = YES;
@@ -6726,19 +6790,24 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     _bureauSideWidth.constant = column;
 }
 
-// "Ajouter un PC" stays at the bottom (the list fades under it); a blur appears under the status
-// bar only when the list goes under it. Both are pinned to the frame of the list, not its content.
+// "Ajouter un PC" stays at the bottom (the list fades under it). At the top, when the list goes
+// under the status bar, it fades the same way into the ground of the page (0.11.2-alpha: a grey blur
+// before, which also turned into a grey veil while it faded in, over the dark of the hearth). Both
+// are pinned to the frame of the list, not its content.
 - (void)bureauSetupBars {
     UICollectionView *cv = self.collectionView;
     __weak typeof(self) weakSelfForBars = self;
-    UIVisualEffectView *shade = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial]];
+    BureauTopShadeView *shade = [[BureauTopShadeView alloc] init];
     shade.translatesAutoresizingMaskIntoConstraints = NO;
     shade.userInteractionEnabled = NO;
     shade.alpha = 0;
     shade.layer.zPosition = 50;
+    CAGradientLayer *pageGround = (CAGradientLayer *)_bureauGround.layer;
+    shade.ground.startPoint = pageGround.startPoint;
+    shade.ground.endPoint = pageGround.endPoint;
     [cv addSubview:shade];
     _bureauTopShade = shade;
-    _bureauTopShadeHeight = [shade.heightAnchor constraintEqualToConstant:0];
+    _bureauTopShadeHeight = [shade.heightAnchor constraintEqualToConstant:16];
 
     UIView *bar = [[UIView alloc] init];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -6817,6 +6886,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         // oklch(0.23 0.012 158) #18201C in the dark, a breath lighter than the list grey in the light
         UIColor *middle = dark ? BureauSRGB(0.0941, 0.1255, 0.1098) : BureauSRGB(0.9686, 0.9725, 0.9686);
         ((CAGradientLayer *)_bureauGround.layer).colors = @[(id)middle.CGColor, (id)ground.CGColor];
+        _bureauTopShade.ground.colors = @[(id)middle.CGColor, (id)ground.CGColor];
     }
 }
 
@@ -6826,7 +6896,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         return;
     }
     _bureauAddBottom.constant = -(cv.safeAreaInsets.bottom + 4);
-    _bureauTopShadeHeight.constant = cv.safeAreaInsets.top;
+    _bureauTopShadeHeight.constant = cv.safeAreaInsets.top + 16;
     [self bureauLayoutSplit];
     // Room under the last card for the whole bar above the safe area (fade, button, which grows with
     // the text size) and the gap between two cards: in landscape the list is longer than the screen,
@@ -6888,10 +6958,12 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
         return;
     }
     CGFloat gap = -(cv.contentOffset.y + cv.safeAreaInsets.top);
-    ring.center = CGPointMake(cv.bounds.size.width / 2, -gap / 2);
+    // Only in the gap the pull opens above the title: pushed back up during a search, the list hides
+    // it (before 0.11.2-alpha it came down over the list)
+    ring.center = CGPointMake(cv.bounds.size.width / 2, -MAX(gap, 0) / 2);
     if (_bureauRefreshing) {
         if (!_bureauRefreshClosing) {
-            ring.alpha = 1;
+            ring.alpha = gap > 8 ? MIN(1, (gap - 8) / 24) : 0;
         }
         return;
     }
@@ -7606,7 +7678,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         c.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleSubheadline scale:UIImageSymbolScaleSmall];
         c.imagePadding = 8;
     }
-    c.contentInsets = hero ? NSDirectionalEdgeInsetsMake(14, 20, 14, 20) : NSDirectionalEdgeInsetsMake(7, 14, 7, 14);
+    c.contentInsets = hero ? NSDirectionalEdgeInsetsMake(14, 20, 14, 20) : NSDirectionalEdgeInsetsMake(6, 12, 6, 12);
     c.titleLineBreakMode = NSLineBreakByTruncatingTail;
     button.configuration = c;
     button.tintColor = tinted ? BureauAccent() : nil;
@@ -7698,6 +7770,12 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     if (quiet) {
         [_bureauQuietRows removeObject:m.key];
     }
+    // Found again after a search (opening the app, coming back to it, pulling to refresh): the hearth
+    // takes its state in a cross-fade, without the light and the leap of a fire catching. Before
+    // 0.11.2-alpha every PC caught fire at once when the app opened.
+    if (sameRow && hearth.state == BureauFlameSearching && m.flame != BureauFlameSearching && !m.waking) {
+        quiet = YES;
+    }
     if (sameRow && hearth.state != m.flame) {
         BureauDiagEvent(@"row", @{@"pc": m.host.name ?: @"", @"from": @(hearth.state), @"to": @(m.flame), @"quiet": @(quiet)});
     }
@@ -7720,7 +7798,8 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         cell.bureauButtons.hidden = NO;
         cell.bureauMain.hidden = m.button == BureauCardButtonNone;
         cell.bureauMore.hidden = m.button == BureauCardButtonWait;
-        [self bureauSetGlowOf:cell model:m animated:(sameRow && animated && !quiet)];
+        // The light of the lead opens softly, even when its hearth changes quietly
+        [self bureauSetGlowOf:cell model:m animated:(sameRow && animated)];
     } else {
         cell.bureauButtons.hidden = m.button == BureauCardButtonNone;
     }

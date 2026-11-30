@@ -41,8 +41,41 @@
 // answer) and fading in; it still blocks touches at once
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    self.view.backgroundColor = [BureauHearth() colorWithAlphaComponent:0.45];
+    [self bureauShowVeil:YES];
     self.view.alpha = 0;
+}
+
+- (void)bureauShowVeil:(BOOL)shown {
+    self.view.backgroundColor = shown ? [BureauHearth() colorWithAlphaComponent:0.45] : UIColor.clearColor;
+    [self.view viewWithTag:4242].alpha = shown ? 1 : 0;
+}
+
+// A message shown over the wait (the pairing code, an error) has its own dim and its own waiting
+// flame: the veil and its flame step aside, and still block the touches. They come back if the
+// wait goes on once it has left (the apps of the PC after pairing). Before 0.11.2-alpha a second
+// flame floated in the middle of the screen, above the card.
+- (void)presentViewController:(UIViewController *)viewControllerToPresent animated:(BOOL)flag completion:(void (^)(void))completion {
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+        [self bureauShowVeil:NO];
+    } completion:nil];
+    [super presentViewController:viewControllerToPresent animated:flag completion:completion];
+}
+
+- (void)dismissViewControllerAnimated:(BOOL)flag completion:(void (^)(void))completion {
+    if (self.presentedViewController == nil) {
+        [super dismissViewControllerAnimated:flag completion:completion];
+        return;
+    }
+    [super dismissViewControllerAnimated:flag completion:^{
+        if (self->presented && self.presentedViewController == nil) {
+            [UIView animateWithDuration:0.25 delay:0.3 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+                [self bureauShowVeil:YES];
+            } completion:nil];
+        }
+        if (completion) {
+            completion();
+        }
+    }];
 }
 
 - (void)viewDidAppear:(BOOL)animated {

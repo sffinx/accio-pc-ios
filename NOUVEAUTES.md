@@ -2,6 +2,14 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.11.2-alpha
+
+- Réglages › Apparence : Comme l'iPhone, Claire ou Sombre.
+- Mes PC : à l'ouverture, chaque foyer prend son état en fondu au lieu de s'embraser avec tous les autres.
+- En faisant défiler, le haut de l'écran se fond dans le fond de la page : plus de bande grise sous l'heure. La flamme de la recherche ne descend plus sur la liste.
+- Rangées : le bouton a la taille de son mot, ⋯ s'écarte du bord.
+- Appairage : plus de deuxième flamme au milieu de l'écran, au-dessus de la carte.
+
 ## 0.11.1-alpha
 
 - Mes PC : le bouton du PC en tête est dans l'axe de son foyer et de son nom, ⋯ à côté.
