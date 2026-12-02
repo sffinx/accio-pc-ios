@@ -86,14 +86,15 @@ jobs:
           BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
           # Le plus récent iOS, et trois iPhone : le plus petit (SE), un courant, le plus grand (Pro Max)
           eval "$(xcrun simctl list runtimes -j | python3 -c '
-          import json, sys
+          import json, re, sys
           rs = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
           r = sorted(rs, key=lambda r: [int(p) for p in r["version"].split(".")])[-1]
           names = [t["name"] for t in r["supportedDeviceTypes"] if t["name"].startswith("iPhone")]
           byname = {t["name"]: t["identifier"] for t in r["supportedDeviceTypes"]}
-          se = [n for n in names if "SE" in n]
-          pm = [n for n in names if n.endswith("Pro Max")]
-          plain = [n for n in names if n.split()[-1].isdigit()]
+          model = lambda n: int(re.findall(r"\d+", n)[0]) if re.findall(r"\d+", n) else 0
+          se = sorted([n for n in names if "SE" in n])
+          pm = sorted([n for n in names if n.endswith("Pro Max")], key=model)
+          plain = sorted([n for n in names if re.fullmatch(r"iPhone \d+", n)], key=model)
           pick = {"se": se[-1] if se else names[0], "courant": plain[-1] if plain else names[len(names) // 2],
                   "max": pm[-1] if pm else names[-1]}
           print("RUNTIME=%s" % r["identifier"])
@@ -127,6 +128,8 @@ jobs:
             done
             xcrun simctl ui "$UDID" appearance dark
             shoot "$UDID" "$label-dark" "-paysage" -AccioCaptureLandscape
+            # Le simulateur photographie dans le sens de l'écran : remises droites
+            for f in captures/"$label"-dark-*-paysage.png; do sips -r 270 "$f" > /dev/null; done
             if [ "$label" != "se" ]; then
               xcrun simctl ui "$UDID" content_size accessibility-extra-large
               shoot "$UDID" "$label-dark" "-grandtexte"

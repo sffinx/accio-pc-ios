@@ -1874,6 +1874,15 @@ static const CGFloat BureauGridGap = 12;
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+// The menu rows are laid out for the text size: built again when it changes
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (UIContentSizeCategoryIsAccessibilityCategory(previousTraitCollection.preferredContentSizeCategory)
+        != UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)) {
+        [self.tableView reloadData];
+    }
+}
+
 - (void)bureauOpenRemotePage {
     BureauRemoteViewController *page = [[BureauRemoteViewController alloc] init];
     [self.navigationController pushViewController:page animated:YES];
@@ -2120,6 +2129,37 @@ static const CGFloat BureauGridGap = 12;
             }];
             action.state = [option[1] isEqual:row[@"v"]] ? UIMenuElementStateOn : UIMenuElementStateOff;
             [actions addObject:action];
+        }
+        // Very large text: the value beside the title left it a letter wide (captures of 0.12.0-alpha).
+        // The value goes under the title, in the accent, and the whole row opens the menu.
+        if (UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)) {
+            NSString *current = nil;
+            for (NSArray *option in row[@"o"]) {
+                if ([option[1] isEqual:row[@"v"]]) {
+                    current = option[0];
+                }
+            }
+            content = [UIListContentConfiguration subtitleCellConfiguration];
+            content.text = row[@"t"];
+            content.secondaryText = current;
+            content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+            content.secondaryTextProperties.color = BureauAccent();
+            UIButton *whole = [UIButton buttonWithType:UIButtonTypeSystem];
+            whole.translatesAutoresizingMaskIntoConstraints = NO;
+            whole.menu = [UIMenu menuWithChildren:actions];
+            whole.showsMenuAsPrimaryAction = YES;
+            whole.accessibilityLabel = row[@"t"];
+            whole.accessibilityValue = current;
+            whole.accessibilityHint = @"Choisir une valeur";
+            cell.contentConfiguration = content;
+            [cell.contentView addSubview:whole];
+            [NSLayoutConstraint activateConstraints:@[
+                [whole.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
+                [whole.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor],
+                [whole.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
+                [whole.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor],
+            ]];
+            return cell;
         }
         UIButtonConfiguration *conf = [UIButtonConfiguration plainButtonConfiguration];
         // The pop-up arrows of iOS 16 and later; drawn by hand on iOS 15 (the property does not exist

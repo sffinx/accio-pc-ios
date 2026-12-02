@@ -1681,6 +1681,15 @@ static id BureauSheetBlock(id block) {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+// The menu rows are laid out for the text size: built again when it changes
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (UIContentSizeCategoryIsAccessibilityCategory(previousTraitCollection.preferredContentSizeCategory)
+        != UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)) {
+        [self.tableView reloadData];
+    }
+}
+
 // A switch or a choice changed: done at once (the switch already shows it), or once the sheet is
 // closed when it reconnects the session or asks something first
 - (void)bureauApply:(NSDictionary *)row value:(id)value {
@@ -1758,7 +1767,33 @@ static id BureauSheetBlock(id block) {
         }] forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
     } else if ([kind isEqualToString:@"menu"]) {
-        cell.accessoryView = [self bureauPopUpFor:row];
+        UIButton *popUp = [self bureauPopUpFor:row];
+        // Very large text: beside the value, the title was left a letter wide (0.12.0-alpha). The value
+        // goes under the title and the whole row opens the menu, as in the settings of "Mes PC".
+        if (UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)) {
+            content = [UIListContentConfiguration subtitleCellConfiguration];
+            content.text = row[@"t"];
+            content.secondaryText = popUp.configuration.title;
+            content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+            content.secondaryTextProperties.color = BureauAccentOnDark();
+            cell.contentConfiguration = content;
+            UIButton *whole = [UIButton buttonWithType:UIButtonTypeSystem];
+            whole.translatesAutoresizingMaskIntoConstraints = NO;
+            whole.menu = popUp.menu;
+            whole.showsMenuAsPrimaryAction = YES;
+            whole.accessibilityLabel = row[@"t"];
+            whole.accessibilityValue = popUp.configuration.title;
+            whole.accessibilityHint = @"Choisir une valeur";
+            [cell.contentView addSubview:whole];
+            [NSLayoutConstraint activateConstraints:@[
+                [whole.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor],
+                [whole.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor],
+                [whole.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor],
+                [whole.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor],
+            ]];
+            return cell;
+        }
+        cell.accessoryView = popUp;
     } else {
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         if ([row[@"more"] boolValue]) {
