@@ -6,7 +6,8 @@
 // then connects to 127.0.0.1. The PC is found by itself: the online computer of the account
 // that answers on a Sunshine port (a preferred name, if given, is tried first).
 //
-// Built as a C archive for iOS (go build -buildmode=c-archive), called from Objective-C.
+// Built as a C archive for iOS (go build -tags ts_omit_logtail -buildmode=c-archive), called from
+// Objective-C. The tag keeps tsnet from uploading its logs to Tailscale (sans_envoi_journaux.go).
 package main
 
 /*
@@ -45,6 +46,8 @@ var (
 	targetIP   string
 	targetName string
 	preferred  string
+	// Name of this device in Tailscale, given again at each login (a sign-out clears it)
+	hostName   string
 	account    string
 	forwarding bool
 	loggedOut  bool
@@ -62,9 +65,9 @@ var (
 	pathTx     int64
 	// The PC's private IPv4 addresses (its endpoints seen by Tailscale): the app finds it there on
 	// the same network when Tailscale is paused or off
-	pathLAN []string
-	lastError  string
-	logLines   []string
+	pathLAN   []string
+	lastError string
+	logLines  []string
 	// End of this device's login (Unix seconds; 0: no end, or not known). Tailscale asks to sign
 	// in again then (180 days by default, unless key expiry is disabled in its console).
 	keyExpiry int64
@@ -103,6 +106,7 @@ func MBTailscaleStart(dir, hostname, peer *C.char, portStart, portEnd C.int) {
 	}
 	started = true
 	preferred = C.GoString(peer)
+	hostName = C.GoString(hostname)
 	mu.Unlock()
 	go run(C.GoString(dir), C.GoString(hostname), int(portStart), int(portEnd))
 }
@@ -288,16 +292,19 @@ func setWantRunning(s *tsnet.Server, on bool) {
 
 // MBTailscaleLogin asks Tailscale for a fresh login link and returns it (empty when already
 // connected). A link is tied to its login attempt: after a failed attempt (wrong account), the
-// old link keeps showing the same error page. First a new interactive login (4 s to give a
-// new link); if the link does not change, the pending attempt is dropped (logout of a node
-// that is not logged in) and a clean one is started. Blocks up to ~12 s; call it off the main
-// thread. The caller frees the string with free().
+// old link keeps showing the same error page. Each attempt first starts the node again with its
+// full settings, like "tailscale up": a sign-out leaves Tailscale with blank settings, and the
+// node then signed in without this device's name. Then a new interactive login (4 s to give a
+// new link); if the link does not change, the pending attempt is dropped (logout of a node that
+// is not logged in) and a clean one is started. Blocks for a few seconds (up to 12 s waiting for
+// the link); call it off the main thread. The caller frees the string with free().
 //
 //export MBTailscaleLogin
 func MBTailscaleLogin() *C.char {
 	mu.Lock()
 	s := server
 	old := authURL
+	name := hostName
 	mu.Unlock()
 	if s == nil {
 		return C.CString(old)
@@ -306,6 +313,14 @@ func MBTailscaleLogin() *C.char {
 	if err != nil {
 		setError(err)
 		return C.CString(old)
+	}
+	// Already connected: starting the node again would cut the relay. Extending a login goes
+	// through MBTailscaleRenew.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	st, err := lc.StatusWithoutPeers(ctx)
+	cancel()
+	if err == nil && st.BackendState == "Running" {
+		return C.CString("")
 	}
 	wait := func(d time.Duration, differentFrom string) (string, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), d)
@@ -325,7 +340,20 @@ func MBTailscaleLogin() *C.char {
 		return "", false
 	}
 	start := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// The settings tsnet gives at launch (Hostname, WantRunning, ControlURL, RunWebClient)
+		prefs := ipn.NewPrefs()
+		prefs.Hostname = name
+		prefs.WantRunning = true
+		prefs.ControlURL = ipn.DefaultControlURL
+		prefs.RunWebClient = false
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := lc.Start(ctx, ipn.Options{UpdatePrefs: prefs})
+		cancel()
+		if err != nil {
+			setError(fmt.Errorf("connexion : %w", err))
+			return
+		}
+		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := lc.StartLoginInteractive(ctx); err != nil {
 			addLog("connexion : " + err.Error())
@@ -423,7 +451,9 @@ var relayPorts = func() []int {
 }()
 
 func run(dir string, hostname string, _ int, _ int) {
-	// No log upload to Tailscale's servers
+	// The log upload is left out at build time (tag ts_omit_logtail): tsnet ignores this variable.
+	// It still tells Tailscale's servers that this node uploads no logs, and keeps network flow
+	// logs off.
 	os.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
 	// iOS allows 256 open files by default; the relay and Tailscale need more
 	var lim syscall.Rlimit
@@ -449,7 +479,10 @@ func run(dir string, hostname string, _ int, _ int) {
 		Dir:      dir,
 		Hostname: hostname,
 		Logf:     func(string, ...any) {}, // tsnet is very talkative; our own log is enough
-		UserLogf: func(format string, args ...any) { addLog(fmt.Sprintf(format, args...)) },
+		// tsnet's messages for the user carry the login link (every 5 s while signing in) and
+		// file paths; the log goes into the diagnostic report. None is kept: the bridge logs
+		// what is useful itself.
+		UserLogf: func(string, ...any) {},
 	}
 	mu.Lock()
 	server = s

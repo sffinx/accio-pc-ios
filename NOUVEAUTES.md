@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.11.5-alpha
+
+- Accès partout : plus aucun journal envoyé à Tailscale, et plus de lien de connexion dans les diagnostics.
+- Après « Se déconnecter de Tailscale », la reconnexion garde le nom de cet iPhone dans Tailscale.
+
 ## 0.11.4-alpha
 
 - Rien de visible : le dernier avertissement du compilateur est corrigé.

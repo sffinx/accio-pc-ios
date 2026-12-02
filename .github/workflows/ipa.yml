@@ -83,6 +83,8 @@ jobs:
 
       - name: Build Tailscale bridge (libtsbridge.a, iOS arm64)
         # Tailscale (tsnet) compiled into the app: no Tailscale app, no iOS VPN.
+        # ts_omit_logtail: no log upload to Tailscale's servers (tsnet ignores TS_NO_LOGS_NO_SUPPORT);
+        # sans_envoi_journaux.go stops a build without it.
         working-directory: libs/tsbridge/src
         run: |
           set -euo pipefail
@@ -94,7 +96,8 @@ jobs:
           export CGO_CFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=15.0"
           export CGO_LDFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=15.0"
           mkdir -p ../lib/iOS
-          go build -mod=readonly -trimpath -ldflags="-s -w" -buildmode=c-archive -o ../lib/iOS/libtsbridge.a .
+          go vet -mod=readonly -tags ts_omit_logtail .
+          go build -mod=readonly -tags ts_omit_logtail -trimpath -ldflags="-s -w" -buildmode=c-archive -o ../lib/iOS/libtsbridge.a .
           ls -l ../lib/iOS
           grep tailscale.com go.mod
 
