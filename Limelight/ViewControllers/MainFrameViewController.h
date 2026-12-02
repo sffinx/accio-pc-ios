@@ -61,6 +61,8 @@
 - (NSTimeInterval)bureauTailscaleRunningFor;
 - (NSString *)bureauRelayPCName;
 - (NSUInteger)bureauPairedCount;
+// Paired PCs by name, as in "Mes PC" (settings, "Écran du PC")
++ (NSArray<TemporaryHost *> *)bureauPairedHosts;
 - (void)bureauOpenFreshTailscaleLogin;
 // "Prolonger": extends this iPhone's Tailscale login before it ends, without cutting a session
 - (void)bureauRenewTailscale;

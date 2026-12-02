@@ -1,0 +1,143 @@
+name: Captures Accio PC
+
+# Vérification visuelle avant une publication : compile l'appli pour le simulateur (Debug) et
+# photographie des pages sur plusieurs iPhone, en sombre et en clair, en paysage et en très grand
+# texte. Les pages s'ouvrent seules avec des PC d'exemple (« -AccioCapture <page> », compilé en
+# Debug seulement, jamais dans l'IPA). Lancement manuel, rien n'est publié.
+on:
+  workflow_dispatch:
+    inputs:
+      pages:
+        description: "Pages, séparées par des espaces (voir bureauCaptureIfAsked)"
+        default: "reglages reglages-1 ecran-1 ecran-salon ecran-portable ecran-grenier"
+
+permissions:
+  contents: read
+
+jobs:
+  captures:
+    name: Captures simulateur
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Simulateur iOS
+        run: |
+          set -euo pipefail
+          if ! xcrun simctl list runtimes | grep -q "^iOS "; then
+            xcodebuild -downloadPlatform iOS
+          fi
+          xcrun simctl list runtimes
+
+      - name: Pont Tailscale remplacé (simulateur)
+        # Les captures n'ont pas besoin de Tailscale : un remplaçant vide fournit les fonctions du pont
+        # (TailscaleBridge.h), dans un dossier de bibliothèques que le projet cherche déjà pour le simulateur.
+        run: |
+          set -euo pipefail
+          mkdir -p build-sim/stub
+          cat > build-sim/stub/tsbridge_stub.c <<'C'
+          #include <stdlib.h>
+          #include <string.h>
+          void MBTailscaleStart(char *dir, char *hostname, char *peer, int portStart, int portEnd) {}
+          char *MBTailscaleStatus(void) { return strdup("{}"); }
+          char *MBTailscaleLogin(void) { return strdup(""); }
+          char *MBTailscaleRenew(void) { return strdup(""); }
+          void MBTailscaleLogout(void) {}
+          void MBTailscaleSuspend(void) {}
+          void MBTailscaleResume(void) {}
+          void MBTailscaleSearch(void) {}
+          int MBTailscaleProbe(int on) { return 0; }
+          C
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          for ARCH in arm64 x86_64; do
+            xcrun --sdk iphonesimulator clang -arch "$ARCH" -isysroot "$SDK" -mios-simulator-version-min=15.0 \
+              -c build-sim/stub/tsbridge_stub.c -o "build-sim/stub/tsbridge_stub_$ARCH.o"
+          done
+          xcrun lipo -create build-sim/stub/tsbridge_stub_arm64.o build-sim/stub/tsbridge_stub_x86_64.o -output build-sim/stub/tsbridge_stub.o
+          xcrun libtool -static -o libs/opus/lib/iOS-Sim/libtsbridge.a build-sim/stub/tsbridge_stub.o
+
+      - name: Build Debug (simulateur)
+        run: |
+          set -o pipefail
+          xcodebuild -project Moonlight.xcodeproj -scheme Moonlight -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO 'OTHER_LDFLAGS=$(inherited) -ltsbridge' \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build-sim.log | tail -60
+          echo "Avertissements du compilateur :"
+          grep -E "\.(m|mm|h|c|swift):[0-9]+:[0-9]+: warning:" build-sim.log | sed -E 's#^.*/moonlight-ios-bureau/##' | sort -u || true
+
+      - name: Captures
+        env:
+          PAGES: ${{ inputs.pages }}
+        run: |
+          set -euo pipefail
+          APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP"
+          BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+          # Le plus récent iOS, et trois iPhone : le plus petit (SE), un courant, le plus grand (Pro Max)
+          eval "$(xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          rs = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
+          r = sorted(rs, key=lambda r: [int(p) for p in r["version"].split(".")])[-1]
+          names = [t["name"] for t in r["supportedDeviceTypes"] if t["name"].startswith("iPhone")]
+          byname = {t["name"]: t["identifier"] for t in r["supportedDeviceTypes"]}
+          se = [n for n in names if "SE" in n]
+          pm = [n for n in names if n.endswith("Pro Max")]
+          plain = [n for n in names if n.split()[-1].isdigit()]
+          pick = {"se": se[-1] if se else names[0], "courant": plain[-1] if plain else names[len(names) // 2],
+                  "max": pm[-1] if pm else names[-1]}
+          print("RUNTIME=%s" % r["identifier"])
+          print("RUNTIME_NAME=\"%s\"" % r["name"])
+          for k, v in pick.items():
+              print("TYPE_%s=%s" % (k, byname[v]))
+              print("NAME_%s=\"%s\"" % (k, v))
+          ')"
+          echo "iOS : $RUNTIME_NAME ; iPhone : $NAME_se, $NAME_courant, $NAME_max"
+          mkdir -p captures
+          echo "$RUNTIME_NAME : $NAME_se (se), $NAME_courant (courant), $NAME_max (max)" > captures/appareils.txt
+          shoot() { # udid label suffix extra-args...
+            local udid=$1 label=$2 suffix=$3; shift 3
+            for page in $PAGES; do
+              xcrun simctl launch --terminate-running-process "$udid" "$BUNDLE" -AccioCapture "$page" "$@" > /dev/null
+              sleep 6
+              xcrun simctl io "$udid" screenshot --type=png "captures/$label-$page$suffix.png" > /dev/null 2>&1
+            done
+            xcrun simctl terminate "$udid" "$BUNDLE" || true
+          }
+          for label in se courant max; do
+            TYPE_VAR="TYPE_$label"
+            UDID=$(xcrun simctl create "capture-$label" "${!TYPE_VAR}" "$RUNTIME")
+            xcrun simctl boot "$UDID"
+            xcrun simctl bootstatus "$UDID" -b > /dev/null
+            xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+            xcrun simctl install "$UDID" "$APP"
+            for look in dark light; do
+              xcrun simctl ui "$UDID" appearance "$look"
+              shoot "$UDID" "$label-$look" ""
+            done
+            xcrun simctl ui "$UDID" appearance dark
+            shoot "$UDID" "$label-dark" "-paysage" -AccioCaptureLandscape
+            if [ "$label" != "se" ]; then
+              xcrun simctl ui "$UDID" content_size accessibility-extra-large
+              shoot "$UDID" "$label-dark" "-grandtexte"
+              xcrun simctl ui "$UDID" content_size large
+            fi
+            xcrun simctl shutdown "$UDID"
+          done
+          ls -l captures
+
+      - name: Envoi des captures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: captures
+          path: |
+            captures
+            build-sim.log
+          retention-days: 14

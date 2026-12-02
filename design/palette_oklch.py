@@ -66,6 +66,28 @@ tokens = {
     'braise_froide': (0.40, 0.012, H),
     'gris_flamme':   (0.92, 0.0, 0),
     'gris_pierre':   (0.55, 0.0, 0),
+    # réglage « Écran du PC » (0.12.0-alpha) : l'iPhone et l'écran du PC en petit schéma.
+    # Sombre, puis clair (_c). Le trait des appareils reprend la braise de la liste (d_braise,
+    # l_braise : 3:1 au moins sur la scène), la lueur la flamme de la liste, l'écran éteint
+    # clair l'âtre.
+    'e_scene':       (0.215, 0.010, H),
+    'e_scene_c':     (0.965, 0.005, H),
+    'e_appareil':    (0.30, 0.012, H),
+    'e_appareil_c':  (0.985, 0.003, H),
+    'e_fond1':       (0.62, 0.115, H),
+    'e_fond1_c':     (0.82, 0.095, H),
+    'e_fond2':       (0.38, 0.075, H),
+    'e_fond2_c':     (0.62, 0.120, H),
+    'e_fenetre':     (0.94, 0.015, H),
+    'e_titre':       (0.80, 0.050, H),
+    'e_titre_c':     (0.90, 0.040, H),
+    'e_ligne':       (0.85, 0.020, H),
+    'e_ligne_c':     (0.92, 0.015, H),
+    'e_barre':       (0.21, 0.015, H),
+    'e_barre_c':     (0.98, 0.006, H),
+    'e_icone':       (0.80, 0.060, H),
+    'e_icone_c':     (0.60, 0.100, H),
+    'e_eteint':      (0.15, 0.008, H),
 }
 out = {}
 for name, (L, C, h) in tokens.items():
@@ -94,4 +116,6 @@ for k in ('l_flamme','l_pierre','l_braise','l_recherche'):
     print('%-13s / blanc      %.2f' % (k, contrast(out[k]['lum'], white)))
 for k in ('d_flamme','d_pierre','d_braise','d_recherche'):
     print('%-13s / #1C1C1E    %.2f' % (k, contrast(out[k]['lum'], cell_dark)))
+print('d_braise      / e_scene    %.2f  (trait des appareils, sombre)' % contrast(out['d_braise']['lum'], out['e_scene']['lum']))
+print('l_braise      / e_scene_c  %.2f  (trait des appareils, clair)' % contrast(out['l_braise']['lum'], out['e_scene_c']['lum']))
 json.dump(out, open('palette.json', 'w', encoding='utf-8'), indent=1, ensure_ascii=False)

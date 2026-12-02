@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.12.0-alpha
+
+- Réglages › Écran du PC : pour chaque PC, choisis ce que fait son écran pendant une session, d'après quatre schémas. Par défaut, il est éteint et se rallume à la fin.
+- Côte à côte, Même image et Tel quel demandent Accio PC sur le PC : grisés pour l'instant.
+
 ## 0.11.5-alpha
 
 - Accès partout : plus aucun journal envoyé à Tailscale, et plus de lien de connexion dans les diagnostics.

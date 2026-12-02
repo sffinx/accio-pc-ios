@@ -954,6 +954,881 @@ static NSString *BureauRemoteWord(void) {
     }
 }
 
+#pragma mark - Accio PC: "Écran du PC" (0.12.0-alpha)
+
+// What the PC's screen does during a session, chosen per PC on this iPhone among the modes the PC
+// says it can do; the PC applies it (companion, design doc 3.4). Until a PC says what it can do,
+// only "Éteint" is offered: the virtual screen alone, which is what the phone profile does today.
+// The identifiers are those of the messages planned with the PC (ecran.modes, ecran.choix).
+
+static NSString *BureauHostKey(TemporaryHost *host);
+static NSString *BureauDisplayName(TemporaryHost *host);
+
+typedef NS_ENUM(NSInteger, BureauScreenMode) {
+    BureauScreenModeOff = 0,  // "Éteint": the virtual screen alone, the PC's screen back on at the end
+    BureauScreenModeSide,     // "Côte à côte": the iPhone's screen first, the PC's screen beside it
+    BureauScreenModeSame,     // "Même image": the iPhone's desktop copied on the PC, black bands there
+    BureauScreenModeAsIs,     // "Tel quel": the PC's screen as it is, whole or filling the iPhone
+};
+static const NSInteger BureauScreenModeCount = 4;
+static NSString *const BUREAU_SCREEN_CHOICE_KEY = @"MoonlightBureauScreenChoice"; // PC key → identifier
+static NSString *const BUREAU_SCREEN_FILL_KEY = @"MoonlightBureauScreenFill";     // PC key → "Plein écran"
+static NSString *const BUREAU_SCREEN_MODES_KEY = @"MoonlightBureauScreenModes";   // PC key → what it can do
+#if DEBUG
+// Sample PCs of a simulator screenshot run (bureauCaptureIfAsked): Debug builds only
+static NSArray<TemporaryHost *> *BureauCaptureHosts;
+#endif
+
+static NSString *BureauScreenModeId(BureauScreenMode mode) {
+    switch (mode) {
+        case BureauScreenModeSide: return @"cote";
+        case BureauScreenModeSame: return @"meme";
+        case BureauScreenModeAsIs: return @"telquel";
+        default:                   return @"eteint";
+    }
+}
+
+static NSString *BureauScreenModeName(BureauScreenMode mode) {
+    switch (mode) {
+        case BureauScreenModeSide: return @"Côte à côte";
+        case BureauScreenModeSame: return @"Même image";
+        case BureauScreenModeAsIs: return @"Tel quel";
+        default:                   return @"Éteint";
+    }
+}
+
+// Under the name of each choice: what it does to the screens
+static NSString *BureauScreenModeEffect(BureauScreenMode mode, BOOL fill) {
+    switch (mode) {
+        case BureauScreenModeSide: return @"Autre partie du bureau";
+        case BureauScreenModeSame: return @"Bandes noires sur le PC";
+        case BureauScreenModeAsIs: return fill ? @"Recadré sur l'iPhone" : @"Bandes noires sur l'iPhone";
+        default:                   return @"Rallumé à la fin";
+    }
+}
+
+// What the PC said it can do: @{modes: @{identifier: @"ok" or a reason}, largeur, hauteur} (its
+// screen); nil when it never said anything (no companion on that PC)
+static NSDictionary *BureauScreenAbilities(NSString *key) {
+    id abilities = key.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:BUREAU_SCREEN_MODES_KEY][key] : nil;
+    return [abilities isKindOfClass:[NSDictionary class]] ? abilities : nil;
+}
+
+// nil when the PC can do it; otherwise what its tile says instead of the effect (empty: the PC has
+// said nothing, the page says why once under the choices)
+static NSString *BureauScreenUnavailable(NSString *key, BureauScreenMode mode) {
+    NSDictionary *abilities = BureauScreenAbilities(key);
+    if (abilities == nil) {
+        return mode == BureauScreenModeOff ? nil : @"";
+    }
+    id modes = abilities[@"modes"];
+    id state = [modes isKindOfClass:[NSDictionary class]] ? modes[BureauScreenModeId(mode)] : nil;
+    if ([state isEqual:@"ok"]) {
+        return nil;
+    }
+    if ([state isEqual:@"aucun_ecran"]) {
+        return @"Aucun écran branché";
+    }
+    return @"Impossible sur ce PC";
+}
+
+// The choice kept for this PC, even if the PC cannot do it at the moment (a screen unplugged): it
+// comes back when the PC can again
+static BureauScreenMode BureauScreenStoredChoice(NSString *key) {
+    id value = key.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:BUREAU_SCREEN_CHOICE_KEY][key] : nil;
+    for (NSInteger mode = 0; mode < BureauScreenModeCount; mode++) {
+        if ([value isEqual:BureauScreenModeId((BureauScreenMode)mode)]) {
+            return (BureauScreenMode)mode;
+        }
+    }
+    return BureauScreenModeOff;
+}
+
+// What this PC will do: the choice if the PC can, else "Éteint", else the first it can
+static BureauScreenMode BureauScreenChoice(NSString *key) {
+    BureauScreenMode stored = BureauScreenStoredChoice(key);
+    if (BureauScreenUnavailable(key, stored) == nil) {
+        return stored;
+    }
+    for (NSInteger mode = 0; mode < BureauScreenModeCount; mode++) {
+        if (BureauScreenUnavailable(key, (BureauScreenMode)mode) == nil) {
+            return (BureauScreenMode)mode;
+        }
+    }
+    return BureauScreenModeOff;
+}
+
+static void BureauScreenSetChoice(NSString *key, BureauScreenMode mode) {
+    if (key.length == 0) {
+        return;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *choices = [[defaults dictionaryForKey:BUREAU_SCREEN_CHOICE_KEY] mutableCopy] ?: [NSMutableDictionary dictionary];
+    choices[key] = BureauScreenModeId(mode);
+    [defaults setObject:choices forKey:BUREAU_SCREEN_CHOICE_KEY];
+}
+
+// "Tel quel": "Plein écran" (the picture fills the iPhone, cut) rather than "Image entière"
+static BOOL BureauScreenFill(NSString *key) {
+    id value = key.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:BUREAU_SCREEN_FILL_KEY][key] : nil;
+    return [value isKindOfClass:[NSNumber class]] && [value boolValue];
+}
+
+static void BureauScreenSetFill(NSString *key, BOOL fill) {
+    if (key.length == 0) {
+        return;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *fills = [[defaults dictionaryForKey:BUREAU_SCREEN_FILL_KEY] mutableCopy] ?: [NSMutableDictionary dictionary];
+    fills[key] = @(fill);
+    [defaults setObject:fills forKey:BUREAU_SCREEN_FILL_KEY];
+}
+
+// Share of the PC's picture that "Plein écran" cuts (0 to 1): the shape of the PC's screen (16:9
+// until the PC tells) against the part of the iPhone the picture takes ("Bords visibles" or
+// "Écran entier", in the settings)
+static CGFloat BureauScreenFillCut(NSString *key) {
+    NSDictionary *abilities = BureauScreenAbilities(key);
+    double width = [abilities[@"largeur"] respondsToSelector:@selector(doubleValue)] ? [abilities[@"largeur"] doubleValue] : 0;
+    double height = [abilities[@"hauteur"] respondsToSelector:@selector(doubleValue)] ? [abilities[@"hauteur"] doubleValue] : 0;
+    double pc = (width > 0 && height > 0) ? MAX(width, height) / MIN(width, height) : 16.0 / 9.0;
+    TemporarySettings *settings = [[[DataManager alloc] init] getSettings];
+    double a = [settings.width doubleValue];
+    double b = [settings.height doubleValue];
+    if (a <= 0 || b <= 0) {
+        CGSize screen = [UIScreen mainScreen].nativeBounds.size;
+        a = screen.width;
+        b = screen.height;
+    }
+    double phone = MAX(a, b) / MAX(MIN(a, b), 1);
+    return pc < phone ? 1 - pc / phone : 1 - phone / pc;
+}
+
+// The iPhone (left) and the PC's screen (right), drawn for one mode in a 200 x 94 space, the same
+// geometry as the validated mockup. Colours of the palette (BureauPalette.h), light or dark.
+@interface BureauScreenSceneView : UIView
+@property (nonatomic) BureauScreenMode mode;
+@property (nonatomic) BOOL fill;     // "Tel quel": "Plein écran"
+@property (nonatomic) BOOL before;   // before a session: the PC's screen on, the iPhone dark
+@property (nonatomic) BOOL glow;     // the chosen one: the light of the flame behind the iPhone
+@end
+
+@implementation BureauScreenSceneView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.opaque = NO;
+        self.backgroundColor = UIColor.clearColor;
+        self.contentMode = UIViewContentModeRedraw;
+        self.userInteractionEnabled = NO;
+        self.isAccessibilityElement = NO;
+    }
+    return self;
+}
+
+static void BureauSceneFill(CGContextRef ctx, CGRect rect, CGFloat radius, UIColor *color) {
+    CGContextSetFillColorWithColor(ctx, color.CGColor);
+    CGContextAddPath(ctx, [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius].CGPath);
+    CGContextFillPath(ctx);
+}
+
+// The PC's desktop in a rectangle: wallpaper, a window, the taskbar. Proportional: the same picture
+// drawn twice at the same shape is the same image.
+static void BureauSceneDesk(CGContextRef ctx, CGRect r, BOOL window, CGFloat windowX, CGFloat windowWidth) {
+    CGFloat x = r.origin.x, y = r.origin.y, w = r.size.width, h = r.size.height;
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, r);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[(id)BureauScreenWall1().CGColor, (id)BureauScreenWall2().CGColor];
+    CGGradientRef wall = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+    CGContextDrawLinearGradient(ctx, wall, CGPointMake(x, y), CGPointMake(x + w, y + h),
+                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    CGGradientRelease(wall);
+    CGColorSpaceRelease(space);
+    CGContextSetFillColorWithColor(ctx, [BureauScreenWall1() colorWithAlphaComponent:0.35].CGColor);
+    CGContextFillEllipseInRect(ctx, CGRectMake(x + w * 0.8 - w * 0.5, y + h * 1.02 - h * 0.42, w, h * 0.84));
+    if (window) {
+        CGFloat wx = x + w * windowX, wy = y + h * 0.16, ww = w * windowWidth, wh = h * 0.58;
+        CGFloat bar = MAX(wh * 0.13, 1.4);
+        CGFloat corner = MAX(w * 0.012, 0.7);
+        BureauSceneFill(ctx, CGRectMake(wx, wy, ww, wh), corner, BureauScreenWindow());
+        BureauSceneFill(ctx, CGRectMake(wx, wy, ww, bar), corner, BureauScreenWindowBar());
+        CGFloat lx = wx + ww * 0.1, lw = ww * 0.8, lh = MAX(wh * 0.055, 0.55);
+        const CGFloat at[3] = {0.16, 0.32, 0.48};
+        const CGFloat length[3] = {1, 0.72, 0.86};
+        for (int i = 0; i < 3; i++) {
+            BureauSceneFill(ctx, CGRectMake(lx, wy + bar + wh * at[i], lw * length[i], lh), lh / 2, BureauScreenWindowLine());
+        }
+    }
+    CGFloat tb = h * 0.1, icon = tb * 0.5;
+    CGContextSetFillColorWithColor(ctx, BureauScreenTaskbar().CGColor);
+    CGContextFillRect(ctx, CGRectMake(x, y + h - tb, w, tb));
+    const CGFloat slots[4] = {-1.5, -0.5, 0.5, 1.5};
+    for (int i = 0; i < 4; i++) {
+        BureauSceneFill(ctx, CGRectMake(x + w / 2 + slots[i] * icon * 1.7 - icon / 2, y + h - tb + (tb - icon) / 2, icon, icon),
+                        icon * 0.3, BureauScreenTaskIcon());
+    }
+    CGContextRestoreGState(ctx);
+}
+
+// One window across both screens ("Côte à côte"): drawn in each screen's clip, it reads as one
+static void BureauSceneBridgeWindow(CGContextRef ctx) {
+    CGFloat wx = 58, wy = 30.5, ww = 64, wh = 19, bar = 2.6;
+    BureauSceneFill(ctx, CGRectMake(wx, wy, ww, wh), 1, BureauScreenWindow());
+    BureauSceneFill(ctx, CGRectMake(wx, wy, ww, bar), 1, BureauScreenWindowBar());
+    const CGFloat at[3] = {3.4, 6.6, 9.8};
+    const CGFloat length[3] = {1, 0.7, 0.85};
+    for (int i = 0; i < 3; i++) {
+        BureauSceneFill(ctx, CGRectMake(wx + 4, wy + bar + at[i], (ww - 8) * length[i], 1.1), 0.55, BureauScreenWindowLine());
+    }
+}
+
+// A screen that is off: dark, with a faint reflection
+static void BureauSceneOff(CGContextRef ctx, CGRect r) {
+    CGContextSetFillColorWithColor(ctx, BureauScreenOff().CGColor);
+    CGContextFillRect(ctx, r);
+    CGFloat x = r.origin.x, y = r.origin.y, w = r.size.width, h = r.size.height;
+    CGContextSetFillColorWithColor(ctx, [UIColor colorWithWhite:1 alpha:0.065].CGColor);
+    CGContextMoveToPoint(ctx, x + w * 0.52, y);
+    CGContextAddLineToPoint(ctx, x + w * 0.72, y);
+    CGContextAddLineToPoint(ctx, x + w * 0.38, y + h);
+    CGContextAddLineToPoint(ctx, x + w * 0.18, y + h);
+    CGContextClosePath(ctx);
+    CGContextFillPath(ctx);
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGSize size = self.bounds.size;
+    CGFloat k = MIN(size.width / 200.0, size.height / 94.0);
+    if (k <= 0) {
+        return;
+    }
+    // The colours follow this view's appearance (light or dark)
+    [self.traitCollection performAsCurrentTraitCollection:^{
+        CGContextSaveGState(ctx);
+        CGContextTranslateCTM(ctx, (size.width - 200 * k) / 2, (size.height - 94 * k) / 2);
+        CGContextScaleCTM(ctx, k, k);
+        const CGRect phoneBody = CGRectMake(6, 20.23, 80.4, 40.54);
+        const CGRect phone = CGRectMake(9.2, 23.43, 74, 34.14);
+        const CGRect monitorBody = CGRectMake(91, 10, 103, 61);
+        const CGRect monitor = CGRectMake(94.5, 13.5, 96, 54);
+        const CGFloat iphoneShape = 2796.0 / 1290.0;
+        const CGFloat pcShape = 16.0 / 9.0;
+        UIColor *device = BureauScreenDevice();
+        UIColor *line = BureauScreenDeviceLine();
+
+        if (self.glow) {
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            UIColor *glow = BureauScreenGlow();
+            NSArray *colors = @[(id)[glow colorWithAlphaComponent:0.34].CGColor, (id)[glow colorWithAlphaComponent:0.08].CGColor,
+                                (id)[glow colorWithAlphaComponent:0].CGColor];
+            const CGFloat stops[3] = {0, 0.55, 1};
+            CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, stops);
+            CGPoint centre = CGPointMake(CGRectGetMidX(phone), CGRectGetMidY(phone));
+            CGContextDrawRadialGradient(ctx, gradient, centre, 0, centre, 56, 0);
+            CGGradientRelease(gradient);
+            CGColorSpaceRelease(space);
+        }
+
+        // The PC's screen: stand, body, picture
+        CGFloat neck = CGRectGetMidX(monitorBody);
+        CGFloat base = CGRectGetMaxY(monitorBody);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextMoveToPoint(ctx, neck - 6.5, base - 1);
+        CGContextAddLineToPoint(ctx, neck + 6.5, base - 1);
+        CGContextAddLineToPoint(ctx, neck + 8.5, base + 10);
+        CGContextAddLineToPoint(ctx, neck - 8.5, base + 10);
+        CGContextClosePath(ctx);
+        CGContextSetFillColorWithColor(ctx, device.CGColor);
+        CGContextSetStrokeColorWithColor(ctx, line.CGColor);
+        CGContextSetLineWidth(ctx, 1.3);
+        CGContextDrawPath(ctx, kCGPathFillStroke);
+        UIBezierPath *foot = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(neck - 20, base + 10, 40, 4) cornerRadius:2];
+        CGContextAddPath(ctx, foot.CGPath);
+        CGContextDrawPath(ctx, kCGPathFillStroke);
+        CGContextAddPath(ctx, [UIBezierPath bezierPathWithRoundedRect:monitorBody cornerRadius:4].CGPath);
+        CGContextSetLineWidth(ctx, 1.4);
+        CGContextDrawPath(ctx, kCGPathFillStroke);
+
+        CGContextSaveGState(ctx);
+        CGContextAddPath(ctx, [UIBezierPath bezierPathWithRoundedRect:monitor cornerRadius:1.4].CGPath);
+        CGContextClip(ctx);
+        if (self.before) {
+            BureauSceneDesk(ctx, monitor, YES, 0.14, 0.46);
+        } else {
+            switch (self.mode) {
+                case BureauScreenModeOff:
+                    BureauSceneOff(ctx, monitor);
+                    break;
+                case BureauScreenModeSide:
+                    BureauSceneDesk(ctx, monitor, YES, 0.50, 0.40);
+                    BureauSceneBridgeWindow(ctx);
+                    break;
+                case BureauScreenModeSame: {
+                    CGContextSetFillColorWithColor(ctx, UIColor.blackColor.CGColor);
+                    CGContextFillRect(ctx, monitor);
+                    CGFloat picture = monitor.size.width / iphoneShape;
+                    BureauSceneDesk(ctx, CGRectMake(monitor.origin.x, monitor.origin.y + (monitor.size.height - picture) / 2,
+                                                    monitor.size.width, picture), YES, 0.14, 0.46);
+                    break;
+                }
+                case BureauScreenModeAsIs:
+                    BureauSceneDesk(ctx, monitor, YES, 0.14, 0.46);
+                    break;
+            }
+        }
+        CGContextRestoreGState(ctx);
+
+        // The iPhone, on its side
+        CGContextAddPath(ctx, [UIBezierPath bezierPathWithRoundedRect:phoneBody cornerRadius:8.6].CGPath);
+        CGContextSetFillColorWithColor(ctx, device.CGColor);
+        CGContextDrawPath(ctx, kCGPathFillStroke);
+        CGContextSaveGState(ctx);
+        CGContextAddPath(ctx, [UIBezierPath bezierPathWithRoundedRect:phone cornerRadius:5].CGPath);
+        CGContextClip(ctx);
+        if (self.before) {
+            BureauSceneOff(ctx, phone);
+        } else if (self.mode == BureauScreenModeAsIs) {
+            if (self.fill) {
+                CGFloat picture = phone.size.width / pcShape;
+                BureauSceneDesk(ctx, CGRectMake(phone.origin.x, phone.origin.y - (picture - phone.size.height) / 2,
+                                                phone.size.width, picture), YES, 0.14, 0.46);
+            } else {
+                CGContextSetFillColorWithColor(ctx, UIColor.blackColor.CGColor);
+                CGContextFillRect(ctx, phone);
+                CGFloat picture = phone.size.height * pcShape;
+                BureauSceneDesk(ctx, CGRectMake(phone.origin.x + (phone.size.width - picture) / 2, phone.origin.y,
+                                                picture, phone.size.height), YES, 0.14, 0.46);
+            }
+        } else if (self.mode == BureauScreenModeSide) {
+            BureauSceneDesk(ctx, phone, NO, 0, 0);
+            BureauSceneBridgeWindow(ctx);
+        } else {
+            BureauSceneDesk(ctx, phone, YES, 0.14, 0.46);
+        }
+        CGContextRestoreGState(ctx);
+        BureauSceneFill(ctx, CGRectMake(phone.origin.x + 2.2, CGRectGetMidY(phone) - 4.6, 2.7, 9.2), 1.35, UIColor.blackColor);
+        CGContextRestoreGState(ctx);
+    }];
+}
+@end
+
+// One choice: its scene on a stage, its name, what it does, and its check
+@interface BureauScreenTile : UIControl
+@property (nonatomic, readonly) BureauScreenMode mode;
+@property (nonatomic, readonly) BureauScreenSceneView *scene;
+@property (nonatomic, readonly) BOOL chosen;
+@property (nonatomic, readonly, copy) NSString *reason;   // nil: possible
+- (instancetype)initWithMode:(BureauScreenMode)mode;
+- (void)bureauSetEffect:(NSString *)effect reason:(NSString *)reason;
+- (void)bureauSetChosen:(BOOL)chosen animated:(BOOL)animated;
+- (CGFloat)bureauHeightForWidth:(CGFloat)width;
+- (void)bureauPlay;
+@end
+
+@implementation BureauScreenTile {
+    UIView *_stage;
+    UILabel *_name;
+    UILabel *_effect;
+    UIImageView *_check;
+}
+
+static const CGFloat BureauTilePad = 8;          // tile → stage
+static const CGFloat BureauTileStageInset = 10;  // stage → scene, top and bottom
+static const CGFloat BureauTileTextGap = 11;     // stage → name
+static const CGFloat BureauTileBottom = 14;
+static const CGFloat BureauTileTextLeft = 8;     // after the pad
+static const CGFloat BureauTileCheckRight = 4;   // after the pad
+
+// The corners of the list's cells: larger with Liquid Glass
+static CGFloat BureauScreenTileCorner(void) {
+    if (@available(iOS 26.0, *)) {
+        return 24;
+    }
+    return 10;
+}
+
+- (instancetype)initWithMode:(BureauScreenMode)mode {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        _mode = mode;
+        self.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+        self.layer.cornerRadius = BureauScreenTileCorner();
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        _stage = [[UIView alloc] init];
+        _stage.userInteractionEnabled = NO;
+        _stage.backgroundColor = BureauScreenStage();
+        _stage.layer.cornerRadius = MAX(BureauScreenTileCorner() - BureauTilePad, 6);
+        _stage.layer.cornerCurve = kCACornerCurveContinuous;
+        _stage.clipsToBounds = YES;
+        [self addSubview:_stage];
+        _scene = [[BureauScreenSceneView alloc] init];
+        _scene.mode = mode;
+        [_stage addSubview:_scene];
+        _name = [[UILabel alloc] init];
+        _name.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+        _name.adjustsFontForContentSizeCategory = YES;
+        _name.numberOfLines = 0;
+        _name.text = BureauScreenModeName(mode);
+        [self addSubview:_name];
+        _effect = [[UILabel alloc] init];
+        _effect.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        _effect.adjustsFontForContentSizeCategory = YES;
+        _effect.numberOfLines = 0;
+        _effect.textColor = UIColor.secondaryLabelColor;
+        [self addSubview:_effect];
+        _check = [[UIImageView alloc] init];
+        _check.contentMode = UIViewContentModeCenter;
+        [self addSubview:_check];
+        self.isAccessibilityElement = YES;
+        [self bureauSetEffect:BureauScreenModeEffect(mode, NO) reason:nil];
+        [self bureauApplyChosen];
+    }
+    return self;
+}
+
+- (void)bureauSetEffect:(NSString *)effect reason:(NSString *)reason {
+    _reason = [reason copy];
+    _effect.text = reason.length > 0 ? reason : effect;
+    BOOL off = reason != nil;
+    self.enabled = !off;
+    _scene.alpha = off ? 0.38 : 1;
+    _name.textColor = off ? UIColor.tertiaryLabelColor : UIColor.labelColor;
+    _check.hidden = off;
+    self.accessibilityLabel = _name.text;
+    self.accessibilityValue = _effect.text;
+    [self bureauApplyTraits];
+    [self setNeedsLayout];
+}
+
+- (void)bureauApplyTraits {
+    UIAccessibilityTraits traits = UIAccessibilityTraitButton;
+    if (_chosen) {
+        traits |= UIAccessibilityTraitSelected;
+    }
+    if (!self.enabled) {
+        traits |= UIAccessibilityTraitNotEnabled;
+    }
+    self.accessibilityTraits = traits;
+}
+
+- (UIImage *)bureauCheckImage {
+    UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleTitle2];
+    if (_chosen) {
+        UIImageSymbolConfiguration *colours = [UIImageSymbolConfiguration configurationWithPaletteColors:@[BureauOnAccent(), BureauAccent()]];
+        return [UIImage systemImageNamed:@"checkmark.circle.fill" withConfiguration:[size configurationByApplyingConfiguration:colours]];
+    }
+    UIImageSymbolConfiguration *colours = [UIImageSymbolConfiguration configurationWithPaletteColors:@[UIColor.tertiaryLabelColor]];
+    return [UIImage systemImageNamed:@"circle" withConfiguration:[size configurationByApplyingConfiguration:colours]];
+}
+
+- (void)bureauApplyChosen {
+    _check.image = [self bureauCheckImage];
+    self.layer.borderWidth = _chosen ? 2.5 : 0;
+    self.layer.borderColor = [BureauAccent() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    _scene.glow = _chosen;
+    [_scene setNeedsDisplay];
+    [self bureauApplyTraits];
+}
+
+- (void)bureauSetChosen:(BOOL)chosen animated:(BOOL)animated {
+    if (chosen == _chosen) {
+        return;
+    }
+    CGFloat ring = self.layer.borderWidth;
+    _chosen = chosen;
+    if (!animated) {
+        [self bureauApplyChosen];
+        return;
+    }
+    // In this order: the check's block changes the glow, the scene's transition then starts from
+    // what the scene still shows and fades into its redrawing
+    [UIView transitionWithView:_check duration:BureauMotionQuick options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{
+        [self bureauApplyChosen];
+    } completion:nil];
+    [UIView transitionWithView:_scene duration:BureauMotionQuick options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{
+        [self->_scene setNeedsDisplay];
+        [self->_scene.layer displayIfNeeded];
+    } completion:nil];
+    CABasicAnimation *grow = [CABasicAnimation animationWithKeyPath:@"borderWidth"];
+    grow.fromValue = @(ring);
+    grow.toValue = @(self.layer.borderWidth);
+    grow.duration = BureauMotionQuick;
+    grow.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [self.layer addAnimation:grow forKey:@"ring"];
+}
+
+// Just chosen: the scene plays its mode once, from before the session (the PC's screen on, the
+// iPhone dark) to what the mode does. "Réduire les animations": nothing more than the check.
+- (void)bureauPlay {
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        return;
+    }
+    BureauScreenSceneView *before = [[BureauScreenSceneView alloc] initWithFrame:_scene.frame];
+    before.mode = _mode;
+    before.before = YES;
+    [_stage addSubview:before];
+    BureauFade(BureauMotionStandard, ^{
+        before.alpha = 0;
+    }, ^(BOOL finished) {
+        [before removeFromSuperview];
+    });
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    // CGColor and the symbol's colours do not follow the appearance by themselves
+    self.layer.borderColor = [BureauAccent() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    _check.image = [self bureauCheckImage];
+    [self setNeedsLayout];
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    BOOL still = UIAccessibilityIsReduceMotionEnabled();
+    BureauSpring(highlighted ? BureauMotionPress : BureauMotionQuick, ^{
+        if (still) {
+            self.alpha = highlighted ? 0.7 : 1;
+        } else {
+            self.transform = highlighted ? CGAffineTransformMakeScale(0.97, 0.97) : CGAffineTransformIdentity;
+        }
+    }, nil);
+}
+
+static CGFloat BureauTileSceneHeight(CGFloat width) {
+    return floor(MIN((width - 2 * BureauTilePad - 12) * 94.0 / 200.0, 190));
+}
+
+- (CGFloat)bureauHeightForWidth:(CGFloat)width {
+    CGFloat textWidth = [self bureauTextWidth:width];
+    CGFloat name = [_name sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)].height;
+    CGFloat effect = [_effect sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)].height;
+    return ceil(BureauTilePad + BureauTileSceneHeight(width) + 2 * BureauTileStageInset + BureauTileTextGap + name + 1 + effect + BureauTileBottom);
+}
+
+- (CGFloat)bureauTextWidth:(CGFloat)width {
+    CGSize check = _check.image.size;
+    return MAX(width - 2 * BureauTilePad - BureauTileTextLeft - BureauTileCheckRight - check.width - 8, 40);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.bounds.size.width;
+    CGFloat scene = BureauTileSceneHeight(width);
+    _stage.frame = CGRectMake(BureauTilePad, BureauTilePad, width - 2 * BureauTilePad, scene + 2 * BureauTileStageInset);
+    CGFloat sceneWidth = MIN(_stage.bounds.size.width - 12, ceil(scene * 200.0 / 94.0));
+    _scene.frame = CGRectMake(floor((_stage.bounds.size.width - sceneWidth) / 2), BureauTileStageInset, sceneWidth, scene);
+    CGFloat textWidth = [self bureauTextWidth:width];
+    CGFloat x = BureauTilePad + BureauTileTextLeft;
+    CGFloat y = CGRectGetMaxY(_stage.frame) + BureauTileTextGap;
+    CGFloat nameHeight = [_name sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)].height;
+    _name.frame = CGRectMake(x, y, textWidth, nameHeight);
+    CGFloat effectHeight = [_effect sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)].height;
+    _effect.frame = CGRectMake(x, CGRectGetMaxY(_name.frame) + 1, textWidth, effectHeight);
+    // The check sits on the first line of the name
+    CGSize check = _check.image.size;
+    CGFloat line = _name.font.lineHeight;
+    _check.frame = CGRectMake(width - BureauTilePad - BureauTileCheckRight - check.width, y + floor((line - check.height) / 2),
+                              check.width, check.height);
+    for (UIView *view in _stage.subviews) {
+        if (view != _scene) {
+            view.frame = _scene.frame;
+        }
+    }
+}
+@end
+
+// The four choices: two by row, four on a wide screen; one by row with very large text
+@interface BureauScreenGrid : UIView
+@property (nonatomic, readonly) NSArray<BureauScreenTile *> *tiles;
+- (CGFloat)bureauHeightForWidth:(CGFloat)width;
+@end
+
+@implementation BureauScreenGrid
+
+static const CGFloat BureauGridGap = 12;
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        NSMutableArray *tiles = [NSMutableArray array];
+        for (NSInteger mode = 0; mode < BureauScreenModeCount; mode++) {
+            BureauScreenTile *tile = [[BureauScreenTile alloc] initWithMode:(BureauScreenMode)mode];
+            [self addSubview:tile];
+            [tiles addObject:tile];
+        }
+        _tiles = tiles;
+    }
+    return self;
+}
+
+- (NSInteger)bureauColumnsForWidth:(CGFloat)width {
+    // Measured before the cell is on screen too: the app's text size then
+    UIContentSizeCategory category = self.traitCollection.preferredContentSizeCategory;
+    if ([category isEqualToString:UIContentSizeCategoryUnspecified]) {
+        category = UIApplication.sharedApplication.preferredContentSizeCategory;
+    }
+    if (UIContentSizeCategoryIsAccessibilityCategory(category)) {
+        return width >= 600 ? 2 : 1;
+    }
+    return width >= 4 * 170 + 3 * BureauGridGap ? 4 : 2;
+}
+
+- (CGFloat)bureauTileWidthFor:(CGFloat)width columns:(NSInteger)columns {
+    CGFloat scale = self.traitCollection.displayScale > 0 ? self.traitCollection.displayScale : 3;
+    return floor((width - (columns - 1) * BureauGridGap) / columns * scale) / scale;
+}
+
+// Rows of tiles, each as tall as its tallest tile
+- (CGFloat)bureauLayoutWidth:(CGFloat)width apply:(BOOL)apply {
+    NSUInteger columns = (NSUInteger)[self bureauColumnsForWidth:width];
+    CGFloat tile = [self bureauTileWidthFor:width columns:(NSInteger)columns];
+    CGFloat y = 0;
+    for (NSUInteger start = 0; start < _tiles.count; start += columns) {
+        NSUInteger end = MIN(start + columns, _tiles.count);
+        CGFloat row = 0;
+        for (NSUInteger i = start; i < end; i++) {
+            row = MAX(row, [_tiles[i] bureauHeightForWidth:tile]);
+        }
+        if (apply) {
+            for (NSUInteger i = start; i < end; i++) {
+                CGFloat x = (CGFloat)(i - start) * (tile + BureauGridGap);
+                // The last column takes what rounding left, so both edges line up with the list
+                CGFloat w = (i - start == columns - 1) ? width - x : tile;
+                _tiles[i].bounds = CGRectMake(0, 0, w, row);
+                _tiles[i].center = CGPointMake(x + w / 2, y + row / 2);
+            }
+        }
+        y += row + BureauGridGap;
+    }
+    return MAX(y - BureauGridGap, 0);
+}
+
+- (CGFloat)bureauHeightForWidth:(CGFloat)width {
+    return [self bureauLayoutWidth:width apply:NO];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self bureauLayoutWidth:self.bounds.size.width apply:YES];
+}
+@end
+
+// A table cell that holds the grid, as tall as the grid at the cell's width
+@interface BureauScreenGridCell : UITableViewCell
+@property (nonatomic, readonly) BureauScreenGrid *grid;
+@end
+
+@implementation BureauScreenGridCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _grid = [[BureauScreenGrid alloc] init];
+        [self.contentView addSubview:_grid];
+        self.isAccessibilityElement = NO;
+    }
+    return self;
+}
+
+- (CGSize)systemLayoutSizeFittingSize:(CGSize)targetSize withHorizontalFittingPriority:(UILayoutPriority)horizontalFittingPriority
+                verticalFittingPriority:(UILayoutPriority)verticalFittingPriority {
+    return CGSizeMake(targetSize.width, [_grid bureauHeightForWidth:targetSize.width]);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _grid.frame = self.contentView.bounds;
+}
+
+- (NSArray *)accessibilityElements {
+    return _grid.tiles;
+}
+@end
+
+@interface BureauScreenViewController : UITableViewController
+- (instancetype)initWithHost:(TemporaryHost *)host showName:(BOOL)showName;
+@end
+
+@implementation BureauScreenViewController {
+    TemporaryHost *_host;
+    NSString *_key;
+    BOOL _showName;
+    BureauScreenGridCell *_gridCell;   // kept: the tiles keep their state and their animations
+    UITableViewCell *_fillCell;
+    UISegmentedControl *_fill;
+    CGFloat _laidWidth;
+}
+
+- (instancetype)initWithHost:(TemporaryHost *)host showName:(BOOL)showName {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        _host = host;
+        _key = BureauHostKey(host);
+        _showName = showName;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Écran du PC";
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 420;
+    _gridCell = [[BureauScreenGridCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    for (BureauScreenTile *tile in _gridCell.grid.tiles) {
+        [tile addTarget:self action:@selector(bureauTileTapped:) forControlEvents:UIControlEventTouchUpInside];
+    }
+    _fillCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    _fillCell.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
+    _fillCell.selectionStyle = UITableViewCellSelectionStyleNone;
+    _fill = [[UISegmentedControl alloc] initWithItems:@[@"Image entière", @"Plein écran"]];
+    _fill.translatesAutoresizingMaskIntoConstraints = NO;
+    [_fill addTarget:self action:@selector(bureauFillChanged) forControlEvents:UIControlEventValueChanged];
+    [_fillCell.contentView addSubview:_fill];
+    [NSLayoutConstraint activateConstraints:@[
+        [_fill.leadingAnchor constraintEqualToAnchor:_fillCell.contentView.leadingAnchor],
+        [_fill.trailingAnchor constraintEqualToAnchor:_fillCell.contentView.trailingAnchor],
+        [_fill.topAnchor constraintEqualToAnchor:_fillCell.contentView.topAnchor],
+        [_fill.bottomAnchor constraintEqualToAnchor:_fillCell.contentView.bottomAnchor],
+    ]];
+    [self bureauRefresh:NO];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self bureauRefresh:NO];
+    [self.tableView reloadData];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    BureauDiagEvent(@"screen_page", @{@"mode": BureauScreenModeId(BureauScreenChoice(_key)),
+                                      @"pc": @(BureauScreenAbilities(_key) != nil)});
+}
+
+// A new width (rotation, sheet) or a new text size: the grid takes its new height
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width = self.tableView.bounds.size.width;
+    if (fabs(width - _laidWidth) > 0.5) {
+        _laidWidth = width;
+        [self bureauResize];
+    }
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (![previousTraitCollection.preferredContentSizeCategory isEqualToString:self.traitCollection.preferredContentSizeCategory]) {
+        [_gridCell.grid setNeedsLayout];
+        [self bureauResize];
+    }
+}
+
+- (void)bureauResize {
+    [UIView performWithoutAnimation:^{
+        [self.tableView beginUpdates];
+        [self.tableView endUpdates];
+    }];
+}
+
+- (BOOL)bureauShowsFill {
+    return BureauScreenChoice(_key) == BureauScreenModeAsIs && lround(BureauScreenFillCut(_key) * 100) >= 1;
+}
+
+- (void)bureauRefresh:(BOOL)animated {
+    BureauScreenMode chosen = BureauScreenChoice(_key);
+    BOOL fill = BureauScreenFill(_key);
+    for (BureauScreenTile *tile in _gridCell.grid.tiles) {
+        [tile bureauSetEffect:BureauScreenModeEffect(tile.mode, fill) reason:BureauScreenUnavailable(_key, tile.mode)];
+        tile.scene.fill = fill;
+        [tile.scene setNeedsDisplay];
+        [tile bureauSetChosen:tile.mode == chosen animated:animated];
+    }
+    _fill.selectedSegmentIndex = fill ? 1 : 0;
+    [_gridCell.grid setNeedsLayout];
+}
+
+- (void)bureauTileTapped:(BureauScreenTile *)tile {
+    if (tile.reason != nil || tile.mode == BureauScreenChoice(_key)) {
+        return;
+    }
+    BOOL fillBefore = [self bureauShowsFill];
+    BureauScreenSetChoice(_key, tile.mode);
+    BureauHaptic(BureauHapticSelection);
+    BureauDiagEvent(@"screen_choice", @{@"mode": BureauScreenModeId(tile.mode)});
+    [self bureauRefresh:YES];
+    [tile bureauPlay];
+    BOOL fillNow = [self bureauShowsFill];
+    if (fillNow != fillBefore) {
+        [self.tableView performBatchUpdates:^{
+            NSIndexSet *section = [NSIndexSet indexSetWithIndex:1];
+            if (fillNow) {
+                [self.tableView insertSections:section withRowAnimation:UITableViewRowAnimationFade];
+            } else {
+                [self.tableView deleteSections:section withRowAnimation:UITableViewRowAnimationFade];
+            }
+        } completion:nil];
+    }
+    [self bureauTellIfSessionOpen];
+}
+
+- (void)bureauFillChanged {
+    BOOL fill = _fill.selectedSegmentIndex == 1;
+    BureauScreenSetFill(_key, fill);
+    BureauDiagEvent(@"screen_fill", @{@"fill": @(fill)});
+    [UIView transitionWithView:_gridCell.grid duration:BureauMotionQuick options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+                    animations:^{
+        [self bureauRefresh:NO];
+        [self->_gridCell.grid layoutIfNeeded];
+    } completion:nil];
+    // The effect of "Tel quel" may take one line more or less
+    [self.tableView beginUpdates];
+    [self.tableView endUpdates];
+    [self bureauTellIfSessionOpen];
+}
+
+// The PC sets its screen when a session starts: a session open on it keeps what it has
+- (void)bureauTellIfSessionOpen {
+    if (_host.currentGame.length > 0 && ![_host.currentGame isEqualToString:@"0"]) {
+        [MainFrameViewController bureauShowDone:@"À la prochaine session"];
+    }
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return [self bureauShowsFill] ? 2 : 1;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return 1;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 1) {
+        return @"Sur l'iPhone";
+    }
+    return _showName ? BureauDisplayName(_host) : nil;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 1) {
+        long cut = lround(BureauScreenFillCut(_key) * 100);
+        return [NSString stringWithFormat:@"Plein écran coupe %ld %% de l'image ; la vue suit la souris.", cut];
+    }
+    return BureauScreenAbilities(_key) == nil ? @"Les autres choix demandent Accio PC sur ce PC." : nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return indexPath.section == 0 ? _gridCell : _fillCell;
+}
+@end
+
 @interface BureauRemoteViewController : UIViewController
 @property (nonatomic) BOOL bureauAlone;        // a sheet of its own (not pushed from the settings)
 @property (nonatomic) BOOL bureauFirstLaunch;  // first launch: "Plus tard" under the button
@@ -1001,6 +1876,11 @@ static NSString *BureauRemoteWord(void) {
 
 - (void)bureauOpenRemotePage {
     BureauRemoteViewController *page = [[BureauRemoteViewController alloc] init];
+    [self.navigationController pushViewController:page animated:YES];
+}
+
+- (void)bureauOpenScreenPageFor:(TemporaryHost *)host showName:(BOOL)showName {
+    BureauScreenViewController *page = [[BureauScreenViewController alloc] initWithHost:host showName:showName];
     [self.navigationController pushViewController:page animated:YES];
 }
 
@@ -1132,6 +2012,20 @@ static NSString *BureauRemoteWord(void) {
                 @"run": BureauCopy(^{ [weakSelf bureauConfirmReset]; })},
           ]},
     ];
+    // Écran du PC (0.12.0-alpha), after "Image": one row per paired PC, its name and its mode in a word
+    NSArray<TemporaryHost *> *pcs = [MainFrameViewController bureauPairedHosts];
+    if (pcs.count > 0) {
+        NSMutableArray *screenRows = [NSMutableArray array];
+        BOOL several = pcs.count > 1;
+        for (TemporaryHost *host in pcs) {
+            [screenRows addObject:@{@"t": BureauDisplayName(host), @"k": @"value",
+                                    @"val": BureauScreenModeName(BureauScreenChoice(BureauHostKey(host))),
+                                    @"run": BureauCopy(^{ [weakSelf bureauOpenScreenPageFor:host showName:several]; })}];
+        }
+        NSMutableArray *sections = [_sections mutableCopy];
+        [sections insertObject:@{@"h": @"Écran du PC", @"r": screenRows} atIndex:2];
+        _sections = sections;
+    }
     // Mode Jeu (iOS 18 and later). iOS turns it on by itself at each launch (Accio PC declares
     // itself a game: LSSupportsGameMode, GCSupportsGameMode, games category) and no app can switch
     // it or read it. The row says who manages it, when to keep it, and where to switch it.
@@ -7105,6 +7999,71 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     [self presentViewController:nav animated:YES completion:nil];
 }
 
+#if DEBUG && !TARGET_OS_TV
+// Simulator screenshots (.github/workflows/captures.yml): launched with "-AccioCapture <page>", the
+// app opens that page of the settings with sample PCs, "-AccioCaptureLandscape" in landscape.
+// Pages: reglages, reglages-1 (one PC), ecran-1 (one PC, no companion), ecran-bureau, ecran-salon,
+// ecran-portable, ecran-grenier. Debug builds only: never in the IPA (Release).
+- (void)bureauCaptureIfAsked {
+    static BOOL done;
+    NSArray<NSString *> *args = [NSProcessInfo processInfo].arguments;
+    NSUInteger at = [args indexOfObject:@"-AccioCapture"];
+    if (done || at == NSNotFound || at + 1 >= args.count) {
+        return;
+    }
+    done = YES;
+    NSString *what = args[at + 1];
+    NSArray<NSString *> *names = @[@"PC Bureau", @"PC Salon", @"Portable de Sofiane", @"Mini PC du grenier"];
+    NSMutableArray<TemporaryHost *> *hosts = [NSMutableArray array];
+    for (NSUInteger i = 0; i < names.count; i++) {
+        TemporaryHost *host = [[TemporaryHost alloc] init];
+        host.name = names[i];
+        host.uuid = [NSString stringWithFormat:@"capture-%lu", (unsigned long)i + 1];
+        host.pairState = PairStatePaired;
+        host.state = StateOnline;
+        [hosts addObject:host];
+    }
+    NSDictionary *all = @{@"eteint": @"ok", @"cote": @"ok", @"meme": @"ok", @"telquel": @"ok"};
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:@{
+        @"capture-2": @{@"modes": all, @"largeur": @2560, @"hauteur": @1440},
+        @"capture-3": @{@"modes": @{@"eteint": @"ok", @"cote": @"ok", @"meme": @"impossible", @"telquel": @"ok"},
+                        @"largeur": @1920, @"hauteur": @1200},
+        @"capture-4": @{@"modes": @{@"eteint": @"ok", @"cote": @"aucun_ecran", @"meme": @"aucun_ecran", @"telquel": @"aucun_ecran"}},
+    } forKey:BUREAU_SCREEN_MODES_KEY];
+    [defaults setObject:@{@"capture-1": @"eteint", @"capture-2": @"cote", @"capture-3": @"telquel", @"capture-4": @"eteint"}
+                 forKey:BUREAU_SCREEN_CHOICE_KEY];
+    [defaults setObject:@{@"capture-3": @YES} forKey:BUREAU_SCREEN_FILL_KEY];
+    BOOL one = [what hasSuffix:@"-1"];
+    BureauCaptureHosts = one ? @[hosts[0]] : hosts;
+    NSDictionary *pages = @{@"ecran-1": @0, @"ecran-bureau": @0, @"ecran-salon": @1, @"ecran-portable": @2, @"ecran-grenier": @3};
+    NSNumber *page = pages[what];
+    if ([args containsObject:@"-AccioCaptureLandscape"]) {
+        if (@available(iOS 16.0, *)) {
+            UIWindowSceneGeometryPreferencesIOS *landscape =
+                [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscapeRight];
+            [self.view.window.windowScene requestGeometryUpdateWithPreferences:landscape errorHandler:nil];
+        }
+    }
+    __weak typeof(self) weakSelf = self;
+    BureauAfter(1.0, ^{
+        [weakSelf bureauShowSettings];
+        if (page == nil) {
+            return;
+        }
+        BureauAfter(1.0, ^{
+            UINavigationController *nav = (UINavigationController *)weakSelf.presentedViewController;
+            if (![nav isKindOfClass:[UINavigationController class]]) {
+                return;
+            }
+            BureauScreenViewController *screen = [[BureauScreenViewController alloc] initWithHost:hosts[page.unsignedIntegerValue]
+                                                                                           showName:!one];
+            [nav pushViewController:screen animated:NO];
+        });
+    });
+}
+#endif
+
 // A session closes: the cards of the other PCs keep what they show until the PC has answered, and a
 // little after. The search for PCs that starts again then can make them go out and light up again
 // (build 74), which looked as if they were part of it: only the PC's own card reacts.
@@ -7240,6 +8199,24 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     }
     NSString *name = [_bureauTailscale[@"targetName"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"targetName"] : @"";
     return name.length > 0 ? name : @"un autre PC";
+}
+
++ (NSArray<TemporaryHost *> *)bureauPairedHosts {
+#if DEBUG
+    if (BureauCaptureHosts != nil) {
+        return BureauCaptureHosts;
+    }
+#endif
+    NSArray *all;
+    @synchronized (hostList) {
+        all = [hostList allObjects] ?: @[];
+    }
+    NSPredicate *paired = [NSPredicate predicateWithBlock:^BOOL(TemporaryHost *host, NSDictionary *bindings) {
+        return BureauHostIsPaired(host);
+    }];
+    return [[all filteredArrayUsingPredicate:paired] sortedArrayUsingComparator:^NSComparisonResult(TemporaryHost *a, TemporaryHost *b) {
+        return [BureauDisplayName(a) localizedStandardCompare:BureauDisplayName(b)];
+    }];
 }
 
 - (NSUInteger)bureauPairedCount {
@@ -9152,6 +10129,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 #if !TARGET_OS_TV
     // Moonlight Bureau: default phone profile on first launch
     [[[DataManager alloc] init] applyBureauProfileIfNeeded];
+#if DEBUG
+    [self bureauCaptureIfAsked];
+#endif
 #endif
     
 #if !TARGET_OS_TV

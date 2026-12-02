@@ -79,6 +79,58 @@ static inline UIColor *BureauFailEmber(void) { return BureauSRGB(0.6585, 0.2137,
 static inline UIColor *BureauSmoke(void)     { return BureauSRGB(0.5075, 0.5334, 0.5168); }
 static inline UIColor *BureauColdEmber(void) { return BureauSRGB(0.2610, 0.2891, 0.2713); }
 
+#pragma mark "Écran du PC" scene (0.12.0-alpha)
+
+// The iPhone and the PC's screen drawn small in the settings, one scene per mode. Light / dark.
+// Stage oklch(0.965 0.005) #F1F4F2 / (0.215 0.010) #161B18
+static inline UIColor *BureauScreenStage(void) {
+    return BureauLightDark(BureauSRGB(0.9442, 0.9586, 0.9492), BureauSRGB(0.0852, 0.1055, 0.0928));
+}
+// Body of both devices (0.985 0.003) #F8FBF9 / (0.30 0.012) #29302B; their outline is the list's
+// ember (l_braise 3.0:1, d_braise 3.8:1 on the stage)
+static inline UIColor *BureauScreenDevice(void) {
+    return BureauLightDark(BureauSRGB(0.9743, 0.9830, 0.9774), BureauSRGB(0.1608, 0.1871, 0.1705));
+}
+static inline UIColor *BureauScreenDeviceLine(void) {
+    return BureauLightDark(BureauListEmberLight(), BureauListEmberDark());
+}
+// Wallpaper of the desktop, top left to bottom right: (0.82 0.095) #8ED7AD → (0.62 0.120) #389C6A /
+// (0.62 0.115) #3D9B6B → (0.38 0.075) #164E33
+static inline UIColor *BureauScreenWall1(void) {
+    return BureauLightDark(BureauSRGB(0.5569, 0.8440, 0.6773), BureauSRGB(0.2406, 0.6070, 0.4200));
+}
+static inline UIColor *BureauScreenWall2(void) {
+    return BureauLightDark(BureauSRGB(0.2187, 0.6101, 0.4150), BureauSRGB(0.0874, 0.3065, 0.1986));
+}
+// A window: white / (0.94 0.015) #E3EEE7; its title bar (0.90 0.040) #C9E7D4 / (0.80 0.050) #A4C8B2;
+// its lines of text (0.92 0.015) #DDE8E1 / (0.85 0.020) #C4D2C9
+static inline UIColor *BureauScreenWindow(void) {
+    return BureauLightDark(UIColor.whiteColor, BureauSRGB(0.8916, 0.9348, 0.9071));
+}
+static inline UIColor *BureauScreenWindowBar(void) {
+    return BureauLightDark(BureauSRGB(0.7883, 0.9042, 0.8315), BureauSRGB(0.6418, 0.7844, 0.6965));
+}
+static inline UIColor *BureauScreenWindowLine(void) {
+    return BureauLightDark(BureauSRGB(0.8659, 0.9088, 0.8813), BureauSRGB(0.7669, 0.8233, 0.7873));
+}
+// Taskbar (0.98 0.006) #F5FAF7 at 85 % / (0.21 0.015) #131A16 at 88 %; its icons (0.60 0.100) #459269 /
+// (0.80 0.060) #9ECAAF
+static inline UIColor *BureauScreenTaskbar(void) {
+    return BureauLightDark([BureauSRGB(0.9618, 0.9791, 0.9679) colorWithAlphaComponent:0.85],
+                           [BureauSRGB(0.0729, 0.1038, 0.0849) colorWithAlphaComponent:0.88]);
+}
+static inline UIColor *BureauScreenTaskIcon(void) {
+    return BureauLightDark(BureauSRGB(0.2709, 0.5734, 0.4119), BureauSRGB(0.6193, 0.7922, 0.6869));
+}
+// A screen that is off: the hearth / (0.15 0.008) #080C0A, with a faint white reflection
+static inline UIColor *BureauScreenOff(void) {
+    return BureauLightDark(BureauHearth(), BureauSRGB(0.0332, 0.0479, 0.0386));
+}
+// Light of the chosen scene behind the iPhone: the list's flame
+static inline UIColor *BureauScreenGlow(void) {
+    return BureauLightDark(BureauListFlameLight(), BureauListFlameDark());
+}
+
 #pragma mark Hearth geometry (same as design/accio-pc-icone.svg, 1024 x 1024 space)
 
 // The whole drawing is moved 20 up in the icon (optical centre): applied here too
