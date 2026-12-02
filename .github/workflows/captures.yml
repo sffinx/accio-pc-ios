@@ -3,8 +3,12 @@ name: Captures Accio PC
 # Vérification visuelle avant une publication : compile l'appli pour le simulateur (Debug) et
 # photographie des pages sur plusieurs iPhone, en sombre et en clair, en paysage et en très grand
 # texte. Les pages s'ouvrent seules avec des PC d'exemple (« -AccioCapture <page> », compilé en
-# Debug seulement, jamais dans l'IPA). Lancement manuel, rien n'est publié.
+# Debug seulement, jamais dans l'IPA). Rien n'est publié. Lancement manuel, ou en poussant une
+# branche « essai/… » (un workflow manuel n'est proposé que s'il existe déjà sur `bureau`).
 on:
+  push:
+    branches:
+      - 'essai/**'
   workflow_dispatch:
     inputs:
       pages:
@@ -74,7 +78,7 @@ jobs:
 
       - name: Captures
         env:
-          PAGES: ${{ inputs.pages }}
+          PAGES: ${{ inputs.pages || 'reglages reglages-1 ecran-1 ecran-salon ecran-portable ecran-grenier' }}
         run: |
           set -euo pipefail
           APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
