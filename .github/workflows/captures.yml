@@ -110,7 +110,8 @@ jobs:
             local udid=$1 label=$2 suffix=$3; shift 3
             for page in $PAGES; do
               xcrun simctl launch --terminate-running-process "$udid" "$BUNDLE" -AccioCapture "$page" "$@" > /dev/null
-              sleep 6
+              # La page s'ouvre en 2 s après le lancement, plus la montée de la feuille : marge pour un runner lent
+              sleep 10
               xcrun simctl io "$udid" screenshot --type=png "captures/$label-$page$suffix.png" > /dev/null 2>&1
             done
             xcrun simctl terminate "$udid" "$BUNDLE" || true
