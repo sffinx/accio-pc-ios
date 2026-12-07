@@ -1229,10 +1229,12 @@
 					"$(PROJECT_DIR)/libs/SDL2/lib/iOS",
 					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS",
 					"$(PROJECT_DIR)/libs/tsbridge/lib/iOS",
+					"$(PROJECT_DIR)/libs/acciocode/lib/iOS",
 				);
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
 					"$(inherited)",
 					"-ltsbridge",
+					"-lacciocode",
 					"-lresolv",
 					"-framework",
 					Security,
@@ -1248,6 +1250,7 @@
 					"$(PROJECT_DIR)/libs/opus/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/SDL2/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS-Sim",
+					"$(PROJECT_DIR)/libs/acciocode/lib/iOS-Sim",
 				);
 				MARKETING_VERSION = 9.0.2;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.moonlight-stream.Moonlight";
@@ -1293,10 +1296,12 @@
 					"$(PROJECT_DIR)/libs/SDL2/lib/iOS",
 					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS",
 					"$(PROJECT_DIR)/libs/tsbridge/lib/iOS",
+					"$(PROJECT_DIR)/libs/acciocode/lib/iOS",
 				);
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
 					"$(inherited)",
 					"-ltsbridge",
+					"-lacciocode",
 					"-lresolv",
 					"-framework",
 					Security,
@@ -1312,6 +1317,7 @@
 					"$(PROJECT_DIR)/libs/opus/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/SDL2/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS-Sim",
+					"$(PROJECT_DIR)/libs/acciocode/lib/iOS-Sim",
 				);
 				MARKETING_VERSION = 9.0.2;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.moonlight-stream.Moonlight";

@@ -44,6 +44,10 @@
     _serverCert = serverCert;
 }
 
+- (void) setDeviceName:(NSString*) name {
+    _deviceName = [name stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]] ?: deviceName;
+}
+
 - (id) initWithHost:(TemporaryHost*) host {
     self = [self initWithAddress:host.activeAddress httpsPort:host.httpsPort serverCert:host.serverCert];
     _host = host;

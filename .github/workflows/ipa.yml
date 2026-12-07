@@ -101,6 +101,20 @@ jobs:
           ls -l ../lib/iOS
           grep tailscale.com go.mod
 
+      - name: Code manuel d'association (libacciocode.a, iOS arm64)
+        # Bibliothèque Rust de l'appli : SPAKE2, preuve et boîte du PC, au format du compagnon
+        # (docs/collage.md). Essais unitaires sur le Mac du runner, puis compilation pour l'iPhone.
+        working-directory: libs/acciocode
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.91.1 --profile minimal --target aarch64-apple-ios
+          export IPHONEOS_DEPLOYMENT_TARGET=15.0
+          cargo +1.91.1 test --locked
+          cargo +1.91.1 build --locked --release --target aarch64-apple-ios
+          mkdir -p lib/iOS
+          cp target/aarch64-apple-ios/release/libacciocode.a lib/iOS/
+          ls -l lib/iOS
+
       - name: Build Release (iphoneos, non signé)
         run: |
           set -o pipefail

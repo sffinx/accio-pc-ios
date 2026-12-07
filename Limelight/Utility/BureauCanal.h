@@ -1,0 +1,35 @@
+//
+//  BureauCanal.h
+//  Accio PC
+//
+//  Versioned messages with Accio PC on the PC (ACCIO1): one connection kept open per paired PC, on
+//  the double-certificate channel (HTTP port of the PC's engine minus 3), with the same mutual TLS
+//  as the clipboard (the PC's pinned certificate, the app's pairing certificate). One JSON object
+//  per line: bonjour, then pc.etat and ecran.modes from the PC at each change; ecran.choix from the
+//  app; ping every 5 s. Contract: docs/collage.md of the companion. A PC without Accio PC closes
+//  the connection: tried again later, less and less often.
+//  Header only (not in the Xcode project): import it by relative path. Implemented in Utils.m.
+//
+
+#import <Foundation/Foundation.h>
+
+@interface BureauCanal : NSObject
++ (instancetype)shared;
+
+// Each message of a PC except pong (bonjour, pc.etat, ecran.modes, ecran.choix, pc.evenement,
+// erreur, mise_a_jour), on the main thread, with the key of the PC
+@property (nonatomic, copy) void (^onMessage)(NSString *key, NSDictionary *message);
+
+// PCs to stay connected with: key → @{@"addresses": @[@"host:port", ...] (HTTP ports of the engine,
+// in the order to try), @"cert": NSData (the PC's certificate, DER)}. Connections to the others close.
+- (void)watch:(NSDictionary<NSString *, NSDictionary *> *)pcs;
+// Closes everything (app in the background)
+- (void)stopAll;
+
+// Sends a message (a dictionary with a "type") to a PC: at once when connected, else when it
+// connects (dropped after 30 s). Returns its "id" (a number given here).
+- (NSInteger)send:(NSDictionary *)message to:(NSString *)key;
+
+// A message of this PC arrived less than 12 s ago (no state shown otherwise: "Recherche")
+- (BOOL)isLive:(NSString *)key;
+@end

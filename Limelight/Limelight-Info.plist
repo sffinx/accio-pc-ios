@@ -58,6 +58,8 @@
 	<array>
 		<string>_nvstream._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Pour lire le QR code du PC.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pour trouver le PC sur le réseau local et s'y connecter.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

@@ -48,6 +48,10 @@
 #import "../Utility/BureauMotion.h"
 #import "../Utility/BureauFire.h"
 #import "../Utility/BureauMessageCard.h"
+#import "../Utility/BureauAssociation.h"
+#import "accio_code.h"
+#import <AVFoundation/AVFoundation.h>
+#include <arpa/inet.h>
 #import "HttpResponse.h"
 #import "HttpRequest.h"
 
@@ -5013,6 +5017,600 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
 @end
 #endif
 
+#if !TARGET_OS_TV
+#pragma mark - Accio PC: association by QR code or manual code (BureauAssociation.h)
+
+static NSString *const BureauBase32Alphabet = @"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+// RFC 4648 base 32 without padding, as the PC writes it; nil if a character is not of the alphabet
+// or the unused bits of the last character are not zero
+static NSData *BureauBase32Decode(NSString *text) {
+    NSMutableData *bytes = [NSMutableData data];
+    uint32_t buffer = 0;
+    int bits = 0;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        NSUInteger value = [BureauBase32Alphabet rangeOfString:[text substringWithRange:NSMakeRange(i, 1)]].location;
+        if (value == NSNotFound) {
+            return nil;
+        }
+        buffer = (buffer << 5) | (uint32_t)value;
+        bits += 5;
+        if (bits >= 8) {
+            uint8_t byte = (uint8_t)(buffer >> (bits - 8));
+            [bytes appendBytes:&byte length:1];
+            bits -= 8;
+        }
+        buffer &= (1u << bits) - 1;
+    }
+    return buffer == 0 ? bytes : nil;
+}
+
+static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
+    NSCharacterSet *outside = [[NSCharacterSet characterSetWithCharactersInString:allowed] invertedSet];
+    return text.length > 0 && [text rangeOfCharacterFromSet:outside].location == NSNotFound;
+}
+
+@implementation BureauAssociation
+
+- (NSString *)addressPort {
+    return [Utils addressAndPortToAddressPortString:self.address port:self.port];
+}
+
+// ACCIO:1:<token>:<fingerprint>:<code>:<address>[:<port>] (companion, src/association.rs):
+// fingerprint = the first 128 bits of the SHA-256 of the engine certificate in base 32, address =
+// the IPv4 in 8 hexadecimal digits, port only when it is not 48989
++ (instancetype)associationFromQRCode:(NSString *)text newer:(BOOL *)newer {
+    if (newer != NULL) {
+        *newer = NO;
+    }
+    NSArray<NSString *> *parts = [text componentsSeparatedByString:@":"];
+    if (parts.count < 2 || ![parts[0] isEqualToString:@"ACCIO"]) {
+        return nil;
+    }
+    if (![parts[1] isEqualToString:@"1"]) {
+        if (newer != NULL && BureauAllCharacters(parts[1], @"0123456789") && parts[1].integerValue > 1) {
+            *newer = YES;
+        }
+        return nil;
+    }
+    if (parts.count != 6 && parts.count != 7) {
+        return nil;
+    }
+    NSString *token = parts[2];
+    NSData *fingerprint = parts[3].length == 26 ? BureauBase32Decode(parts[3]) : nil;
+    NSString *pin = parts[4];
+    NSString *hex = parts[5];
+    if (token.length != 16 || !BureauAllCharacters(token, BureauBase32Alphabet) || fingerprint.length != 16 ||
+        pin.length != 4 || !BureauAllCharacters(pin, @"0123456789") ||
+        hex.length != 8 || !BureauAllCharacters(hex, @"0123456789ABCDEF")) {
+        return nil;
+    }
+    unsigned int port = 48989;
+    if (parts.count == 7) {
+        if (parts[6].length > 5 || !BureauAllCharacters(parts[6], @"0123456789")) {
+            return nil;
+        }
+        port = (unsigned int)parts[6].integerValue;
+        if (port == 0 || port > 65535) {
+            return nil;
+        }
+    }
+    unsigned int ip = 0;
+    [[NSScanner scannerWithString:hex] scanHexInt:&ip];
+    BureauAssociation *association = [[BureauAssociation alloc] init];
+    association.token = token;
+    association.fingerprint = fingerprint;
+    association.pin = pin;
+    association.address = [NSString stringWithFormat:@"%u.%u.%u.%u", (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF];
+    association.port = (unsigned short)port;
+    return association;
+}
+
+// What the PC's box holds after the manual code: {"jeton", "empreinte" (64 hexadecimal digits),
+// "code", "port", "nom"} (companion, docs/collage.md)
++ (instancetype)associationFromBox:(NSData *)box address:(NSString *)address {
+    NSDictionary *content = [NSJSONSerialization JSONObjectWithData:box options:0 error:nil];
+    if (![content isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    NSString *token = content[@"jeton"], *hex = content[@"empreinte"], *pin = content[@"code"], *name = content[@"nom"];
+    NSNumber *port = content[@"port"];
+    if (![token isKindOfClass:[NSString class]] || token.length != 16 || !BureauAllCharacters(token, BureauBase32Alphabet) ||
+        ![hex isKindOfClass:[NSString class]] || hex.length != 64 || !BureauAllCharacters(hex.lowercaseString, @"0123456789abcdef") ||
+        ![pin isKindOfClass:[NSString class]] || pin.length != 4 || !BureauAllCharacters(pin, @"0123456789") ||
+        ![port isKindOfClass:[NSNumber class]] || port.integerValue <= 0 || port.integerValue > 65535) {
+        return nil;
+    }
+    BureauAssociation *association = [[BureauAssociation alloc] init];
+    association.token = token;
+    association.fingerprint = [Utils hexToBytes:hex];
+    association.pin = pin;
+    association.address = address;
+    association.port = (unsigned short)port.integerValue;
+    association.name = [name isKindOfClass:[NSString class]] ? name : nil;
+    association.manual = YES;
+    return association.fingerprint.length == 32 ? association : nil;
+}
+@end
+
+#pragma mark Scanner
+
+@interface BureauScannerViewController () <AVCaptureMetadataOutputObjectsDelegate>
+@end
+
+@implementation BureauScannerViewController {
+    UIView *_finder;                       // the camera, in a rounded square
+    CAShapeLayer *_corners;                // emerald corners over it
+    UIView *_unavailable;                  // instead of the picture: no camera, or refused
+    UILabel *_unavailableLabel;
+    UIButton *_allow;
+    UIVisualEffectView *_hint;             // capsule at the bottom of the camera: what was seen
+    UILabel *_hintLabel;
+    UIButton *_code;
+    UIButton *_address;
+    AVCaptureSession *_session;
+    AVCaptureVideoPreviewLayer *_preview;
+    id _rotation;                          // AVCaptureDeviceRotationCoordinator (iOS 17+)
+    dispatch_queue_t _sessionQueue;
+    NSString *_lastSeen;
+    NSUInteger _hintGeneration;
+    BOOL _done;
+#if DEBUG
+    BOOL _sample;                          // simulator screenshots: a PC's QR code instead of the camera
+#endif
+}
+
+static void *BureauScannerRotationContext = &BureauScannerRotationContext;
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Ajouter un PC";
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
+                                                                                           target:self action:@selector(bureauClose)];
+    _sessionQueue = dispatch_queue_create("accio.scanner", DISPATCH_QUEUE_SERIAL);
+
+    _finder = [[UIView alloc] init];
+    _finder.backgroundColor = BureauHearth();
+    _finder.layer.cornerRadius = 28;
+    _finder.layer.cornerCurve = kCACornerCurveContinuous;
+    _finder.clipsToBounds = YES;
+    // The camera is dark whatever the phone: its texts and buttons too
+    _finder.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    _finder.accessibilityLabel = @"Appareil photo";
+    [self.view addSubview:_finder];
+
+    _corners = [CAShapeLayer layer];
+    _corners.fillColor = nil;
+    _corners.strokeColor = BureauFlame().CGColor;
+    _corners.lineWidth = 5;
+    _corners.lineCap = kCALineCapRound;
+    _corners.lineJoin = kCALineJoinRound;
+    _corners.hidden = YES;
+    [_finder.layer addSublayer:_corners];
+
+    _unavailable = [[UIView alloc] init];
+    _unavailable.hidden = YES;
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:34 weight:UIImageSymbolWeightMedium];
+    UIImageView *symbol = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"camera" withConfiguration:config]];
+    symbol.tintColor = BureauFlame();
+    symbol.tag = 1;
+    [_unavailable addSubview:symbol];
+    _unavailableLabel = [[UILabel alloc] init];
+    _unavailableLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    _unavailableLabel.adjustsFontForContentSizeCategory = YES;
+    _unavailableLabel.textColor = UIColor.labelColor;
+    _unavailableLabel.textAlignment = NSTextAlignmentCenter;
+    _unavailableLabel.numberOfLines = 0;
+    [_unavailable addSubview:_unavailableLabel];
+    __weak typeof(self) weakSelf = self;
+    _allow = BureauGlassButton(@"Autoriser", BureauMessagePrimary, self.traitCollection, ^{
+        [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+    });
+    _allow.hidden = YES;
+    [_unavailable addSubview:_allow];
+    [_finder addSubview:_unavailable];
+
+    _hint = [[UIVisualEffectView alloc] initWithEffect:BureauGlassEffect()];
+    _hint.layer.cornerRadius = 18;
+    _hint.layer.cornerCurve = kCACornerCurveContinuous;
+    _hint.clipsToBounds = YES;
+    _hint.alpha = 0;
+    _hintLabel = [[UILabel alloc] init];
+    _hintLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    _hintLabel.adjustsFontForContentSizeCategory = YES;
+    _hintLabel.textColor = UIColor.labelColor;
+    _hintLabel.textAlignment = NSTextAlignmentCenter;
+    _hintLabel.numberOfLines = 0;
+    [_hint.contentView addSubview:_hintLabel];
+    [_finder addSubview:_hint];
+
+    _code = BureauGlassButton(@"Saisir le code", BureauMessagePlain, self.traitCollection, ^{
+        [weakSelf bureauLeave:^(BureauScannerViewController *s) {
+            if (s.onManualCode != nil) {
+                s.onManualCode();
+            }
+        }];
+    });
+    _address = BureauGlassButton(@"Saisir une adresse", BureauMessagePlain, self.traitCollection, ^{
+        [weakSelf bureauLeave:^(BureauScannerViewController *s) {
+            if (s.onAddress != nil) {
+                s.onAddress();
+            }
+        }];
+    });
+    for (UIButton *button in @[_code, _address]) {
+        button.translatesAutoresizingMaskIntoConstraints = YES;
+        [self.view addSubview:button];
+    }
+
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauStartCamera)
+                                                 name:UIApplicationDidBecomeActiveNotification object:nil];
+#if DEBUG
+    _sample = [[NSProcessInfo processInfo].arguments containsObject:@"-AccioCaptureScanner"];
+#endif
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (_rotation != nil) {
+        [_rotation removeObserver:self forKeyPath:@"videoRotationAngleForHorizonLevelPreview" context:BureauScannerRotationContext];
+    }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self bureauStartCamera];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    AVCaptureSession *session = _session;
+    dispatch_async(_sessionQueue, ^{
+        [session stopRunning];
+    });
+}
+
+- (void)bureauClose {
+    [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+}
+
+// Closes the scanner, then does what was asked
+- (void)bureauLeave:(void (^)(BureauScannerViewController *))then {
+    if (_done) {
+        return;
+    }
+    _done = YES;
+    [self.navigationController dismissViewControllerAnimated:YES completion:^{
+        then(self);
+    }];
+}
+
+#pragma mark Camera
+
+- (void)bureauStartCamera {
+#if DEBUG
+    if (_sample) {
+        [self bureauShowSample];
+        return;
+    }
+#endif
+    if (_done || _session != nil) {
+        if (_session != nil && !_done) {
+            AVCaptureSession *session = _session;
+            dispatch_async(_sessionQueue, ^{
+                if (!session.isRunning) {
+                    [session startRunning];
+                }
+            });
+        }
+        return;
+    }
+    AVCaptureDevice *camera = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+    if (camera == nil) {
+        [self bureauShowUnavailable:@"Aucun appareil photo" allow:NO];
+        return;
+    }
+    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]) {
+        case AVAuthorizationStatusAuthorized:
+            [self bureauConfigure:camera];
+            break;
+        case AVAuthorizationStatusNotDetermined: {
+            __weak typeof(self) weakSelf = self;
+            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (granted) {
+                        [weakSelf bureauConfigure:camera];
+                    } else {
+                        [weakSelf bureauShowUnavailable:@"Appareil photo refusé" allow:YES];
+                    }
+                });
+            }];
+            break;
+        }
+        default:
+            [self bureauShowUnavailable:@"Appareil photo refusé" allow:YES];
+            break;
+    }
+}
+
+- (void)bureauConfigure:(AVCaptureDevice *)camera {
+    if (_session != nil || _done) {
+        return;
+    }
+    NSError *error = nil;
+    AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:camera error:&error];
+    AVCaptureSession *session = [[AVCaptureSession alloc] init];
+    AVCaptureMetadataOutput *output = [[AVCaptureMetadataOutput alloc] init];
+    if (input == nil || ![session canAddInput:input] || ![session canAddOutput:output]) {
+        [self bureauShowUnavailable:@"Appareil photo indisponible" allow:NO];
+        return;
+    }
+    [session beginConfiguration];
+    session.sessionPreset = AVCaptureSessionPresetHigh;
+    [session addInput:input];
+    [session addOutput:output];
+    [session commitConfiguration];
+    if (![output.availableMetadataObjectTypes containsObject:AVMetadataObjectTypeQRCode]) {
+        [self bureauShowUnavailable:@"Appareil photo indisponible" allow:NO];
+        return;
+    }
+    output.metadataObjectTypes = @[AVMetadataObjectTypeQRCode];
+    [output setMetadataObjectsDelegate:self queue:dispatch_get_main_queue()];
+    _session = session;
+    _preview = [AVCaptureVideoPreviewLayer layerWithSession:session];
+    _preview.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    [_finder.layer insertSublayer:_preview atIndex:0];
+    if (@available(iOS 17.0, *)) {
+        AVCaptureDeviceRotationCoordinator *rotation = [[AVCaptureDeviceRotationCoordinator alloc] initWithDevice:camera previewLayer:_preview];
+        [rotation addObserver:self forKeyPath:@"videoRotationAngleForHorizonLevelPreview"
+                      options:NSKeyValueObservingOptionInitial context:BureauScannerRotationContext];
+        _rotation = rotation;
+    }
+    _unavailable.hidden = YES;
+    _corners.hidden = NO;
+    [self.view setNeedsLayout];
+    dispatch_async(_sessionQueue, ^{
+        [session startRunning];
+    });
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != BureauScannerRotationContext) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self bureauRotatePreview];
+    });
+}
+
+// The picture stays level whatever the orientation of the screen
+- (void)bureauRotatePreview {
+    AVCaptureConnection *connection = _preview.connection;
+    if (connection == nil) {
+        return;
+    }
+    if (@available(iOS 17.0, *)) {
+        AVCaptureDeviceRotationCoordinator *rotation = _rotation;
+        CGFloat angle = rotation.videoRotationAngleForHorizonLevelPreview;
+        if ([connection isVideoRotationAngleSupported:angle]) {
+            connection.videoRotationAngle = angle;
+        }
+    } else if (connection.isVideoOrientationSupported) {
+        switch (self.view.window.windowScene.interfaceOrientation) {
+            case UIInterfaceOrientationLandscapeLeft:  connection.videoOrientation = AVCaptureVideoOrientationLandscapeLeft; break;
+            case UIInterfaceOrientationLandscapeRight: connection.videoOrientation = AVCaptureVideoOrientationLandscapeRight; break;
+            default:                                   connection.videoOrientation = AVCaptureVideoOrientationPortrait; break;
+        }
+    }
+}
+
+- (void)bureauShowUnavailable:(NSString *)text allow:(BOOL)allow {
+    _unavailableLabel.text = text;
+    _allow.hidden = !allow;
+    _unavailable.hidden = NO;
+    _corners.hidden = YES;
+    [self.view setNeedsLayout];
+}
+
+- (void)captureOutput:(AVCaptureOutput *)output didOutputMetadataObjects:(NSArray<__kindof AVMetadataObject *> *)metadataObjects
+       fromConnection:(AVCaptureConnection *)connection {
+    if (_done) {
+        return;
+    }
+    for (AVMetadataObject *object in metadataObjects) {
+        if (![object isKindOfClass:[AVMetadataMachineReadableCodeObject class]]) {
+            continue;
+        }
+        NSString *text = ((AVMetadataMachineReadableCodeObject *)object).stringValue;
+        if (text.length == 0) {
+            continue;
+        }
+        BOOL newer = NO;
+        BureauAssociation *association = [BureauAssociation associationFromQRCode:text newer:&newer];
+        if (association != nil) {
+            BureauHaptic(BureauHapticSuccess);
+            AVCaptureSession *session = _session;
+            dispatch_async(_sessionQueue, ^{
+                [session stopRunning];
+            });
+            [self bureauLeave:^(BureauScannerViewController *s) {
+                if (s.onAssociation != nil) {
+                    s.onAssociation(association);
+                }
+            }];
+            return;
+        }
+        // Another code: said once while it stays in view
+        if (![text isEqualToString:_lastSeen]) {
+            _lastSeen = text;
+            BureauHaptic(BureauHapticWarning);
+            [self bureauHint:newer ? @"Mets à jour Accio PC sur l'iPhone" : @"Ce n'est pas le code d'un PC"];
+        }
+        return;
+    }
+}
+
+- (void)bureauHint:(NSString *)text {
+    _hintLabel.text = text;
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+    NSUInteger generation = ++_hintGeneration;
+    [UIView animateWithDuration:BureauMotionQuick animations:^{
+        self->_hint.alpha = 1;
+    }];
+    __weak typeof(self) weakSelf = self;
+    BureauAfter(3, ^{
+        BureauScannerViewController *strongSelf = weakSelf;
+        if (strongSelf == nil || strongSelf->_hintGeneration != generation) {
+            return;
+        }
+        strongSelf->_lastSeen = nil;
+        [UIView animateWithDuration:BureauMotionQuick animations:^{
+            strongSelf->_hint.alpha = 0;
+        }];
+    });
+}
+
+#if DEBUG
+// Simulator screenshots: the QR code of a PC as the camera would show it
+- (void)bureauShowSample {
+    if (_finder.subviews.firstObject.tag == 77) {
+        return;
+    }
+    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [filter setValue:[@"ACCIO:1:K7F2QXM4TRDA3VW8:Q4ZT7M2KX9FWD3RB6NYC8PHV5G:4821:C0A8010A" dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    [filter setValue:@"H" forKey:@"inputCorrectionLevel"];
+    CIImage *code = [filter.outputImage imageByApplyingTransform:CGAffineTransformMakeScale(12, 12)];
+    CGImageRef cg = [[CIContext context] createCGImage:code fromRect:code.extent];
+    UIImageView *image = [[UIImageView alloc] initWithImage:[UIImage imageWithCGImage:cg]];
+    CGImageRelease(cg);
+    image.layer.magnificationFilter = kCAFilterNearest;
+    image.contentMode = UIViewContentModeScaleAspectFit;
+    UIView *paper = [[UIView alloc] init];
+    paper.tag = 77;
+    paper.backgroundColor = BureauCore();
+    paper.layer.cornerRadius = 14;
+    [paper addSubview:image];
+    image.tag = 78;
+    [_finder insertSubview:paper atIndex:0];
+    _corners.hidden = NO;
+    [self.view setNeedsLayout];
+}
+#endif
+
+#pragma mark Layout
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UIEdgeInsets insets = self.view.safeAreaInsets;
+    CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, insets);
+    CGFloat margin = 24;
+    CGFloat gap = 12;
+    BOOL wide = safe.size.width > safe.size.height;
+    CGFloat buttonsWidth = wide ? MIN(360, (safe.size.width - 3 * margin) / 2) : MIN(420, safe.size.width - 2 * margin);
+    CGFloat codeHeight = MAX(50, [_code sizeThatFits:CGSizeMake(buttonsWidth, CGFLOAT_MAX)].height);
+    CGFloat addressHeight = MAX(50, [_address sizeThatFits:CGSizeMake(buttonsWidth, CGFLOAT_MAX)].height);
+    CGFloat buttonsHeight = codeHeight + gap + addressHeight;
+    CGFloat side;
+    CGRect finder;
+    CGFloat buttonsX, buttonsY;
+    if (wide) {
+        side = MAX(120, MIN(safe.size.height - 2 * margin, safe.size.width - buttonsWidth - 3 * margin));
+        CGFloat total = side + margin + buttonsWidth;
+        CGFloat x = safe.origin.x + (safe.size.width - total) / 2;
+        finder = CGRectMake(x, safe.origin.y + (safe.size.height - side) / 2, side, side);
+        buttonsX = x + side + margin;
+        buttonsY = safe.origin.y + (safe.size.height - buttonsHeight) / 2;
+    } else {
+        CGFloat room = safe.size.height - 2 * margin - 2 * margin - buttonsHeight;
+        side = MAX(120, MIN(buttonsWidth, room));
+        CGFloat total = side + 2 * margin + buttonsHeight;
+        CGFloat top = safe.origin.y + MAX(margin, (safe.size.height - total) / 2 - margin);
+        finder = CGRectMake(safe.origin.x + (safe.size.width - side) / 2, top, side, side);
+        buttonsX = safe.origin.x + (safe.size.width - buttonsWidth) / 2;
+        buttonsY = CGRectGetMaxY(finder) + 2 * margin;
+    }
+    _finder.frame = CGRectIntegral(finder);
+    _code.frame = CGRectMake(buttonsX, buttonsY, buttonsWidth, codeHeight);
+    _address.frame = CGRectMake(buttonsX, buttonsY + codeHeight + gap, buttonsWidth, addressHeight);
+
+    CGRect inside = _finder.bounds;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _preview.frame = inside;
+    _corners.frame = inside;
+    _corners.path = [self bureauCornersIn:CGRectInset(inside, 22, 22)].CGPath;
+    [CATransaction commit];
+    [self bureauRotatePreview];
+
+    // No camera: the symbol, the text and the button, centred
+    _unavailable.frame = inside;
+    UIView *symbol = [_unavailable viewWithTag:1];
+    CGFloat width = inside.size.width - 2 * 20;
+    CGSize labelSize = [_unavailableLabel sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)];
+    CGSize allowSize = _allow.hidden ? CGSizeZero : [_allow sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)];
+    CGFloat block = 44 + 12 + labelSize.height + (_allow.hidden ? 0 : 18 + MAX(50, allowSize.height));
+    CGFloat y = (inside.size.height - block) / 2;
+    symbol.frame = CGRectMake((inside.size.width - 44) / 2, y, 44, 44);
+    _unavailableLabel.frame = CGRectMake(20, y + 56, width, labelSize.height);
+    _allow.frame = CGRectMake((inside.size.width - MIN(width, allowSize.width)) / 2, CGRectGetMaxY(_unavailableLabel.frame) + 18,
+                              MIN(width, allowSize.width), MAX(50, allowSize.height));
+
+    // What was seen, at the bottom of the camera
+    CGFloat hintWidth = MIN(inside.size.width - 32, [_hintLabel sizeThatFits:CGSizeMake(inside.size.width - 64, CGFLOAT_MAX)].width + 32);
+    CGSize hintText = [_hintLabel sizeThatFits:CGSizeMake(hintWidth - 32, CGFLOAT_MAX)];
+    CGFloat hintHeight = MAX(36, hintText.height + 16);
+    _hint.frame = CGRectMake((inside.size.width - hintWidth) / 2, inside.size.height - 16 - hintHeight, hintWidth, hintHeight);
+    _hint.layer.cornerRadius = MIN(18, hintHeight / 2);
+    _hintLabel.frame = CGRectMake(16, (hintHeight - hintText.height) / 2, hintWidth - 32, hintText.height);
+
+#if DEBUG
+    UIView *paper = [_finder viewWithTag:77];
+    if (paper != nil) {
+        CGFloat size = inside.size.width * 0.56;
+        paper.transform = CGAffineTransformIdentity;
+        paper.frame = CGRectMake((inside.size.width - size) / 2, (inside.size.height - size) / 2, size, size);
+        [paper viewWithTag:78].frame = CGRectInset(paper.bounds, size * 0.07, size * 0.07);
+        paper.transform = CGAffineTransformMakeRotation(-0.06);
+    }
+#endif
+}
+
+// Four rounded corners of the target
+- (UIBezierPath *)bureauCornersIn:(CGRect)r {
+    CGFloat length = MIN(36, r.size.width / 5);
+    CGFloat radius = 12;
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    CGFloat minX = CGRectGetMinX(r), maxX = CGRectGetMaxX(r), minY = CGRectGetMinY(r), maxY = CGRectGetMaxY(r);
+    [path moveToPoint:CGPointMake(minX, minY + length)];
+    [path addLineToPoint:CGPointMake(minX, minY + radius)];
+    [path addArcWithCenter:CGPointMake(minX + radius, minY + radius) radius:radius startAngle:M_PI endAngle:1.5 * M_PI clockwise:YES];
+    [path addLineToPoint:CGPointMake(minX + length, minY)];
+    [path moveToPoint:CGPointMake(maxX - length, minY)];
+    [path addLineToPoint:CGPointMake(maxX - radius, minY)];
+    [path addArcWithCenter:CGPointMake(maxX - radius, minY + radius) radius:radius startAngle:1.5 * M_PI endAngle:0 clockwise:YES];
+    [path addLineToPoint:CGPointMake(maxX, minY + length)];
+    [path moveToPoint:CGPointMake(maxX, maxY - length)];
+    [path addLineToPoint:CGPointMake(maxX, maxY - radius)];
+    [path addArcWithCenter:CGPointMake(maxX - radius, maxY - radius) radius:radius startAngle:0 endAngle:0.5 * M_PI clockwise:YES];
+    [path addLineToPoint:CGPointMake(maxX - length, maxY)];
+    [path moveToPoint:CGPointMake(minX + length, maxY)];
+    [path addLineToPoint:CGPointMake(minX + radius, maxY)];
+    [path addArcWithCenter:CGPointMake(minX + radius, maxY - radius) radius:radius startAngle:0.5 * M_PI endAngle:M_PI clockwise:YES];
+    [path addLineToPoint:CGPointMake(minX, maxY - length)];
+    return path;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    _corners.strokeColor = BureauFlame().CGColor;
+    [self.view setNeedsLayout];
+}
+@end
+#endif
+
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
     TemporaryHost* _selectedHost;
@@ -5093,6 +5691,8 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
     NSDictionary<NSString *, NSNumber *> *_bureauSectionCounts; // rows per section, for their corners
     BureauGradientView *_bureauGround;         // the dark of the hearth, lighter in the middle
     CFTimeInterval _bureauTouchedAt;           // last touch on the list: the lead never changes under it
+    BureauAssociation *_bureauAssociation;     // association under way (QR code or manual code)
+    NSUInteger _bureauAssociationGeneration;   // a cancelled association drops its late answers
 #endif
 #if !TARGET_OS_TV
     CAGradientLayer* _bureauBackground;
@@ -5109,6 +5709,10 @@ static NSMutableSet* hostList;
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
 #if !TARGET_OS_TV
+        // Association: the PC types the code itself, its card already says « Association… »
+        if (self->_bureauAssociation != nil) {
+            return;
+        }
         NSString *pairTitle = self->_selectedHost != nil ? [NSString stringWithFormat:@"Appairer %@", BureauDisplayName(self->_selectedHost)] : @"Appairer";
 #else
         NSString *pairTitle = @"Appairer";
@@ -5151,6 +5755,13 @@ static NSMutableSet* hostList;
 
 - (void)pairFailed:(NSString *)message {
     dispatch_async(dispatch_get_main_queue(), ^{
+#if !TARGET_OS_TV
+        if (self->_bureauAssociation != nil) {
+            BOOL manual = self->_bureauAssociation.manual;
+            [self bureauAssociationFailed:@"Association échouée" message:message manual:manual code:nil];
+            return;
+        }
+#endif
         if (self->_pairAlert != nil) {
             [self->_pairAlert dismissViewControllerAnimated:YES completion:^{
                 [self displayPairingFailureDialog:message];
@@ -5166,6 +5777,11 @@ static NSMutableSet* hostList;
         self->_selectedHost.serverCert = serverCert;
 #if !TARGET_OS_TV
         BureauHaptic(BureauHapticSuccess);
+        if (self->_bureauAssociation != nil) {
+            BureauDiagEvent(@"assoc_ok", @{@"manual": @(self->_bureauAssociation.manual)});
+            self->_bureauAssociation = nil;
+            self->_bureauAssociationGeneration++;
+        }
 #endif
         
         [self->_pairAlert dismissViewControllerAnimated:YES completion:nil];
@@ -5221,6 +5837,12 @@ static NSMutableSet* hostList;
 
 - (void)alreadyPaired {
     BOOL usingCachedAppList = false;
+#if !TARGET_OS_TV
+    // Already paired with the PC of the QR code: nothing more to wait for
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self bureauEndAssociation];
+    });
+#endif
     
     // Capture the host here because it can change once we
     // leave the main thread
@@ -5533,6 +6155,17 @@ static NSMutableSet* hostList;
                     Log(LOG_I, @"Already Paired");
                     [self alreadyPaired];
                 }
+#if !TARGET_OS_TV
+                // A PC with Accio PC pairs by its QR code (it accepts no code typed on it)
+                else if (view != nil && [[serverInfoResp getStringTag:@"state"] hasPrefix:@"ACCIO_"]) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self hideLoadingFrame:^{
+                            [self showHostSelectionView];
+                            [self bureauShowScanner];
+                        }];
+                    });
+                }
+#endif
                 // Only pair when this was the result of explicit user action
                 else if (view != nil) {
                     Log(LOG_I, @"Trying to pair");
@@ -5693,8 +6326,341 @@ static NSMutableSet* hostList;
     [[self activeViewController] presentViewController:longClickAlert animated:YES completion:nil];
 }
 
+#if !TARGET_OS_TV
+#pragma mark Accio PC: association (BureauAssociation.h)
+
+// "Ajouter un PC": the camera reads the QR code of the PC; « Saisir le code » and « Saisir une
+// adresse » (a PC without Accio PC) under it
+- (void)bureauShowScanner {
+    BureauScannerViewController *scanner = [[BureauScannerViewController alloc] init];
+    __weak typeof(self) weakSelf = self;
+    scanner.onAssociation = ^(BureauAssociation *association) {
+        [weakSelf bureauAssociate:association card:nil];
+    };
+    scanner.onManualCode = ^{
+        [weakSelf bureauAskManualCode:nil];
+    };
+    scanner.onAddress = ^{
+        [weakSelf bureauAddHostWithAddress:nil];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:scanner];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
+    [[self activeViewController] presentViewController:nav animated:YES completion:nil];
+}
+
+// The code as the PC shows it: capitals of its alphabet only, in groups of 4 (ABCD-EFGH-JKLM)
+static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
+    NSString *alphabet = @"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    NSMutableString *code = [NSMutableString string];
+    NSString *upper = text.uppercaseString ?: @"";
+    for (NSUInteger i = 0; i < upper.length && code.length < 12; i++) {
+        NSString *c = [upper substringWithRange:NSMakeRange(i, 1)];
+        if ([alphabet containsString:c]) {
+            [code appendString:c];
+        }
+    }
+    if (count != NULL) {
+        *count = code.length;
+    }
+    NSMutableString *shown = [NSMutableString string];
+    for (NSUInteger i = 0; i < code.length; i++) {
+        if (i > 0 && i % 4 == 0) {
+            [shown appendString:@"-"];
+        }
+        [shown appendString:[code substringWithRange:NSMakeRange(i, 1)]];
+    }
+    return shown;
+}
+
+// « Saisir le code »: the 12 characters shown beside the QR code on the PC
+- (void)bureauAskManualCode:(NSString *)prefill {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Code du PC" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *weakAlert = alert;
+    UIAlertAction *associate = [UIAlertAction actionWithTitle:@"Associer" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self bureauAssociateWithCode:weakAlert.textFields.firstObject.text ?: @""];
+    }];
+    NSUInteger filled = 0;
+    NSString *start = BureauFormatManualCode(prefill, &filled);
+    associate.enabled = filled == 12;
+    [alert addAction:associate];
+    alert.preferredAction = associate;
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = start;
+        field.placeholder = @"ABCD-EFGH-JKLM";
+        field.font = [UIFont monospacedSystemFontOfSize:[UIFont preferredFontForTextStyle:UIFontTextStyleBody].pointSize weight:UIFontWeightMedium];
+        field.textAlignment = NSTextAlignmentCenter;
+        field.keyboardType = UIKeyboardTypeASCIICapable;
+        field.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.spellCheckingType = UITextSpellCheckingTypeNo;
+        field.smartDashesType = UITextSmartDashesTypeNo;
+        field.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
+        field.returnKeyType = UIReturnKeyDone;
+        __weak UITextField *weakField = field;
+        [field addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
+            UITextField *f = weakField;
+            NSUInteger count = 0;
+            NSString *shown = BureauFormatManualCode(f.text, &count);
+            if (![shown isEqualToString:f.text]) {
+                f.text = shown;
+            }
+            associate.enabled = count == 12;
+        }] forControlEvents:UIControlEventEditingChanged];
+    }];
+    [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+}
+
+// The card shown while the app and the PC associate; « Annuler » or a swipe down drops the rest
+- (BureauMessageCard *)bureauAssociationCard {
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Ajouter un PC" message:nil];
+    card.hearth = BureauFlameUnpaired;
+    card.waiting = @"Association…";
+    NSUInteger generation = ++_bureauAssociationGeneration;
+    [card addButton:@"Annuler" style:BureauMessageCancel handler:^{
+        if (self->_bureauAssociationGeneration == generation) {
+            self->_bureauAssociationGeneration++;
+            self->_bureauAssociation = nil;
+            self->_pairAlert = nil;
+            [self->_discMan startDiscovery];
+        }
+    }];
+    return card;
+}
+
+// A failure of the association: what happened, and « Recommencer » the same way
+- (void)bureauAssociationFailed:(NSString *)title message:(NSString *)message manual:(BOOL)manual code:(NSString *)code {
+    _bureauAssociation = nil;
+    void (^show)(void) = ^{
+        BureauMessageCard *card = [BureauMessageCard cardWithTitle:title message:message];
+        card.hearth = BureauFlameUnpaired;
+        [card addButton:(manual ? @"Corriger le code" : @"Recommencer") style:BureauMessagePrimary handler:^{
+            if (manual) {
+                [self bureauAskManualCode:code];
+            } else {
+                [self bureauShowScanner];
+            }
+        }];
+        [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+        BureauPresentMessage([self activeViewController], card, 0, BureauHapticError);
+    };
+    [_discMan startDiscovery];
+    UIViewController *waiting = _pairAlert;
+    _pairAlert = nil;
+    if (waiting.presentingViewController != nil) {
+        [waiting dismissViewControllerAnimated:YES completion:show];
+    } else {
+        show();
+    }
+}
+
+// Manual code: the PCs of this network are asked in turn (the one that shows the code answers);
+// a PC with no association under way says so at once
+- (void)bureauAssociateWithCode:(NSString *)typed {
+    char normalized[13] = {0};
+    if (!accio_code_normaliser(typed.UTF8String, normalized)) {
+        [self bureauAskManualCode:typed];
+        return;
+    }
+    NSString *code = [NSString stringWithUTF8String:normalized];
+    // Unpaired PCs first: the PC that shows a code is not paired yet
+    NSMutableArray<NSArray *> *first = [NSMutableArray array];
+    NSMutableArray<NSArray *> *then = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    @synchronized (hostList) {
+        for (TemporaryHost *host in hostList) {
+            NSMutableArray *addresses = [[DiscoveryWorker bureauAddressesForHost:host] mutableCopy];
+            if (host.activeAddress != nil) {
+                [addresses insertObject:host.activeAddress atIndex:0];
+            }
+            for (NSString *hostPort in addresses) {
+                NSString *ip = [Utils addressPortStringToAddress:hostPort];
+                unsigned short port = [Utils addressPortStringToPort:hostPort];
+                struct in_addr v4;
+                if (ip.length == 0 || port <= 3 || inet_pton(AF_INET, ip.UTF8String, &v4) != 1 || [ip hasPrefix:@"127."] ||
+                    ![DiscoveryWorker bureauIsOnPhoneNetwork:ip]) {
+                    continue;
+                }
+                NSString *key = [NSString stringWithFormat:@"%@:%u", ip, port];
+                if ([seen containsObject:key]) {
+                    continue;
+                }
+                [seen addObject:key];
+                [(host.pairState == PairStatePaired ? then : first) addObject:@[ip, @(port)]];
+            }
+        }
+    }
+    NSArray<NSArray *> *candidates = [first arrayByAddingObjectsFromArray:then];
+    BureauMessageCard *card = [self bureauAssociationCard];
+    NSUInteger generation = _bureauAssociationGeneration;
+    _pairAlert = card;
+    [[self activeViewController] presentViewController:card animated:YES completion:nil];
+    BureauDiagEvent(@"assoc_code", @{@"pcs": @(candidates.count)});
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BureauAssociation *found = nil;
+        int32_t worst = ACCIO_CODE_AUCUN_CODE;
+        uint32_t left = 0;
+        for (NSArray *candidate in candidates) {
+            if (self->_bureauAssociationGeneration != generation) {
+                return;
+            }
+            NSString *ip = candidate[0];
+            uint8_t box[4096];
+            size_t length = 0;
+            uint32_t remaining = 0;
+            int32_t result = accio_code_demander(ip.UTF8String, (uint16_t)([candidate[1] unsignedShortValue] - 3), code.UTF8String, 30000,
+                                                 box, sizeof(box), &length, &remaining);
+            if (result == ACCIO_CODE_RECU) {
+                found = [BureauAssociation associationFromBox:[NSData dataWithBytes:box length:length] address:ip];
+                if (found != nil) {
+                    break;
+                }
+                result = ACCIO_CODE_ILLISIBLE;
+            }
+            // What to say if no PC accepts: the most telling answer
+            if (result == ACCIO_CODE_ANNULE || (result == ACCIO_CODE_FAUX && worst != ACCIO_CODE_ANNULE) ||
+                (result == ACCIO_CODE_PAS_LE_BON_PC && worst == ACCIO_CODE_AUCUN_CODE)) {
+                worst = result;
+                left = remaining;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_bureauAssociationGeneration != generation) {
+                return;
+            }
+            if (found != nil) {
+                BureauDiagEvent(@"assoc_code_ok", nil);
+                [self bureauAssociate:found card:card];
+                return;
+            }
+            BureauDiagEvent(@"assoc_code_fail", @{@"r": @(worst)});
+            switch (worst) {
+                case ACCIO_CODE_FAUX:
+                    [self bureauAssociationFailed:@"Code incorrect"
+                                          message:(left == 1 ? @"Encore 1 essai avec ce code." : [NSString stringWithFormat:@"Encore %u essais avec ce code.", left])
+                                           manual:YES code:typed];
+                    break;
+                case ACCIO_CODE_ANNULE:
+                    [self bureauAssociationFailed:@"Code annulé" message:@"Trop d'essais. Affiche un nouveau code sur le PC."
+                                           manual:YES code:nil];
+                    break;
+                case ACCIO_CODE_PAS_LE_BON_PC:
+                    [self bureauAssociationFailed:@"Association refusée" message:@"Un autre appareil a répondu à la place du PC. Rien n'a été gardé."
+                                           manual:YES code:typed];
+                    break;
+                default:
+                    [self bureauAssociationFailed:@"Aucun PC trouvé" message:@"Aucun PC de ce réseau n'attend ce code."
+                                           manual:YES code:typed];
+                    break;
+            }
+        });
+    });
+}
+
+// QR code or manual code: the PC is added if needed, then paired with the token as device name;
+// the PC types the code itself, and its certificate must have the fingerprint
+- (void)bureauAssociate:(BureauAssociation *)association card:(BureauMessageCard *)shown {
+    BureauMessageCard *card = shown ?: [self bureauAssociationCard];
+    NSUInteger generation = _bureauAssociationGeneration;
+    _bureauAssociation = association;
+    _pairAlert = card;
+    if (shown == nil) {
+        [[self activeViewController] presentViewController:card animated:YES completion:nil];
+    }
+    BureauDiagEvent(@"assoc", @{@"manual": @(association.manual)});
+    NSString *addressPort = association.addressPort;
+    BOOL manual = association.manual;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        HttpManager *probe = [[HttpManager alloc] initWithAddress:addressPort httpsPort:0 serverCert:nil];
+        ServerInfoResponse *info = [[ServerInfoResponse alloc] init];
+        [probe executeRequestSynchronously:[HttpRequest requestForResponse:info withUrlRequest:[probe newServerInfoRequest:false]
+                                                             fallbackError:401 fallbackRequest:[probe newHttpServerInfoRequest]]];
+        TemporaryHost *found = nil;
+        if ([info isStatusOk]) {
+            TemporaryHost *answer = [[TemporaryHost alloc] init];
+            [info populateHost:answer];
+            @synchronized (hostList) {
+                for (TemporaryHost *host in hostList) {
+                    if (answer.uuid.length > 0 && [host.uuid isEqualToString:answer.uuid]) {
+                        found = host;
+                        break;
+                    }
+                }
+            }
+        }
+        void (^pair)(TemporaryHost *) = ^(TemporaryHost *host) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_bureauAssociationGeneration != generation) {
+                    return;
+                }
+                self->_selectedHost = host;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    // Polling the server while pairing causes the server to screw up
+                    [self->_discMan stopDiscoveryBlocking];
+                    HttpManager *hMan = [[HttpManager alloc] initWithAddress:addressPort httpsPort:host.httpsPort serverCert:nil];
+                    PairManager *pMan = [[PairManager alloc] initWithManager:hMan clientCert:self->_clientCert callback:self];
+                    pMan.givenPIN = association.pin;
+                    pMan.deviceName = association.token;
+                    pMan.expectedFingerprint = association.fingerprint;
+                    [self->_opQueue addOperation:pMan];
+                });
+            });
+        };
+        if (found != nil) {
+            pair(found);
+            return;
+        }
+        if (![info isStatusOk]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_bureauAssociationGeneration == generation) {
+                    [self bureauAssociationFailed:@"PC injoignable"
+                                          message:[NSString stringWithFormat:@"Le PC ne répond pas à %@. L'iPhone doit être sur le même réseau que lui.", association.address]
+                                           manual:manual code:nil];
+                }
+            });
+            return;
+        }
+        [self->_discMan discoverHost:addressPort withCallback:^(TemporaryHost *host, NSString *error) {
+            if (host == nil) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (self->_bureauAssociationGeneration == generation) {
+                        [self bureauAssociationFailed:@"PC injoignable" message:error manual:manual code:nil];
+                    }
+                });
+                return;
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                @synchronized (hostList) {
+                    [hostList addObject:host];
+                }
+                [self updateHosts];
+            });
+            pair(host);
+        }];
+    });
+}
+
+// Pairing over (done, or already paired): the waiting card of the association leaves
+- (void)bureauEndAssociation {
+    if (_bureauAssociation == nil) {
+        return;
+    }
+    _bureauAssociation = nil;
+    _bureauAssociationGeneration++;
+    if (_pairAlert != nil) {
+        [_pairAlert dismissViewControllerAnimated:YES completion:nil];
+        _pairAlert = nil;
+    }
+}
+#endif
+
 - (void) addHostClicked {
+#if !TARGET_OS_TV
+    [self bureauShowScanner];
+#else
     [self bureauAddHostWithAddress:nil];
+#endif
 }
 
 // "Ajouter un PC". After "PC introuvable", "Modifier l'adresse" comes back here with the address typed.

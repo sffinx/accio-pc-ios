@@ -13,6 +13,8 @@
 #import "HttpRequest.h"
 #import "ServerInfoResponse.h"
 
+#include <CommonCrypto/CommonDigest.h>
+
 #include <dispatch/dispatch.h>
 #include <errno.h>
 
@@ -32,7 +34,10 @@
 
 - (void) main {
     // We have to call startPairing before calling any other _callback functions
-    NSString* PIN = [self generatePIN];
+    NSString* PIN = self.givenPIN.length > 0 ? self.givenPIN : [self generatePIN];
+    if (self.deviceName.length > 0) {
+        [_httpManager setDeviceName:self.deviceName];
+    }
     [_callback startPairing:PIN];
     
     ServerInfoResponse* serverInfoResp = [[ServerInfoResponse alloc] init];
@@ -127,6 +132,17 @@
     if (!derCertBytes.length) {
         [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Le PC n'a pas pu prouver son identité. Recommence l'appairage."];
         return;
+    }
+    // Accio PC: the certificate must be the one of the QR code (or of the manual code)
+    if (self.expectedFingerprint.length > 0) {
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(derCertBytes.bytes, (CC_LONG)derCertBytes.length, digest);
+        NSUInteger length = self.expectedFingerprint.length;
+        if (length > CC_SHA256_DIGEST_LENGTH || memcmp(digest, self.expectedFingerprint.bytes, length) != 0) {
+            Log(LOG_W, @"Pairing: the PC's certificate is not the one of the association");
+            [self finishPairing:bgId forResponse:pairResp withFallbackError:@"Un autre appareil a répondu à la place du PC. Rien n'a été gardé."];
+            return;
+        }
     }
     [_httpManager setServerCert:derCertBytes];
     

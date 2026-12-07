@@ -65,12 +65,22 @@ jobs:
           xcrun lipo -create build-sim/stub/tsbridge_stub_arm64.o build-sim/stub/tsbridge_stub_x86_64.o -output build-sim/stub/tsbridge_stub.o
           xcrun libtool -static -o libs/opus/lib/iOS-Sim/libtsbridge.a build-sim/stub/tsbridge_stub.o
 
+      - name: Code manuel d'association (simulateur)
+        working-directory: libs/acciocode
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.91.1 --profile minimal --target aarch64-apple-ios-sim
+          export IPHONEOS_DEPLOYMENT_TARGET=15.0
+          cargo +1.91.1 build --locked --release --target aarch64-apple-ios-sim
+          mkdir -p lib/iOS-Sim
+          cp target/aarch64-apple-ios-sim/release/libacciocode.a lib/iOS-Sim/
+
       - name: Build Debug (simulateur)
         run: |
           set -o pipefail
           xcodebuild -project Moonlight.xcodeproj -scheme Moonlight -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO 'OTHER_LDFLAGS=$(inherited) -ltsbridge' \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO 'OTHER_LDFLAGS=$(inherited) -ltsbridge -lacciocode' \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
             build 2>&1 | tee build-sim.log | tail -60
           echo "Avertissements du compilateur :"

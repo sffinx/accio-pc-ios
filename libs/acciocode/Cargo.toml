@@ -1,0 +1,26 @@
+[package]
+name = "acciocode"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "Code manuel d'association d'Accio PC, côté appli : SPAKE2, preuve et boîte du PC"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+# Bibliothèques de licence permissive seulement (MIT, Apache-2.0, BSD) : voir README.md
+[dependencies]
+base64 = "0.22.1"
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+hmac = "0.12.1"
+serde_json = "1"
+sha2 = "0.10.9"
+spake2 = "0.4.0"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = "debuginfo"
