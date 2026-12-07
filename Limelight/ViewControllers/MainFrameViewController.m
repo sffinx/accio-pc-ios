@@ -49,6 +49,7 @@
 #import "../Utility/BureauFire.h"
 #import "../Utility/BureauMessageCard.h"
 #import "../Utility/BureauAssociation.h"
+#import "../Utility/BureauCanal.h"
 #import "accio_code.h"
 #import <AVFoundation/AVFoundation.h>
 #include <arpa/inet.h>
@@ -6756,6 +6757,14 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _streamConfig.appName = app.name;
     _streamConfig.serverCert = app.host.serverCert;
     _streamConfig.bureauAddresses = [DiscoveryWorker bureauAddressesForHost:app.host];
+#if !TARGET_OS_TV
+    if (app.host.nativePort) {
+        _streamConfig.nativePort = app.host.nativePort;
+        _streamConfig.nativeServerPin = [[[CryptoManager alloc] init] SHA256HashData:app.host.serverCert];
+        _streamConfig.nativeClientCertificate = [[NSString alloc] initWithData:[CryptoManager readCertFromFile] encoding:NSUTF8StringEncoding];
+        _streamConfig.nativeClientKey = [[NSString alloc] initWithData:[CryptoManager readKeyFromFile] encoding:NSUTF8StringEncoding];
+    }
+#endif
 
     DataManager* dataMan = [[DataManager alloc] init];
     TemporarySettings* streamSettings = [dataMan getSettings];
@@ -11072,6 +11081,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     _background = NO;
 #if !TARGET_OS_TV
     BureauFrontSince = CACurrentMediaTime();
+    [self bureauWatchCompanions];
 #endif
     [self bureauTakeResumeRequest];
     
@@ -11084,6 +11094,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 -(void)handleEnterBackground
 {
     _background = YES;
+#if !TARGET_OS_TV
+    [[BureauCanal shared] stopAll];
+#endif
     
     [_discMan stopDiscovery];
 }
@@ -11343,9 +11356,41 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 #endif
 }
 
+#if !TARGET_OS_TV
+// Engine metadata changes the transport only; the cards and gestures keep their existing state.
+- (void)bureauWatchCompanions {
+    if (_background) return;
+    NSMutableDictionary *pcs = [NSMutableDictionary dictionary];
+    @synchronized (hostList) {
+        for (TemporaryHost *host in hostList) {
+            if (!host.uuid.length || !host.serverCert.length || host.pairState != PairStatePaired) continue;
+            pcs[host.uuid] = @{@"addresses":[DiscoveryWorker bureauAddressesForHost:host] ?: @[], @"cert":host.serverCert};
+        }
+    }
+    [BureauCanal shared].onMessage = ^(NSString *key, NSDictionary *message) {
+        if (![message[@"type"] isEqual:@"pc.etat"]) return;
+        NSDictionary *transport = message[@"diffusion"];
+        if (![transport isKindOfClass:NSDictionary.class] || ![transport[@"moteur"] isEqual:@"natif"]) return;
+        NSNumber *version = transport[@"protocole"];
+        if (![version isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)version) == CFBooleanGetTypeID() ||
+            ![version isEqual:@1]) return;
+        NSNumber *port = transport[@"port"];
+        if (![port isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)port) == CFBooleanGetTypeID() ||
+            port.doubleValue != port.unsignedShortValue || port.unsignedShortValue == 0) return;
+        @synchronized (hostList) {
+            for (TemporaryHost *host in hostList) {
+                if ([host.uuid isEqual:key]) { host.nativePort = port.unsignedShortValue; break; }
+            }
+        }
+    };
+    [[BureauCanal shared] watch:pcs];
+}
+#endif
+
 - (void)updateHosts {
     Log(LOG_I, @"Updating hosts...");
 #if !TARGET_OS_TV
+    [self bureauWatchCompanions];
     if ((YES)) {
         [self bureauReloadList];
         [self updateHostShortcuts];

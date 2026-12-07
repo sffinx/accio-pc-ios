@@ -75,6 +75,9 @@ jobs:
         run: |
           xcodebuild -downloadPlatform iOS || echo "::warning::xcodebuild -downloadPlatform iOS a échoué (simulateur seulement), compilation iphoneos poursuivie"
 
+      - name: Canal Accio (TLS local, certificats éphémères)
+        run: python3 BuildScripts/test-canal.py
+
       - name: Go (Tailscale intégré)
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:

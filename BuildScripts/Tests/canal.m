@@ -1,0 +1,122 @@
+#import <Foundation/Foundation.h>
+#include <openssl/ssl.h>
+#include <openssl/pem.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/select.h>
+#include <errno.h>
+
+#define CHECK(v) do { if (!(v)) { fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #v); exit(1); } } while (0)
+static NSString *fixture;
+@interface CryptoManager : NSObject
++ (NSData *)readCertFromFile;
++ (NSData *)readKeyFromFile;
+@end
+@implementation CryptoManager
++ (NSData *)readCertFromFile { return [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"client.pem"]]; }
++ (NSData *)readKeyFromFile { return [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"client.key"]]; }
+@end
+@interface Utils : NSObject
++ (unsigned short)addressPortStringToPort:(NSString *)value;
++ (NSString *)addressPortStringToAddress:(NSString *)value;
+@end
+@implementation Utils
++ (unsigned short)addressPortStringToPort:(NSString *)value { return (unsigned short)[value.pathExtension intValue]; }
++ (NSString *)addressPortStringToAddress:(NSString *)value { (void)value; return @"127.0.0.1"; }
+@end
+#include "canal-under-test.inc"
+
+static BOOL until(BOOL (^condition)(void), double seconds) {
+    NSTimeInterval end = BureauCanalNow() + seconds;
+    while (!condition() && BureauCanalNow() < end)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    return condition();
+}
+static NSData *der(NSString *who) {
+    FILE *f = fopen([[fixture stringByAppendingPathComponent:[who stringByAppendingString:@".pem"]] fileSystemRepresentation], "rb");
+    CHECK(f);
+    X509 *cert = PEM_read_X509(f, NULL, NULL, NULL); fclose(f); CHECK(cert);
+    unsigned char *bytes = NULL;
+    int size = i2d_X509(cert, &bytes); CHECK(size > 0);
+    NSData *result = [NSData dataWithBytes:bytes length:(NSUInteger)size];
+    OPENSSL_free(bytes); X509_free(cert); return result;
+}
+static void scenario(int kind) {
+    int listener = socket(AF_INET, SOCK_STREAM, 0); CHECK(listener >= 0);
+    struct sockaddr_in address = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    CHECK(bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0);
+    CHECK(listen(listener, 1) == 0);
+    socklen_t length = sizeof(address);
+    CHECK(getsockname(listener, (struct sockaddr *)&address, &length) == 0);
+    unsigned short port = ntohs(address.sin_port); CHECK(port < 65532);
+    dispatch_group_t server = dispatch_group_create();
+    __block BOOL accepted = NO, mutation = NO;
+    dispatch_group_async(server, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        int fd = accept(listener, NULL, NULL); CHECK(fd >= 0); close(listener);
+        int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+        struct timeval timeout = {3, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        SSL_CTX *ctx = SSL_CTX_new(TLS_server_method()); CHECK(ctx);
+        CHECK(SSL_CTX_use_certificate_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.pem"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_use_PrivateKey_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.key"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_load_verify_locations(ctx, [[fixture stringByAppendingPathComponent:@"client.pem"] fileSystemRepresentation], NULL));
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+        SSL *tls = SSL_new(ctx); CHECK(tls); CHECK(SSL_set_fd(tls, fd));
+        accepted = SSL_accept(tls) == 1;
+        if (accepted) {
+            char request[4096] = {0};
+            int n = SSL_read(tls, request, sizeof(request) - 1); CHECK(n > 0);
+            CHECK(strstr(request, "ACCIO1\n") == request);
+            CHECK(strstr(request, "protocole_min") != NULL);
+            NSString *hello = kind == 2 ? @"{\"type\":\"bonjour\",\"protocole\":1,\"capacites\":[\"inconnue\"]}\n" :
+                @"{\"type\":\"bonjour\",\"protocole\":1,\"capacites\":[\"etat\"]}\n";
+            CHECK(BureauCanalWrite(tls, [hello dataUsingEncoding:NSUTF8StringEncoding]));
+            if (kind == 0) {
+                NSData *state = [@"{\"type\":\"pc.etat\",\"diffusion\":{\"moteur\":\"natif\",\"protocole\":1,\"port\":48998}}\n" dataUsingEncoding:NSUTF8StringEncoding];
+                CHECK(BureauCanalWrite(tls, [state subdataWithRange:NSMakeRange(0, 7)]));
+                CHECK(BureauCanalWrite(tls, [state subdataWithRange:NSMakeRange(7, state.length - 7)]));
+            } else if (kind == 3) {
+                CHECK(BureauCanalWrite(tls, [NSMutableData dataWithLength:BureauCanalLimit]));
+            }
+            while ((n = SSL_read(tls, request, sizeof(request) - 1)) > 0) {
+                request[n] = 0;
+                if (strstr(request, "ecran.choix")) mutation = YES;
+            }
+        }
+        SSL_free(tls); SSL_CTX_free(ctx); close(fd);
+    });
+    __block BOOL gotState = NO, refused = NO;
+    BureauCanal *channel = BureauCanal.shared;
+    channel.onMessage = ^(NSString *key, NSDictionary *message) {
+        CHECK([key isEqual:@"pc"]);
+        if ([message[@"type"] isEqual:@"pc.etat"]) {
+            gotState = YES;
+            CHECK([message[@"diffusion"][@"port"] isEqual:@48998]);
+        }
+        if ([message[@"erreur"] isEqual:@"capacite_absente"]) refused = YES;
+    };
+    [channel watch:@{@"pc":@{@"addresses":@[[NSString stringWithFormat:@"local.%u", port + 3]], @"cert":der(kind == 1 ? @"client" : @"pc")}}];
+    if (kind == 0) {
+        CHECK(until(^BOOL{ return gotState; }, 5));
+        CHECK([channel isLive:@"pc"]);
+        CHECK([channel send:@{@"type":@"ecran.choix", @"mode":@"telquel", @"version":@1} to:@"pc"] > 0);
+        CHECK(until(^BOOL{ return refused; }, 2));
+    } else {
+        CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+        CHECK(!gotState);
+    }
+    [channel stopAll];
+    CHECK(![channel isLive:@"pc"]);
+    CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+    CHECK(accepted == (kind != 1)); CHECK(!mutation);
+}
+int main(int argc, const char **argv) {
+    @autoreleasepool {
+        CHECK(argc == 2); fixture = [NSString stringWithUTF8String:argv[1]];
+        for (int kind = 0; kind < 4; kind++) scenario(kind);
+        puts("Canal ACCIO1 : TLS mutuel, épinglage, fragmentation, capacités, limite et arrêt validés.");
+    }
+}
