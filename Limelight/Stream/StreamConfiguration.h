@@ -34,4 +34,10 @@
 // Accio PC: every known address of the PC ("ip:port", HTTP port), for its clipboard helper
 @property NSArray<NSString *>* bureauAddresses;
 
+// Set together only after the authenticated companion selected the native transport.
+@property unsigned short nativePort;
+@property NSData *nativeServerPin;
+@property NSString *nativeClientCertificate;
+@property NSString *nativeClientKey;
+
 @end

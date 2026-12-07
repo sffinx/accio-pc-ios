@@ -39,7 +39,10 @@ jobs:
           set -euo pipefail
           rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios-sim,x86_64-apple-ios
           python3 BuildScripts/Punktfunk/prepare.py "$RUNNER_TEMP/accio-punktfunk"
-          echo "PUNKTFUNK_SOURCE_DIR=$RUNNER_TEMP/accio-punktfunk" >> "$GITHUB_ENV"
+          export PUNKTFUNK_SOURCE_DIR="$RUNNER_TEMP/accio-punktfunk"
+          export SRCROOT="$GITHUB_WORKSPACE" PLATFORM_NAME="iphonesimulator" ARCHS="arm64 x86_64"
+          export DERIVED_FILE_DIR="$RUNNER_TEMP/accio-native-build"
+          /bin/bash BuildScripts/Punktfunk/build.sh
 
       - name: Download ${{ matrix.platform }} platform
         run: xcodebuild -downloadPlatform ${{ matrix.platform }}

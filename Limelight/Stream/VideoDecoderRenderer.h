@@ -26,6 +26,9 @@
 #if !TARGET_OS_TV
 // Main thread only. The session owner detaches after stop, before closing the transport.
 - (void)setNativeConnection:(PunktfunkConnection *)connection;
+// Thread-safe media state; only the session owner reports terminal errors.
+- (PunktfunkStatus)nativeStatus;
+- (BOOL)nativeHdr;
 #endif
 
 - (int)submitDecodeBuffer:(unsigned char *)data length:(int)length bufferType:(int)bufferType decodeUnit:(PDECODE_UNIT)du;

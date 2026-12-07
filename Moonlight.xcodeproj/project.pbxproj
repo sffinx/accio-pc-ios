@@ -715,7 +715,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = FB290D2019B2C406004C83CF /* Build configuration list for PBXNativeTarget "Moonlight" */;
 			buildPhases = (
-				AC0500010000000000000003 /* Compiler le transport natif */,
+				AC0500010000000000000003 /* Vérifier le transport natif */,
 				FB290CEA19B2C406004C83CF /* Sources */,
 				FB290CEB19B2C406004C83CF /* Frameworks */,
 				FB290CEC19B2C406004C83CF /* Resources */,
@@ -831,17 +831,20 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		AC0500010000000000000003 /* Compiler le transport natif */ = {
+		AC0500010000000000000003 /* Vérifier le transport natif */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = ();
-			inputPaths = ();
-			name = "Compiler le transport natif";
+			inputPaths = (
+                "$(SRCROOT)/libs/acciopunktfunk/lib/$(PLATFORM_NAME)/libpunktfunk_ffi.a",
+                "$(SRCROOT)/libs/acciopunktfunk/include/punktfunk_core.h",
+            );
+			name = "Vérifier le transport natif";
 			outputPaths = ();
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "/bin/bash \"$SRCROOT/BuildScripts/Punktfunk/build.sh\"\n";
+			shellScript = "set -eu\nfor file in \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_INPUT_FILE_1\"; do\n    test -s \"$file\" || { echo \"Transport natif absent : exécuter BuildScripts/Punktfunk/build.sh avant Xcode.\" >&2; exit 1; }\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */

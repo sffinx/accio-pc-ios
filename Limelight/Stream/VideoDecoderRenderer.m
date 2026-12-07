@@ -15,6 +15,7 @@
 #include <libavcodec/cbs_av1.h>
 #include <libavformat/avio.h>
 #include <libavutil/mem.h>
+#include <stdatomic.h>
 
 // Private libavformat API for writing the AV1 Codec Configuration Box
 extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
@@ -42,8 +43,8 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     PunktfunkConnection *_nativeConnection;
     uint64_t _nativePtsOrigin;
     BOOL _nativeHasPts;
-    BOOL _nativeEnded;
-    BOOL _nativeHdr;
+    atomic_int _nativeStatus;
+    atomic_bool _nativeHdr;
 #endif
 }
 
@@ -140,16 +141,19 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     NSAssert([NSThread isMainThread], @"Raccordement vidéo hors du fil principal");
     _nativeConnection = connection;
     _nativeHasPts = NO;
-    _nativeEnded = NO;
-    _nativeHdr = NO;
+    atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_OK);
+    atomic_store(&_nativeHdr, false);
 }
+
+- (PunktfunkStatus)nativeStatus { return (PunktfunkStatus)atomic_load(&_nativeStatus); }
+- (BOOL)nativeHdr { return atomic_load(&_nativeHdr); }
 
 - (void)updateNativeHdr {
     uint8_t transfer = 0;
     punktfunk_connection_color_info(_nativeConnection, NULL, &transfer, NULL, NULL, NULL);
     BOOL hdr = transfer == 16 || transfer == 18;
-    if (hdr != _nativeHdr) {
-        _nativeHdr = hdr;
+    if (hdr != atomic_load(&_nativeHdr)) {
+        atomic_store(&_nativeHdr, hdr);
         if (!hdr) {
             masteringDisplayColorVolume = nil;
             contentLightLevelInfo = nil;
@@ -177,19 +181,17 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
 - (BOOL)submitNextVideoFrame {
 #if !TARGET_OS_TV
     if (_nativeConnection) {
-        if (_nativeEnded) return NO;
+        if ([self nativeStatus] != PUNKTFUNK_STATUS_OK) return NO;
         PunktfunkFrame frame = {0};
         PunktfunkStatus status = punktfunk_connection_next_au(_nativeConnection, &frame, 0);
         if (status == PUNKTFUNK_STATUS_NO_FRAME) return NO;
         if (status != PUNKTFUNK_STATUS_OK) {
-            _nativeEnded = YES;
-            [_callbacks connectionTerminated:status];
+            atomic_store(&_nativeStatus, status);
             return NO;
         }
         uint8_t codec = 0;
         if (punktfunk_connection_codec(_nativeConnection, &codec) != PUNKTFUNK_STATUS_OK) {
-            _nativeEnded = YES;
-            [_callbacks connectionTerminated:PUNKTFUNK_STATUS_BAD_PACKET];
+            atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_BAD_PACKET);
             return NO;
         }
         if (!_nativeHasPts) {

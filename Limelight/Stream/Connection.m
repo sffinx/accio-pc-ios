@@ -40,6 +40,10 @@ unsigned long long BureauTakeReceivedBytes(void) {
     char _appVersionString[32];
     char _gfeVersionString[32];
     char _rtspSessionUrl[128];
+#if !TARGET_OS_TV
+    StreamConfiguration *_nativeConfig;
+    atomic_bool _nativeStop;
+#endif
 }
 
 static NSLock* initLock;
@@ -95,6 +99,12 @@ void DrStop(void)
 
 -(NSString*) getActiveCodecName
 {
+    BOOL hdr;
+#if !TARGET_OS_TV
+    hdr = _nativeConfig ? [renderer nativeHdr] : LiGetCurrentHostDisplayHdrMode();
+#else
+    hdr = LiGetCurrentHostDisplayHdrMode();
+#endif
     switch (activeVideoFormat)
     {
         case VIDEO_FORMAT_H264:
@@ -106,14 +116,14 @@ void DrStop(void)
         case VIDEO_FORMAT_H265_REXT8_444:
             return @"HEVC (4:4:4)";
         case VIDEO_FORMAT_H265_MAIN10:
-            if (LiGetCurrentHostDisplayHdrMode()) {
+            if (hdr) {
                 return @"HEVC Main 10 HDR";
             }
             else {
                 return @"HEVC Main 10 SDR";
             }
         case VIDEO_FORMAT_H265_REXT10_444:
-            if (LiGetCurrentHostDisplayHdrMode()) {
+            if (hdr) {
                 return @"HEVC Main 10 HDR (4:4:4)";
             }
             else {
@@ -124,14 +134,14 @@ void DrStop(void)
         case VIDEO_FORMAT_AV1_HIGH8_444:
             return @"AV1 (4:4:4)";
         case VIDEO_FORMAT_AV1_MAIN10:
-            if (LiGetCurrentHostDisplayHdrMode()) {
+            if (hdr) {
                 return @"AV1 10-bit HDR";
             }
             else {
                 return @"AV1 10-bit SDR";
             }
         case VIDEO_FORMAT_AV1_HIGH10_444:
-            if (LiGetCurrentHostDisplayHdrMode()) {
+            if (hdr) {
                 return @"AV1 10-bit HDR (4:4:4)";
             }
             else {
@@ -442,6 +452,12 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
 
 -(void) terminate
 {
+#if !TARGET_OS_TV
+    if (_nativeConfig) {
+        atomic_store(&_nativeStop, true);
+        return;
+    }
+#endif
     // Interrupt any action blocking LiStartConnection(). This is
     // thread-safe and done outside initLock on purpose, since we
     // won't be able to acquire it if LiStartConnection is in
@@ -471,6 +487,16 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     if (videoStatsLock == nil) {
         videoStatsLock = [[NSLock alloc] init];
     }
+
+#if !TARGET_OS_TV
+    if (config.nativePort) {
+        _nativeConfig = config;
+        atomic_init(&_nativeStop, false);
+        renderer = myRenderer;
+        _callbacks = callbacks;
+        return self;
+    }
+#endif
     
     NSString *rawAddress = [Utils addressPortStringToAddress:config.host];
     strncpy(_hostString,
@@ -569,6 +595,13 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
 -(void) main
 {
     [initLock lock];
+#if !TARGET_OS_TV
+    if (_nativeConfig) {
+        [self runNativeConnection];
+        [initLock unlock];
+        return;
+    }
+#endif
     LiStartConnection(&_serverInfo,
                       &_streamConfig,
                       &_clCallbacks,
@@ -578,5 +611,133 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
                       NULL, 0);
     [initLock unlock];
 }
+
+#if !TARGET_OS_TV
+// This operation owns the transport until every media consumer has stopped.
+- (void)runNativeConnection {
+    PunktfunkStatus status = PUNKTFUNK_STATUS_INVALID_ARG;
+    StreamConfiguration *config = _nativeConfig;
+    NSString *host = [Utils addressPortStringToAddress:config.host];
+    if (!host.length || config.nativeServerPin.length != 32 || !config.nativeClientCertificate.length ||
+        !config.nativeClientKey.length || config.width < 2 || config.height < 2 ||
+        config.frameRate < 1 || config.bitRate < 1) {
+        [_callbacks connectionTerminated:status];
+        return;
+    }
+    PunktfunkConnectOpts options = {0};
+    options.struct_size = sizeof(options);
+    options.host = host.UTF8String;
+    options.port = config.nativePort;
+    options.pin_sha256 = config.nativeServerPin.bytes;
+    options.client_cert_pem = config.nativeClientCertificate.UTF8String;
+    options.client_key_pem = config.nativeClientKey.UTF8String;
+    options.width = config.width;
+    options.height = config.height;
+    options.refresh_hz = config.frameRate;
+    options.bitrate_kbps = config.bitRate;
+    options.timeout_ms = 15000;
+    options.audio_channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(config.audioConfiguration);
+    int formats = config.supportedVideoFormats;
+    if (formats & VIDEO_FORMAT_MASK_H264) options.video_codecs |= PUNKTFUNK_CODEC_H264;
+    if (formats & VIDEO_FORMAT_MASK_H265) options.video_codecs |= PUNKTFUNK_CODEC_HEVC;
+    if (formats & VIDEO_FORMAT_MASK_AV1) options.video_codecs |= PUNKTFUNK_CODEC_AV1;
+    options.preferred_codec = (options.video_codecs & PUNKTFUNK_CODEC_AV1) ? PUNKTFUNK_CODEC_AV1 :
+        ((options.video_codecs & PUNKTFUNK_CODEC_HEVC) ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_H264);
+    if (formats & VIDEO_FORMAT_MASK_10BIT) options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT | PUNKTFUNK_VIDEO_CAP_HDR;
+    if (atomic_load(&_nativeStop)) return;
+    PunktfunkConnection *connection = AccioPunktfunkOpen(&options, &status);
+    if (!connection) {
+        if (!atomic_load(&_nativeStop)) [_callbacks connectionTerminated:status];
+        return;
+    }
+
+    BOOL videoStarted = NO, audioInitialized = NO;
+    uint8_t codec = 0, depth = 0, chroma = 0, channels = 0;
+    uint32_t width = 0, height = 0, rate = 0, sampleRate = 0;
+    uint16_t frameUs = 0;
+    int format = 0;
+    if (punktfunk_connection_codec(connection, &codec) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_color_info(connection, NULL, NULL, NULL, NULL, &depth) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_chroma_format(connection, &chroma) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_mode(connection, &width, &height, &rate) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_audio_channels(connection, &channels) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_audio_sample_rate(connection, &sampleRate) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_audio_frame_us(connection, &frameUs) != PUNKTFUNK_STATUS_OK) {
+        status = PUNKTFUNK_STATUS_BAD_PACKET;
+        goto cleanup;
+    }
+    if (chroma == 1) {
+        if (codec == PUNKTFUNK_CODEC_H264 && depth == 8) format = VIDEO_FORMAT_H264;
+        if (codec == PUNKTFUNK_CODEC_HEVC) format = depth == 10 ? VIDEO_FORMAT_H265_MAIN10 : VIDEO_FORMAT_H265;
+        if (codec == PUNKTFUNK_CODEC_AV1) format = depth == 10 ? VIDEO_FORMAT_AV1_MAIN10 : VIDEO_FORMAT_AV1_MAIN8;
+    }
+    if (!format || !(formats & format) || !width || width > INT_MAX || !height || height > INT_MAX ||
+        !rate || rate > INT_MAX || (channels != 2 && channels != 6 && channels != 8) ||
+        !sampleRate || sampleRate > INT_MAX || !frameUs || (depth != 8 && depth != 10)) {
+        status = PUNKTFUNK_STATUS_UNSUPPORTED;
+        goto cleanup;
+    }
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+        status = PUNKTFUNK_STATUS_IO;
+        goto cleanup;
+    }
+    audioInitialized = YES;
+    SDL_AudioSpec want = {0}, have = {0};
+    want.freq = (int)sampleRate;
+    want.format = AUDIO_F32SYS;
+    want.channels = channels;
+    want.samples = (Uint16)MAX(1, MIN(UINT16_MAX, (uint64_t)sampleRate * frameUs / 1000000));
+    audioDevice = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (!audioDevice) {
+        status = PUNKTFUNK_STATUS_IO;
+        goto cleanup;
+    }
+    SDL_PauseAudioDevice(audioDevice, 0);
+    [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback
+        withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+    if (atomic_load(&_nativeStop)) goto cleanup;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        DrDecoderSetup(format, (int)width, (int)height, (int)rate, NULL, 0);
+        [renderer setNativeConnection:connection];
+        DrStart();
+    });
+    videoStarted = YES;
+    [_callbacks connectionStarted];
+    uint64_t frameBytes = MAX(1, (uint64_t)sampleRate * frameUs / 1000000) * channels * sizeof(float);
+    while (!atomic_load(&_nativeStop)) {
+        @autoreleasepool {
+            status = [renderer nativeStatus];
+            if (status != PUNKTFUNK_STATUS_OK) break;
+            PunktfunkAudioPcm pcm = {0};
+            status = punktfunk_connection_next_audio_pcm(connection, &pcm, 10);
+            if (status == PUNKTFUNK_STATUS_NO_FRAME) continue;
+            if (status != PUNKTFUNK_STATUS_OK) break;
+            atomic_fetch_add(&bureauReceivedBytes, pcm.encoded_bytes);
+            uint32_t pendingMs = 0;
+            punktfunk_connection_pending_audio_ms(connection, &pendingMs);
+            if (atomic_load(&bureauAudioMuted) || pendingMs > 30) continue;
+            uint64_t bytes = (uint64_t)pcm.frame_count * pcm.channels * sizeof(float);
+            if (!pcm.samples || pcm.channels != channels || !bytes || bytes > UINT32_MAX) {
+                status = PUNKTFUNK_STATUS_BAD_PACKET;
+                break;
+            }
+            while (!atomic_load(&_nativeStop) && SDL_GetQueuedAudioSize(audioDevice) / frameBytes > 10) SDL_Delay(1);
+            if (!atomic_load(&_nativeStop) && SDL_QueueAudio(audioDevice, pcm.samples, (Uint32)bytes) != 0) {
+                status = PUNKTFUNK_STATUS_IO;
+                break;
+            }
+        }
+    }
+cleanup:
+    if (videoStarted) dispatch_sync(dispatch_get_main_queue(), ^{
+        DrStop();
+        [renderer setNativeConnection:NULL];
+    });
+    if (audioDevice) { SDL_CloseAudioDevice(audioDevice); audioDevice = 0; }
+    if (audioInitialized) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    AccioPunktfunkClose(connection, true);
+    if (!atomic_load(&_nativeStop)) [_callbacks connectionTerminated:status];
+}
+#endif
 
 @end
