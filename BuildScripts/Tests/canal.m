@@ -103,7 +103,7 @@ static void scenario(int kind) {
     if (kind == 0) {
         CHECK(until(^BOOL{ return gotState; }, 5));
         CHECK([channel isLive:@"pc"]);
-        CHECK([channel send:@{@"type":@"ecran.choix", @"mode":@"telquel", @"version":@1} to:@"pc"] > 0);
+        CHECK(([channel send:@{@"type":@"ecran.choix", @"mode":@"telquel", @"version":@1} to:@"pc"] > 0));
         CHECK(until(^BOOL{ return refused; }, 2));
     } else {
         CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
