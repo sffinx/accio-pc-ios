@@ -67,6 +67,7 @@ static VideoDecoderRenderer* renderer;
 #if !TARGET_OS_TV
 static PunktfunkConnection *nativeInput;
 static BOOL nativeSelected;
+static AccioPunktfunkPads nativePads;
 
 static NSLock *InputLock(void) {
     static NSLock *lock;
@@ -80,6 +81,7 @@ static void SelectInput(PunktfunkConnection *connection, BOOL native) {
     [InputLock() lock];
     nativeInput = connection;
     nativeSelected = native;
+    memset(&nativePads, 0, sizeof(nativePads));
     [InputLock() unlock];
 }
 
@@ -139,6 +141,20 @@ int AccioSendUtf8TextEvent(const char *text, unsigned int length) {
 void AccioRequestIdrFrame(void) {
     RouteInput(^int(PunktfunkConnection *c) { return punktfunk_connection_request_keyframe(c); },
                ^int { LiRequestIdrFrame(); return 0; });
+}
+int AccioSendMultiControllerEvent(short number, short mask, int buttons,
+    unsigned char lt, unsigned char rt, short lx, short ly, short rx, short ry) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        if (number < 0 || number >= 16) return PUNKTFUNK_STATUS_INVALID_ARG;
+        return AccioPunktfunkPadState(c, &nativePads, (uint8_t)number, (uint16_t)mask,
+            (uint32_t)buttons, lt, rt, lx, ly, rx, ry);
+    }, ^int { return LiSendMultiControllerEvent(number, mask, buttons, lt, rt, lx, ly, rx, ry); });
+}
+int AccioSendControllerArrivalEvent(uint8_t number, uint16_t mask, uint8_t type,
+    uint32_t buttons, uint16_t capabilities) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        return AccioPunktfunkPadArrival(c, &nativePads, number, mask);
+    }, ^int { return LiSendControllerArrivalEvent(number, mask, type, buttons, capabilities); });
 }
 #endif
 
@@ -737,6 +753,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     options.bitrate_kbps = config.bitRate;
     options.timeout_ms = 15000;
     options.audio_channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(config.audioConfiguration);
+    options.gamepad = PUNKTFUNK_GAMEPAD_XBOX360;
     options.video_caps = PUNKTFUNK_VIDEO_CAP_HOST_TIMING;
     int formats = config.supportedVideoFormats;
     if (formats & VIDEO_FORMAT_MASK_H264) options.video_codecs |= PUNKTFUNK_CODEC_H264;
@@ -810,6 +827,20 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
         @autoreleasepool {
             status = [renderer nativeStatus];
             if (status != PUNKTFUNK_STATUS_OK) break;
+            // Same callbacks and amplitudes as the current controller implementation.
+            // The native policy expires remote leases and emits the corresponding stop.
+            for (unsigned i = 0; i < 32; ++i) {
+                uint16_t pad = 0, low = 0, high = 0, left = 0, right = 0;
+                uint32_t backstop = 0;
+                status = punktfunk_connection_next_rumble_cmd2(connection, &pad, &low, &high,
+                    &left, &right, &backstop, 0);
+                if (status == PUNKTFUNK_STATUS_NO_FRAME) { status = PUNKTFUNK_STATUS_OK; break; }
+                if (status != PUNKTFUNK_STATUS_OK) break;
+                if (pad >= 16) { status = PUNKTFUNK_STATUS_BAD_PACKET; break; }
+                ClRumble(pad, low, high);
+                ClRumbleTriggers(pad, left, right);
+            }
+            if (status != PUNKTFUNK_STATUS_OK) break;
             PunktfunkAudioPcm pcm = {0};
             status = punktfunk_connection_next_audio_pcm(connection, &pcm, 10);
             if (status == PUNKTFUNK_STATUS_NO_FRAME) continue;
@@ -832,6 +863,10 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     }
 cleanup:
     SelectInput(NULL, YES);
+    if (videoStarted) for (uint16_t pad = 0; pad < 16; ++pad) {
+        ClRumble(pad, 0, 0);
+        ClRumbleTriggers(pad, 0, 0);
+    }
     if (videoStarted) dispatch_sync(dispatch_get_main_queue(), ^{
         DrStop();
         [renderer setNativeConnection:NULL];

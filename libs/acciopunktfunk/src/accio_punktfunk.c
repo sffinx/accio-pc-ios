@@ -123,6 +123,56 @@ PunktfunkStatus AccioPunktfunkText(PunktfunkConnection *c, const char *text, siz
     return PUNKTFUNK_STATUS_OK;
 }
 
+/* Retirer seulement les manettes créées dans cette session. */
+static PunktfunkStatus syncPads(PunktfunkConnection *c, AccioPunktfunkPads *pads, uint16_t mask) {
+    uint8_t caps = 0;
+    PunktfunkStatus status = punktfunk_connection_host_caps(c, &caps);
+    if (status != PUNKTFUNK_STATUS_OK) return status;
+    if (!(caps & PUNKTFUNK_HOST_CAP_GAMEPAD_STATE)) return PUNKTFUNK_STATUS_UNSUPPORTED;
+    for (uint8_t pad = 0; pad < 16; ++pad) {
+        uint16_t bit = (uint16_t)(1u << pad);
+        if ((pads->active & bit) && !(mask & bit)) {
+            PunktfunkInputEvent event = {0};
+            event.kind = PUNKTFUNK_INPUT_KIND_GAMEPAD_REMOVE;
+            event.flags = pad;
+            status = punktfunk_connection_send_input(c, &event);
+            if (status != PUNKTFUNK_STATUS_OK) return status;
+            pads->active &= (uint16_t)~bit;
+        }
+    }
+    return PUNKTFUNK_STATUS_OK;
+}
+
+PunktfunkStatus AccioPunktfunkPadArrival(PunktfunkConnection *c,
+    AccioPunktfunkPads *pads, uint8_t pad, uint16_t mask) {
+    if (!c || !pads || pad >= 16) return PUNKTFUNK_STATUS_INVALID_ARG;
+    PunktfunkStatus status = syncPads(c, pads, mask);
+    if (status != PUNKTFUNK_STATUS_OK) return status;
+    uint16_t bit = (uint16_t)(1u << pad);
+    if (!(mask & bit) || (pads->active & bit)) return PUNKTFUNK_STATUS_OK;
+    PunktfunkInputEvent event = {0};
+    event.kind = PUNKTFUNK_INPUT_KIND_GAMEPAD_ARRIVAL;
+    event.code = PUNKTFUNK_GAMEPAD_XBOX360;
+    event.flags = pad;
+    status = punktfunk_connection_send_input(c, &event);
+    if (status == PUNKTFUNK_STATUS_OK) pads->active |= bit;
+    return status;
+}
+
+PunktfunkStatus AccioPunktfunkPadState(PunktfunkConnection *c,
+    AccioPunktfunkPads *pads, uint8_t pad, uint16_t mask, uint32_t buttons,
+    uint8_t leftTrigger, uint8_t rightTrigger, int16_t lx, int16_t ly, int16_t rx, int16_t ry) {
+    PunktfunkStatus status = AccioPunktfunkPadArrival(c, pads, pad, mask);
+    if (status != PUNKTFUNK_STATUS_OK || !(mask & (1u << pad))) return status;
+    PunktfunkInputEvent event = {0};
+    event.kind = PUNKTFUNK_INPUT_KIND_GAMEPAD_STATE;
+    event.code = buttons;
+    event.x = (int32_t)(((uint32_t)(uint16_t)lx << 16) | (uint16_t)ly);
+    event.y = (int32_t)(((uint32_t)(uint16_t)rx << 16) | (uint16_t)ry);
+    event.flags = ((uint32_t)leftTrigger << 16) | ((uint32_t)rightTrigger << 8) | pad;
+    return punktfunk_connection_send_input(c, &event);
+}
+
 PunktfunkStatus AccioPunktfunkCopyNextVideo(PunktfunkConnection *c,
                                          PunktfunkFrame *frame, uint32_t timeoutMs) {
     if (!frame) return PUNKTFUNK_STATUS_INVALID_ARG;

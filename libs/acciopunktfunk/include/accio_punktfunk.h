@@ -32,6 +32,15 @@ PunktfunkStatus AccioPunktfunkKeyboard(PunktfunkConnection *connection, uint16_t
 PunktfunkStatus AccioPunktfunkText(PunktfunkConnection *connection,
                                  const char *text, size_t length);
 
+/* État propre à une session, initialisé à zéro, appels sérialisés par le propriétaire.
+ * Le moteur numérote les rapports et leur retrait dans le même espace de séquence. */
+typedef struct { uint16_t active; } AccioPunktfunkPads;
+PunktfunkStatus AccioPunktfunkPadArrival(PunktfunkConnection *connection,
+    AccioPunktfunkPads *pads, uint8_t pad, uint16_t activeMask);
+PunktfunkStatus AccioPunktfunkPadState(PunktfunkConnection *connection,
+    AccioPunktfunkPads *pads, uint8_t pad, uint16_t activeMask, uint32_t buttons,
+    uint8_t leftTrigger, uint8_t rightTrigger, int16_t lx, int16_t ly, int16_t rx, int16_t ry);
+
 /* Un seul consommateur vidéo. Sur succès, libérer frame->data avec free().
  * La copie reste valide après la lecture suivante et la fermeture du transport. */
 PunktfunkStatus AccioPunktfunkCopyNextVideo(PunktfunkConnection *connection,

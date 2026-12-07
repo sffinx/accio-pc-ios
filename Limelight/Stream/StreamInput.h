@@ -15,6 +15,8 @@
 #define AccioSendKeyboardEvent2 LiSendKeyboardEvent2
 #define AccioSendUtf8TextEvent LiSendUtf8TextEvent
 #define AccioRequestIdrFrame LiRequestIdrFrame
+#define AccioSendMultiControllerEvent LiSendMultiControllerEvent
+#define AccioSendControllerArrivalEvent LiSendControllerArrivalEvent
 #else
 int AccioSendMouseMoveEvent(short dx, short dy);
 int AccioSendMousePositionEvent(short x, short y, short width, short height);
@@ -27,4 +29,8 @@ int AccioSendKeyboardEvent(short key, char action, char modifiers);
 int AccioSendKeyboardEvent2(short key, char action, char modifiers, char flags);
 int AccioSendUtf8TextEvent(const char *text, unsigned int length);
 void AccioRequestIdrFrame(void);
+int AccioSendMultiControllerEvent(short number, short mask, int buttons,
+    unsigned char lt, unsigned char rt, short lx, short ly, short rx, short ry);
+int AccioSendControllerArrivalEvent(uint8_t number, uint16_t mask, uint8_t type,
+    uint32_t buttons, uint16_t capabilities);
 #endif

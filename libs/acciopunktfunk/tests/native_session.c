@@ -72,6 +72,51 @@ static void check_video_parts(void) {
         &offset, &part, &length, &type) == PUNKTFUNK_STATUS_INVALID_ARG);
 }
 
+/* Les copies de récupération du moteur peuvent précéder le rapport attendu. */
+static PunktfunkInputEvent expect_pad(PunktfunkDemoHost *host, PunktfunkInputKind kind,
+                                     uint8_t pad, uint32_t buttons) {
+    PunktfunkInputEvent event = {0};
+    for (int i = 0; i < 400; ++i) {
+        if (punktfunk_demo_host_next_input(host, &event)) {
+            if (event.kind == kind && (uint8_t)event.flags == pad &&
+                (kind != PUNKTFUNK_INPUT_KIND_GAMEPAD_STATE || event.code == buttons)) return event;
+        } else pause_ms();
+    }
+    CHECK(false);
+    return event;
+}
+
+static void check_pads(PunktfunkConnection *connection, PunktfunkDemoHost *host) {
+    AccioPunktfunkPads pads = {0};
+    CHECK(AccioPunktfunkPadState(connection, &pads, 16, 1, 0, 0, 0, 0, 0, 0, 0) == PUNKTFUNK_STATUS_INVALID_ARG);
+    CHECK(AccioPunktfunkPadArrival(connection, NULL, 0, 1) == PUNKTFUNK_STATUS_INVALID_ARG);
+    CHECK(pads.active == 0);
+    CHECK(AccioPunktfunkPadState(connection, &pads, 0, 1, 0x003fffff, 255, 123, -32768, 32767, -1, 1) == 0);
+    PunktfunkInputEvent event = expect_pad(host, PUNKTFUNK_INPUT_KIND_GAMEPAD_ARRIVAL, 0, 0);
+    CHECK(event.code == PUNKTFUNK_GAMEPAD_XBOX360);
+    event = expect_pad(host, PUNKTFUNK_INPUT_KIND_GAMEPAD_STATE, 0, 0x003fffff);
+    CHECK((uint32_t)event.x == 0x80007fffu && (uint32_t)event.y == 0xffff0001u);
+    CHECK(((event.flags >> 16) & 255) == 255 && ((event.flags >> 8) & 255) == 123);
+    CHECK((event.flags >> 24) == 1 && pads.active == 1);
+    CHECK(AccioPunktfunkPadState(connection, &pads, 15, 0x8001, 0x1000, 0, 255, 1, -1, 32767, -32768) == 0);
+    event = expect_pad(host, PUNKTFUNK_INPUT_KIND_GAMEPAD_STATE, 15, 0x1000);
+    CHECK((uint32_t)event.x == 0x0001ffffu && (uint32_t)event.y == 0x7fff8000u);
+    CHECK((event.flags >> 24) == 1 && pads.active == 0x8001);
+    CHECK(AccioPunktfunkPadState(connection, &pads, 0, 1, 0, 0, 0, 0, 0, 0, 0) == 0);
+    event = expect_pad(host, PUNKTFUNK_INPUT_KIND_GAMEPAD_REMOVE, 15, 0);
+    CHECK((event.flags >> 24) > 1 && pads.active == 1);
+    event = expect_pad(host, PUNKTFUNK_INPUT_KIND_GAMEPAD_STATE, 0, 0);
+    CHECK(event.x == 0 && event.y == 0 && (event.flags & 0x00ffffff) == 0);
+    CHECK(AccioPunktfunkPadState(connection, &pads, 0, 0, 0, 0, 0, 0, 0, 0, 0) == 0);
+    event = expect_pad(host, PUNKTFUNK_INPUT_KIND_GAMEPAD_REMOVE, 0, 0);
+    uint8_t removedSequence = (uint8_t)(event.flags >> 24);
+    CHECK(pads.active == 0);
+    CHECK(AccioPunktfunkPadState(connection, &pads, 0, 1, 0x2000, 0, 0, 0, 0, 0, 0) == 0);
+    event = expect_pad(host, PUNKTFUNK_INPUT_KIND_GAMEPAD_STATE, 0, 0x2000);
+    CHECK((uint8_t)((event.flags >> 24) - removedSequence) > 0);
+    CHECK(pads.active == 1);
+}
+
 int main(void) {
     const PunktfunkHdrMeta hdr = {
         {0x1122, 0x3344, 0x5566}, {0x7788, 0x99aa, 0xbbcc}, 0xddee, 0xff00,
@@ -191,6 +236,7 @@ int main(void) {
     CHECK(rtt > 0);
     double unchanged = -1;
     CHECK(!AccioPunktfunkRttMillis(NULL, &unchanged) && unchanged == -1);
+    check_pads(connection, host);
     AccioPunktfunkClose(connection, true);
     for (size_t i = 0; i < first.len; ++i) CHECK(first.data[i] == 0x5a);
     free((void *)first.data);
