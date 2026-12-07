@@ -550,7 +550,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
 
 // One worker owns SSL and closes its socket. Cancellation only shuts the socket down.
 @interface BureauCanalWorker : NSObject
-@property (nonatomic, readonly) NSDictionary *definition;
+@property (nonatomic, readonly, copy) NSDictionary *definition;
 @property (nonatomic, copy) void (^receive)(NSDictionary *);
 - (instancetype)initWithDefinition:(NSDictionary *)definition;
 - (void)run;
@@ -564,16 +564,25 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     NSMutableArray<NSDictionary *> *_pending;
     BOOL _stopped;
     int _fd;
+    int _wake[2];
     NSTimeInterval _lastSeen;
 }
 - (instancetype)initWithDefinition:(NSDictionary *)definition {
     if ((self = [super init])) {
+        _wake[0] = _wake[1] = -1;
+        if (pipe(_wake) != 0) return nil;
+        if (_wake[0] >= FD_SETSIZE || fcntl(_wake[0], F_SETFL, O_NONBLOCK) < 0 ||
+            fcntl(_wake[1], F_SETFL, O_NONBLOCK) < 0) return nil;
         _definition = [definition copy];
         _lock = [[NSCondition alloc] init];
         _pending = [NSMutableArray array];
         _fd = -1;
     }
     return self;
+}
+- (void)dealloc {
+    if (_wake[0] >= 0) close(_wake[0]);
+    if (_wake[1] >= 0) close(_wake[1]);
 }
 - (void)stop {
     [_lock lock];
@@ -597,7 +606,11 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     if (!BureauCanalJSON(message)) return NO;
     [_lock lock];
     BOOL accepted = !_stopped && _pending.count < 64;
-    if (accepted) [_pending addObject:@{@"message":[message copy], @"until":@(BureauCanalNow() + 30)}];
+    if (accepted) {
+        [_pending addObject:@{@"message":[message copy], @"until":@(BureauCanalNow() + 30)}];
+        // A full nonblocking pipe is already readable; one wake drains every queued command.
+        (void)write(_wake[1], ".", 1);
+    }
     [_lock unlock];
     return accepted;
 }
@@ -646,12 +659,20 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
         }
         if (!SSL_pending(tls)) {
             fd_set readable;
-            FD_ZERO(&readable); FD_SET(fd, &readable);
-            struct timeval wait = {0, 100000};
-            int ready = select(fd + 1, &readable, NULL, NULL, &wait);
+            FD_ZERO(&readable); FD_SET(fd, &readable); FD_SET(_wake[0], &readable);
+            NSTimeInterval deadline = MIN(seen + 12, capabilities ? ping + 5 : seen + 12);
+            if (partialSince) deadline = MIN(deadline, partialSince + 10);
+            NSTimeInterval delay = MAX(0, deadline - now);
+            struct timeval wait = {(long)delay, (int)((delay - (long)delay) * 1000000)};
+            int ready = select(MAX(fd, _wake[0]) + 1, &readable, NULL, NULL, &wait);
             if (ready < 0 && errno == EINTR) continue;
             if (ready < 0) return NO;
             if (!ready) continue;
+            if (FD_ISSET(_wake[0], &readable)) {
+                char wake[64];
+                while (read(_wake[0], wake, sizeof(wake)) > 0) {}
+                if (!FD_ISSET(fd, &readable)) continue;
+            }
         }
         uint8_t chunk[4096];
         int n = SSL_read(tls, chunk, sizeof(chunk));
@@ -764,6 +785,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
             for (id address in definition[@"addresses"]) if (![address isKindOfClass:NSString.class]) valid = NO;
             if (!valid) continue;
             BureauCanalWorker *worker = [[BureauCanalWorker alloc] initWithDefinition:definition];
+            if (!worker) continue;
             __weak BureauCanalWorker *weakWorker = worker;
             worker.receive = ^(NSDictionary *message) {
                 dispatch_async(dispatch_get_main_queue(), ^{
