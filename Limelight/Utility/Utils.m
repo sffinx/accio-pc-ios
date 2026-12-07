@@ -526,6 +526,23 @@ NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *se
 
 #import "BureauCanal.h"
 
+NSData *BureauNativePin(NSDictionary *transport) {
+    if (![transport isKindOfClass:NSDictionary.class]) return nil;
+    NSString *hex = transport[@"empreinte"];
+    if (![hex isKindOfClass:NSString.class] || hex.length != 64) return nil;
+    uint8_t bytes[32] = {0};
+    for (NSUInteger i = 0; i < 64; i++) {
+        unichar c = [hex characterAtIndex:i];
+        unsigned value;
+        if (c >= '0' && c <= '9') value = c - '0';
+        else if (c >= 'a' && c <= 'f') value = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') value = c - 'A' + 10;
+        else return nil;
+        bytes[i / 2] = (uint8_t)((bytes[i / 2] << 4) | value);
+    }
+    return [NSData dataWithBytes:bytes length:sizeof(bytes)];
+}
+
 static NSTimeInterval BureauCanalNow(void) { return NSProcessInfo.processInfo.systemUptime; }
 static const NSUInteger BureauCanalLimit = 64 * 1024;
 

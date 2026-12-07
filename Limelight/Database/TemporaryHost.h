@@ -29,6 +29,7 @@
 @property (atomic)                   NSTimeInterval bureauCheckedAt;
 // Set only by the authenticated companion channel, never by discovery XML.
 @property (atomic) unsigned short nativePort;
+@property (atomic, nullable, copy) NSData *nativeServerPin;
 
 NS_ASSUME_NONNULL_BEGIN
 

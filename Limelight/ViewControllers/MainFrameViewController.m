@@ -6760,7 +6760,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 #if !TARGET_OS_TV
     if (app.host.nativePort) {
         _streamConfig.nativePort = app.host.nativePort;
-        _streamConfig.nativeServerPin = [[[CryptoManager alloc] init] SHA256HashData:app.host.serverCert];
+        _streamConfig.nativeServerPin = app.host.nativeServerPin;
         _streamConfig.nativeClientCertificate = [[NSString alloc] initWithData:[CryptoManager readCertFromFile] encoding:NSUTF8StringEncoding];
         _streamConfig.nativeClientKey = [[NSString alloc] initWithData:[CryptoManager readKeyFromFile] encoding:NSUTF8StringEncoding];
     }
@@ -11377,9 +11377,12 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         NSNumber *port = transport[@"port"];
         if (![port isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)port) == CFBooleanGetTypeID() ||
             port.doubleValue != port.unsignedShortValue || port.unsignedShortValue == 0) return;
+        NSData *pin = BureauNativePin(transport);
+        if (!pin) return;
         @synchronized (hostList) {
             for (TemporaryHost *host in hostList) {
                 if ([host.uuid isEqual:key]) {
+                    host.nativeServerPin = pin;
                     host.nativePort = port.unsignedShortValue;
                     NSString *address = [[BureauCanal shared] activeAddress:key];
                     if (address.length) { host.activeAddress = address; host.state = StateOnline; }

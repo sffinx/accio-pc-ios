@@ -11,6 +11,7 @@
 
 #define CHECK(v) do { if (!(v)) { fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #v); exit(1); } } while (0)
 static NSString *fixture;
+static NSString *nativePin = @"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 @interface CryptoManager : NSObject
 + (NSData *)readCertFromFile;
 + (NSData *)readKeyFromFile;
@@ -76,7 +77,8 @@ static void scenario(int kind) {
                 @"{\"type\":\"bonjour\",\"protocole\":1,\"capacites\":[\"etat\"]}\n";
             CHECK(BureauCanalWrite(tls, [hello dataUsingEncoding:NSUTF8StringEncoding]));
             if (kind == 0) {
-                NSData *state = [@"{\"type\":\"pc.etat\",\"diffusion\":{\"moteur\":\"natif\",\"protocole\":1,\"port\":48998}}\n" dataUsingEncoding:NSUTF8StringEncoding];
+                NSData *state = BureauCanalJSON(@{@"type":@"pc.etat", @"diffusion":@{
+                    @"moteur":@"natif", @"protocole":@1, @"port":@48998, @"empreinte":nativePin}});
                 CHECK(BureauCanalWrite(tls, [state subdataWithRange:NSMakeRange(0, 7)]));
                 CHECK(BureauCanalWrite(tls, [state subdataWithRange:NSMakeRange(7, state.length - 7)]));
             } else if (kind == 3) {
@@ -96,6 +98,7 @@ static void scenario(int kind) {
         if ([message[@"type"] isEqual:@"pc.etat"]) {
             gotState = YES;
             CHECK([message[@"diffusion"][@"port"] isEqual:@48998]);
+            CHECK([BureauNativePin(message[@"diffusion"]) isEqual:BureauNativePin(@{@"empreinte":nativePin})]);
         }
         if ([message[@"erreur"] isEqual:@"capacite_absente"]) refused = YES;
     };
@@ -119,6 +122,16 @@ static void scenario(int kind) {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc == 2); fixture = [NSString stringWithUTF8String:argv[1]];
+        NSData *pin = BureauNativePin(@{@"empreinte":nativePin});
+        CHECK(pin.length == 32);
+        for (NSUInteger i = 0; i < 32; i++) CHECK(((const uint8_t *)pin.bytes)[i] == (i % 16) * 17);
+        CHECK([pin isEqual:BureauNativePin(@{@"empreinte":nativePin.uppercaseString})]);
+        for (id invalid in @[@"", @"00", @1, NSNull.null,
+                [nativePin stringByAppendingString:@"0"],
+                [nativePin stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@"g"],
+                [nativePin stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@" "]]) {
+            CHECK(BureauNativePin(@{@"empreinte":invalid}) == nil);
+        }
         for (int kind = 0; kind < 4; kind++) scenario(kind);
         puts("Canal ACCIO1 : TLS mutuel, épinglage, fragmentation, capacités, limite et arrêt validés.");
     }

@@ -4,7 +4,8 @@
 // bridge listens on 127.0.0.1 for the Sunshine ports (default base 47989 and the 48989 base of a
 // second instance), TCP and UDP, and relays everything to the PC over the tailnet. Moonlight
 // then connects to 127.0.0.1. The PC is found by itself: the online computer of the account
-// that answers on a Sunshine port (a preferred name, if given, is tried first).
+// that answers on the Accio channel or a historical discovery port (a preferred name, if
+// given, is tried first). A reachable port is only a candidate, never proof of its identity.
 //
 // Built as a C archive for iOS (go build -tags ts_omit_logtail -buildmode=c-archive), called from
 // Objective-C. The tag keeps tsnet from uploading its logs to Tailscale (sans_envoi_journaux.go).
@@ -438,8 +439,8 @@ func MBTailscaleRenew() *C.char {
 	return C.CString("")
 }
 
-// Sunshine ports relayed, for both bases: HTTPS, PC clipboard helper, HTTP, video, control,
-// audio, mic, RTSP (offsets -5, -2, 0, +9, +10, +11, +13, +21 from the HTTP port).
+// Both profiles share TCP base - 3 (Accio) and UDP base + 9 (native QUIC/media).
+// Historical ports stay available until the saved profile has migrated.
 var relayPorts = func() []int {
 	var ports []int
 	for _, base := range []int{47989, 48989} {
@@ -717,7 +718,9 @@ func findTarget(s *tsnet.Server, st *ipnstate.Status) (string, string) {
 		}
 	}
 	for _, c := range append(first, rest...) {
-		for _, port := range []int{48989, 47989} {
+		// Native hosts expose no GameStream HTTP endpoint. Mutual TLS and the pinned
+		// certificate are checked by the app after this reachability probe.
+		for _, port := range []int{48986, 47986, 48989, 47989} {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			conn, err := s.Dial(ctx, "tcp", net.JoinHostPort(c.ip, strconv.Itoa(port)))
 			cancel()

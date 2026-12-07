@@ -14,8 +14,10 @@ with tempfile.TemporaryDirectory(prefix="accio-canal-") as temporary:
     work = Path(temporary)
     (work / "canal-under-test.inc").write_text(socket_code + channel_code, encoding="utf-8")
     for who in ("pc", "client"):
-        subprocess.run([str(openssl / "bin/openssl"), "req", "-x509", "-newkey", "ec",
-                        "-pkeyopt", "ec_paramgen_curve:prime256v1", "-noenc", "-days", "1",
+        # Le trousseau actuel d’Accio utilise une identité RSA 2048 (Crypto/mkcert.c).
+        key = ["-newkey", "rsa:2048"] if who == "client" else [
+            "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
+        subprocess.run([str(openssl / "bin/openssl"), "req", "-x509", *key, "-noenc", "-days", "1",
                         "-subj", f"/CN=accio-{who}-test", "-keyout", str(work / f"{who}.key"),
                         "-out", str(work / f"{who}.pem")], check=True, capture_output=True)
     executable = work / "test-canal"

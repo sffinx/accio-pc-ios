@@ -13,6 +13,9 @@
 
 #import <Foundation/Foundation.h>
 
+// Parses the native fingerprint from authenticated pc.etat only. Parsing grants no trust.
+NSData *BureauNativePin(NSDictionary *transport);
+
 @interface BureauCanal : NSObject
 + (instancetype)shared;
 
