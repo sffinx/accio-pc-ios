@@ -1,5 +1,5 @@
 diff --git a/crates/client/punktfunk-ffi/src/connection/control.rs b/crates/client/punktfunk-ffi/src/connection/control.rs
-index 99ec7f50319d1b82efcfa68ba0ea517747653f79..376beef28a74a6678915193105eec713b8c5556c 100644
+index 99ec7f503..376beef28 100644
 --- a/crates/client/punktfunk-ffi/src/connection/control.rs
 +++ b/crates/client/punktfunk-ffi/src/connection/control.rs
 @@ -5,6 +5,20 @@
@@ -24,7 +24,7 @@ index 99ec7f50319d1b82efcfa68ba0ea517747653f79..376beef28a74a6678915193105eec713
  /// [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
  /// PipeWire node carries no cursor, so the host composites one in.
 diff --git a/crates/client/punktfunk-ffi/src/lib.rs b/crates/client/punktfunk-ffi/src/lib.rs
-index e7edecca75367657f47758f44ef2505ac91d76c7..e39a7662eb2b7a9103eabcc35f5deac7d4d0a7d1 100644
+index e7edecca7..e39a7662e 100644
 --- a/crates/client/punktfunk-ffi/src/lib.rs
 +++ b/crates/client/punktfunk-ffi/src/lib.rs
 @@ -350,8 +350,8 @@ mod abi_version_tests {
@@ -39,7 +39,7 @@ index e7edecca75367657f47758f44ef2505ac91d76c7..e39a7662eb2b7a9103eabcc35f5deac7
  
      /// The C cap and the wire's are one number.
 diff --git a/crates/core/punktfunk-core/src/lib.rs b/crates/core/punktfunk-core/src/lib.rs
-index 59b9958d3cad61417ba68dfac20a7bc2ad718414..c007614d485000cde3195195ecf5152bdcca9cd3 100644
+index 59b9958d3..c007614d4 100644
 --- a/crates/core/punktfunk-core/src/lib.rs
 +++ b/crates/core/punktfunk-core/src/lib.rs
 @@ -117,11 +117,11 @@ fn env_value_on(value: &str) -> bool {
@@ -57,7 +57,7 @@ index 59b9958d3cad61417ba68dfac20a7bc2ad718414..c007614d485000cde3195195ecf5152b
  #[cfg(test)]
  mod env_tests {
 diff --git a/crates/host/pf-encode-core/src/lib.rs b/crates/host/pf-encode-core/src/lib.rs
-index e23608ee34f81eadfaec04fae3efe9a442b1f477..a42c3a74f6843ff27b5596247c4c7ea314a90b25 100644
+index e23608ee3..a42c3a74f 100644
 --- a/crates/host/pf-encode-core/src/lib.rs
 +++ b/crates/host/pf-encode-core/src/lib.rs
 @@ -24,6 +24,8 @@ pub mod nvenc_status;
@@ -71,7 +71,7 @@ index e23608ee34f81eadfaec04fae3efe9a442b1f477..a42c3a74f6843ff27b5596247c4c7ea3
  pub mod nvenc_session;
 diff --git a/crates/host/pf-encode-core/src/nvenc_link.rs b/crates/host/pf-encode-core/src/nvenc_link.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb86a3f677454d40bfc83fd970460a7906011f0d
+index 000000000..cb86a3f67
 --- /dev/null
 +++ b/crates/host/pf-encode-core/src/nvenc_link.rs
 @@ -0,0 +1,13 @@
@@ -89,7 +89,7 @@ index 0000000000000000000000000000000000000000..cb86a3f677454d40bfc83fd970460a79
 +    1 // NV_ENC_ERR_NO_ENCODE_DEVICE
 +}
 diff --git a/crates/host/punktfunk-host/src/capture.rs b/crates/host/punktfunk-host/src/capture.rs
-index bf8259acde7a9ff9c19d1b31360f6eb286fca013..47a303aaf7cb7da246a671fc148d2370070bf6b4 100644
+index bf8259acd..47a303aaf 100644
 --- a/crates/host/punktfunk-host/src/capture.rs
 +++ b/crates/host/punktfunk-host/src/capture.rs
 @@ -8,9 +8,8 @@
@@ -104,8 +104,130 @@ index bf8259acde7a9ff9c19d1b31360f6eb286fca013..47a303aaf7cb7da246a671fc148d2370
  pub use pf_frame::PixelFormat;
  // `capturer_supports_hdr` is not re-exported: on Linux that name is the platform
  // floor and would silently miss the gamescope arm. Use [`capturer_supports_hdr_for`].
+diff --git a/crates/host/punktfunk-host/src/mgmt.rs b/crates/host/punktfunk-host/src/mgmt.rs
+index 07d49bc62..f80434df9 100644
+--- a/crates/host/punktfunk-host/src/mgmt.rs
++++ b/crates/host/punktfunk-host/src/mgmt.rs
+@@ -452,8 +452,8 @@ fn app(
+         )
+ }
+ 
+-/// Shared by the live server and the `openapi` subcommand.
+-fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
++// Separate builders bound temporary router storage on the Windows main stack.
++fn host_routes() -> OpenApiRouter<Arc<MgmtState>> {
+     let api_v1 = OpenApiRouter::new()
+         .routes(routes!(host::get_health))
+         .routes(routes!(host::get_host_info))
+@@ -506,7 +506,11 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+     let api_v1 = api_v1
+         .routes(routes!(clients::get_pairing_status))
+         .routes(routes!(clients::submit_pairing_pin));
+-    let api_v1 = api_v1
++    api_v1
++}
++
++fn native_routes(api_v1: OpenApiRouter<Arc<MgmtState>>) -> OpenApiRouter<Arc<MgmtState>> {
++    api_v1
+         .routes(routes!(webtransport::get_webtransport))
+         .routes(routes!(device_auth::post_device_challenge))
+         .routes(routes!(device_auth::post_device_token))
+@@ -554,6 +558,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+         .routes(routes!(session::release_game_hold))
+         .routes(routes!(session::hand_off_game))
+         .routes(routes!(session::report_handoff))
++}
++
++fn library_routes(api_v1: OpenApiRouter<Arc<MgmtState>>) -> OpenApiRouter<Arc<MgmtState>> {
++    api_v1
+         .routes(routes!(steam::list_steam_entries, steam::set_steam_entries))
+         .routes(routes!(library::get_library))
+         .routes(routes!(library::get_library_page))
+@@ -603,6 +611,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+         .routes(routes!(downloads::pause_library_install))
+         .routes(routes!(downloads::cancel_library_install))
+         .routes(routes!(library::get_library_art))
++}
++
++fn diagnostic_routes(api_v1: OpenApiRouter<Arc<MgmtState>>) -> OpenApiRouter<Arc<MgmtState>> {
++    api_v1
+         .routes(routes!(stats::stats_capture_start))
+         .routes(routes!(stats::stats_capture_stop))
+         .routes(routes!(stats::stats_capture_status))
+@@ -652,6 +664,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+                     crate::plugins::netfs::MAX_CHUNK,
+                 )),
+         )
++}
++
++fn catalog_routes(api_v1: OpenApiRouter<Arc<MgmtState>>) -> OpenApiRouter<Arc<MgmtState>> {
++    api_v1
+         .routes(routes!(emulators::get_emulators))
+         .routes(routes!(emulators::get_emulator_registry))
+         .routes(routes!(emulators::install_emulator))
+@@ -673,6 +689,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+         .routes(routes!(store::list_sources))
+         .routes(routes!(store::put_source, store::delete_source))
+         .routes(routes!(store::get_runtime, store::set_runtime))
++}
++
++fn profile_routes(api_v1: OpenApiRouter<Arc<MgmtState>>) -> OpenApiRouter<Arc<MgmtState>> {
++    api_v1
+         .routes(routes!(profiles::enumerate_profiles))
+         .routes(routes!(seating::get_seating, seating::put_seating))
+         .routes(routes!(seating::get_seats_doctor))
+@@ -710,7 +730,17 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+         .routes(routes!(update::force_update_check))
+         .routes(routes!(update::apply_update))
+         .routes(routes!(actions::list_actions))
+-        .routes(routes!(actions::invoke_action));
++        .routes(routes!(actions::invoke_action))
++}
++
++/// Shared by the live server and the `openapi` subcommand.
++fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
++    let api_v1 = host_routes();
++    let api_v1 = native_routes(api_v1);
++    let api_v1 = library_routes(api_v1);
++    let api_v1 = diagnostic_routes(api_v1);
++    let api_v1 = catalog_routes(api_v1);
++    let api_v1 = profile_routes(api_v1);
+     let (router, mut api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+         .nest("/api/v1", api_v1)
+         .split_for_parts();
+diff --git a/crates/host/punktfunk-host/src/mgmt/tests/routes.rs b/crates/host/punktfunk-host/src/mgmt/tests/routes.rs
+index 395e150fb..2f9317e75 100644
+--- a/crates/host/punktfunk-host/src/mgmt/tests/routes.rs
++++ b/crates/host/punktfunk-host/src/mgmt/tests/routes.rs
+@@ -636,6 +636,26 @@ fn plugin_allowlist_matches_whole_segments_only() {
+     }
+ }
+ 
++#[test]
++fn openapi_fits_windows_main_stack() {
++    let json = std::thread::Builder::new()
++        .stack_size(1024 * 1024)
++        .spawn(openapi_json)
++        .unwrap()
++        .join()
++        .unwrap();
++    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
++    for path in [
++        "/api/v1/health",
++        "/api/v1/native/pair",
++        "/api/v1/library",
++        "/api/v1/actions",
++    ] {
++        assert!(doc["paths"][path].is_object(), "missing route: {path}");
++    }
++    assert!(doc["components"]["securitySchemes"]["bearerAuth"].is_object());
++}
++
+ /// Unique operationIds (codegen) and a current checked-in snapshot. `api/openapi.json` is
+ /// the default-features document; a native-only spec (no PIN routes) is intentionally not checked in.
+ #[cfg(feature = "gamestream")]
 diff --git a/crates/host/punktfunk-host/src/windows/capture_worker.rs b/crates/host/punktfunk-host/src/windows/capture_worker.rs
-index 031080f012f55796169ae94a2b0b0dbfed138962..8e5241cfb9ae64024a7aaebafc48acb24211efe7 100644
+index 031080f01..8e5241cfb 100644
 --- a/crates/host/punktfunk-host/src/windows/capture_worker.rs
 +++ b/crates/host/punktfunk-host/src/windows/capture_worker.rs
 @@ -13,17 +13,67 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -399,7 +521,7 @@ index 031080f012f55796169ae94a2b0b0dbfed138962..8e5241cfb9ae64024a7aaebafc48acb2
 +    }
 +}
 diff --git a/include/punktfunk_core.h b/include/punktfunk_core.h
-index 28f3777a3304b998d84754632ee6624edbf42e27..3d91922802289baf9a86a8886bf47ec4b4eed0aa 100644
+index 28f3777a3..3d9192280 100644
 --- a/include/punktfunk_core.h
 +++ b/include/punktfunk_core.h
 @@ -492,7 +492,7 @@
@@ -428,7 +550,7 @@ index 28f3777a3304b998d84754632ee6624edbf42e27..3d91922802289baf9a86a8886bf47ec4
  // Compositor the host resolved (`PUNKTFUNK_COMPOSITOR_*`; Welcome echo of
  // [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
 diff --git a/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs b/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs
-index 3504f2a5c95dd2c1e424fac440f975ce09979f9f..5f132665f00e62fa2c55dd789a651d764fd98f4d 100644
+index 3504f2a5c..5f132665f 100644
 --- a/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs
 +++ b/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs
 @@ -250,19 +250,3 @@ fn reset(monitor: &Arc<Monitor>, session: &Arc<EncodeSession>, wire_seq_base: u3
