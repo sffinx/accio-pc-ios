@@ -58,7 +58,7 @@ jobs:
                   published = json.loads(r.stdout)["apps"][0]["versions"][0]["version"]
               except (ValueError, KeyError, IndexError):
                   published = None
-          if published == version:
+          if published == version and os.environ.get("GITHUB_REF") == "refs/heads/bureau":
               sys.exit(f"La version {version} est déjà publiée : ajoute une nouvelle section en tête de NOUVEAUTES.md.")
           # SideStore affiche du texte brut : puces rondes
           plain = "\n".join(("• " + l[2:]) if l.startswith("- ") else l for l in body.splitlines())
