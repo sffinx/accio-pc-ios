@@ -873,7 +873,9 @@ cleanup:
     });
     if (audioDevice) { SDL_CloseAudioDevice(audioDevice); audioDevice = 0; }
     if (audioInitialized) SDL_QuitSubSystem(SDL_INIT_AUDIO);
-    AccioPunktfunkClose(connection, true);
+    // Transport loss keeps the PC session available, as with the existing engine.
+    // An explicit disconnect uses the companion's authenticated quit command.
+    AccioPunktfunkClose(connection, false);
     if (!atomic_load(&_nativeStop)) [_callbacks connectionTerminated:status];
 }
 #endif

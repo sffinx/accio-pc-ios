@@ -58,6 +58,8 @@
 
 static __weak MainFrameViewController *BureauMainFrame;
 static NSString *BureauClosingHostUUID; // PC whose session is being closed: its row says so
+static BOOL BureauUsesNativeHost(TemporaryHost *host);
+static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address);
 
 // When each PC last answered (CACurrentMediaTime), by key. A search that fails just after (the PC
 // busy closing its session, the app back from the background, a path that changes) does not show it
@@ -6936,8 +6938,17 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                                                 
                                                 // Exempt this host from discovery while handling the quit operation
                                                 [self->_discMan pauseDiscoveryForHost:app.host];
-                                                [hMan executeRequestSynchronously:quitRequest];
-                                                if (quitResponse.statusCode == 200) {
+                                                BOOL nativeQuit = NO;
+#if !TARGET_OS_TV
+                                                if (BureauUsesNativeHost(app.host)) {
+                                                    NSString *reply = BureauQuitNativeHost(app.host, app.host.activeAddress);
+                                                    nativeQuit = ![reply isEqual:@"HISTORIQUE"];
+                                                    quitResponse.statusCode = [reply isEqual:@"OK"] ? 200 : 503;
+                                                    if (quitResponse.statusCode == 200) app.host.currentGame = @"0";
+                                                }
+#endif
+                                                if (!nativeQuit) [hMan executeRequestSynchronously:quitRequest];
+                                                if (!nativeQuit && quitResponse.statusCode == 200) {
                                                     ServerInfoResponse* serverInfoResp = [[ServerInfoResponse alloc] init];
                                                     [hMan executeRequestSynchronously:[HttpRequest requestForResponse:serverInfoResp withUrlRequest:[hMan newServerInfoRequest:false]
                                                                                                         fallbackError:401 fallbackRequest:[hMan newHttpServerInfoRequest]]];
@@ -8166,7 +8177,27 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     });
 }
 
-// Asks the last PC to close its session (Sunshine /cancel). The in-app Tailscale relay when the
+static BOOL BureauUsesNativeHost(TemporaryHost *host) {
+    NSString *key = [@"AccioNativeIdentity." stringByAppendingString:host.uuid ?: @""];
+    NSData *identity = [[NSUserDefaults standardUserDefaults] dataForKey:key];
+    return host.serverCert.length && [identity isEqualToData:host.serverCert];
+}
+
+// Only an authenticated historical reply permits the old transport after a rollback.
+static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
+    if (!address.length) return nil;
+    unsigned short base = [Utils addressPortStringToPort:address];
+    if (base <= 3) return nil;
+    NSString *reply = BureauHelperRequest([Utils addressPortStringToAddress:address],
+        base - 3, host.serverCert, [@"MBQUIT1\n" dataUsingEncoding:NSUTF8StringEncoding], 8);
+    if ([reply isEqual:@"HISTORIQUE"]) {
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:
+            [@"AccioNativeIdentity." stringByAppendingString:host.uuid ?: @""]];
+    }
+    return reply;
+}
+
+// Asks the last PC to close its session. The in-app Tailscale relay when the
 // PC has one (it works everywhere; a home address on 4G/5G only costs time), otherwise its other
 // addresses. Up to 25 s while Tailscale starts; 8 s per try instead of the usual 60.
 + (void)bureauSendQuitToLastPC:(void (^)(BOOL answered, BOOL closed))done {
@@ -8182,11 +8213,23 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
         // Same order as the search: the relay while it reaches the PC, its home-network address
         // when the iPhone is on that network (first with Tailscale paused or off), then the others
         NSArray *addresses = [DiscoveryWorker bureauAddressesForHost:host];
+        BOOL native = BureauUsesNativeHost(host);
         BOOL answered = NO, closed = NO;
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:25];
         while (host != nil && !answered && [deadline timeIntervalSinceNow] > 0) {
             for (NSString *address in addresses) {
                 host.activeAddress = address;
+                if (native) {
+                    NSString *reply = BureauQuitNativeHost(host, address);
+                    if ([reply isEqual:@"OK"] || [reply isEqual:@"ERREUR"]) {
+                        answered = YES;
+                        closed = [reply isEqual:@"OK"];
+                        break;
+                    }
+                    // A rollback is accepted only when the authenticated companion identifies it.
+                    if (![reply isEqual:@"HISTORIQUE"]) continue;
+                    native = NO;
+                }
                 HttpManager *hMan = [[HttpManager alloc] initWithHost:host];
                 NSMutableURLRequest *quit = [[hMan newQuitAppRequest] mutableCopy];
                 if (quit == nil) {
@@ -10996,6 +11039,13 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         return;
     }
     Log(LOG_I, @"Moonlight Bureau: app closed, quitting the session on %@", host.name);
+    if (BureauUsesNativeHost(host)) {
+        NSString *reply = BureauQuitNativeHost(host, host.activeAddress);
+        if (![reply isEqual:@"HISTORIQUE"]) {
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"MoonlightBureauResumeAt"];
+            return;
+        }
+    }
     HttpManager *hMan = [[HttpManager alloc] initWithHost:host];
     NSURLRequest *quit = [hMan newQuitAppRequest];
     if (quit != nil) {
@@ -11360,6 +11410,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 // Engine metadata changes the transport only; the cards and gestures keep their existing state.
 - (void)bureauWatchCompanions {
     if (_background) return;
+    __weak typeof(self) weakSelf = self;
     NSMutableDictionary *pcs = [NSMutableDictionary dictionary];
     @synchronized (hostList) {
         for (TemporaryHost *host in hostList) {
@@ -11384,12 +11435,30 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
                 if ([host.uuid isEqual:key]) {
                     host.nativeServerPin = pin;
                     host.nativePort = port.unsignedShortValue;
+                    // This is a transport hint tied to the existing TLS pin, never a new trust root.
+                    [[NSUserDefaults standardUserDefaults] setObject:host.serverCert
+                        forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];
                     NSString *address = [[BureauCanal shared] activeAddress:key];
                     if (address.length) { host.activeAddress = address; host.state = StateOnline; }
+                    NSDictionary *session = message[@"session"];
+                    NSNumber *active = [session isKindOfClass:NSDictionary.class] ? session[@"active"] : nil;
+                    if ([active isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)active) == CFBooleanGetTypeID()) {
+                        if (!active.boolValue) host.currentGame = @"0";
+                        else {
+                            TemporaryApp *desktop = host.appList.count == 1 ? host.appList.anyObject : nil;
+                            for (TemporaryApp *app in host.appList) {
+                                if ([app.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame ||
+                                    [app.name caseInsensitiveCompare:@"Bureau"] == NSOrderedSame) desktop = app;
+                            }
+                            if (desktop.id.length) host.currentGame = desktop.id;
+                        }
+                    }
                     break;
                 }
             }
         }
+        [weakSelf bureauReloadList];
+        [weakSelf updateHostShortcuts];
     };
     [[BureauCanal shared] watch:pcs];
 }
