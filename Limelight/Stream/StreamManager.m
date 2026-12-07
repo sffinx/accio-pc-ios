@@ -18,6 +18,7 @@
 #import "IdManager.h"
 
 #include <Limelight.h>
+#include <math.h>
 #include <errno.h>
 
 // Accio PC: what failed, then the PC's code (its own text is English; it stays in the log)
@@ -50,6 +51,13 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
 }
 
 - (void)main {
+    if (self.cancelled) return;
+#if !TARGET_OS_TV
+    if (_config.nativePort) {
+        [self startConnection];
+        return;
+    }
+#endif
     [CryptoManager generateKeyPairUsingSSL];
     
     HttpManager* hMan = [[HttpManager alloc] initWithAddress:_config.host httpsPort:_config.httpsPort
@@ -109,9 +117,13 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     
     // Populate RTSP session URL from launch/resume response
     _config.rtspSessionUrl = sessionUrl;
-    
+    [self startConnection];
+}
+
+- (void)startConnection {
     // Initializing the renderer must be done on the main thread
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.cancelled) return;
         VideoDecoderRenderer* renderer = [[VideoDecoderRenderer alloc] initWithView:self->_renderView callbacks:self->_callbacks streamAspectRatio:(float)self->_config.width / (float)self->_config.height useFramePacing:self->_config.useFramePacing];
         self->_connection = [[Connection alloc] initWithConfig:self->_config renderer:renderer connectionCallbacks:self->_callbacks];
         NSOperationQueue* opQueue = [[NSOperationQueue alloc] init];
@@ -121,6 +133,7 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
 
 - (void) stopStream
 {
+    [self cancel];
     [_connection terminate];
 }
 
@@ -174,10 +187,10 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     d[@"fps"] = @(round(stats.totalFrames / interval * 10) / 10);
     d[@"rx_fps"] = @(round(stats.receivedFrames / interval * 10) / 10);
     d[@"drop_pct"] = @(stats.totalFrames > 0 ? round(1000.0 * stats.networkDroppedFrames / stats.totalFrames) / 10 : 0);
-    uint32_t rtt, variance;
-    if (LiGetEstimatedRttInfo(&rtt, &variance)) {
+    double rtt, variance;
+    if ([_connection getRttMillis:&rtt variance:&variance]) {
         d[@"rtt"] = @(rtt);
-        d[@"rtt_var"] = @(variance);
+        if (isfinite(variance)) d[@"rtt_var"] = @(variance);
     }
     if (stats.framesWithHostProcessingLatency != 0) {
         d[@"host_ms"] = @(round((float)stats.totalHostProcessingLatency / stats.framesWithHostProcessingLatency) / 10);
@@ -191,8 +204,8 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
 // picture), about one and a half pictures of waiting (the PC captures and the phone displays once
 // per picture) and the decoding (about 3 ms). Capped at 300 ms.
 - (double) bureauPictureDelay {
-    uint32_t rtt, variance;
-    if (!_connection || !LiGetEstimatedRttInfo(&rtt, &variance)) {
+    double rtt, variance;
+    if (!_connection || ![_connection getRttMillis:&rtt variance:&variance]) {
         return 0;
     }
     double ms = rtt;
@@ -215,10 +228,12 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
         return nil;
     }
     
-    uint32_t rtt, variance;
+    double rtt, variance;
     NSString* latencyString;
-    if (LiGetEstimatedRttInfo(&rtt, &variance)) {
-        latencyString = [NSString stringWithFormat:@"%u ms (variance: %u ms)", rtt, variance];
+    if ([_connection getRttMillis:&rtt variance:&variance]) {
+        latencyString = isfinite(variance) ?
+            [NSString stringWithFormat:@"%u ms (variance: %u ms)", (uint32_t)rtt, (uint32_t)variance] :
+            [NSString stringWithFormat:@"%u ms (variance: N/A)", (uint32_t)rtt];
     }
     else {
         latencyString = @"N/A";

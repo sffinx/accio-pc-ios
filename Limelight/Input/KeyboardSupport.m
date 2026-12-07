@@ -1,3 +1,4 @@
+#import "../Stream/StreamInput.h"
 //
 //  KeyboardSupport.m
 //  Moonlight
@@ -36,7 +37,7 @@
                 return NO;
         }
         
-        LiSendKeyboardEvent(0x8000 | keyCode,
+        AccioSendKeyboardEvent(0x8000 | keyCode,
                             down ? KEY_ACTION_DOWN : KEY_ACTION_UP,
                             0);
         
@@ -259,7 +260,7 @@
         }
     }
     
-    LiSendKeyboardEvent(0x8000 | keyCode,
+    AccioSendKeyboardEvent(0x8000 | keyCode,
                         down ? KEY_ACTION_DOWN : KEY_ACTION_UP,
                         modifierFlags);
     return true;

@@ -1,3 +1,4 @@
+#import "../Stream/StreamInput.h"
 //
 //  RelativeTouchHandler.m
 //  Moonlight
@@ -184,7 +185,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
 
     // Send in physical pixels rather than points so the host gets full precision
     CGFloat scale = view.window.screen.scale > 0 ? view.window.screen.scale : 1;
-    LiSendMousePositionEvent((short)((cursorLocation.x - origin.x) * scale),
+    AccioSendMousePositionEvent((short)((cursorLocation.x - origin.x) * scale),
                              (short)((cursorLocation.y - origin.y) * scale),
                              (short)(videoSize.width * scale),
                              (short)(videoSize.height * scale));
@@ -247,7 +248,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
 - (void)onDragStart:(NSTimer*)timer {
     if (!touchMoved && !isDragging){
         isDragging = true;
-        LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+        AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
 #if !TARGET_OS_TV
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragStarted" object:nil];
 #endif
@@ -351,7 +352,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
             int deltaY = (currentLocation.y - touchLocation.y) * (REFERENCE_HEIGHT / view.bounds.size.height);
             
             if (deltaX != 0 || deltaY != 0) {
-                LiSendMouseMoveEvent(deltaX, deltaY);
+                AccioSendMouseMoveEvent(deltaX, deltaY);
                 touchLocation = currentLocation;
                 
                 // If we've moved far enough to confirm this wasn't just human/machine error,
@@ -369,7 +370,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         CGPoint avgLocation = CGPointMake((firstLocation.x + secondLocation.x) / 2, (firstLocation.y + secondLocation.y) / 2);
 #if TARGET_OS_TV
         if (touchLocation.y != avgLocation.y) {
-            LiSendHighResScrollEvent((avgLocation.y - touchLocation.y) * 10);
+            AccioSendHighResScrollEvent((avgLocation.y - touchLocation.y) * 10);
         }
 #endif
         // Moonlight Bureau (iOS): the wheel is sent by StreamFrameViewController (bureauWheel:),
@@ -397,7 +398,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
             dragTimer = nil;
             if (isDragging) {
                 isDragging = false;
-                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+                AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
                 [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragEnded" object:nil];
             }
         }
@@ -442,7 +443,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
 #endif
     if (isDragging) {
         isDragging = false;
-        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+        AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
 #if !TARGET_OS_TV
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragEnded" object:nil];
 #endif
@@ -451,25 +452,25 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
                 Log(LOG_D, @"Sending right mouse button press");
                 
-                LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_RIGHT);
+                AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_RIGHT);
                 
                 // Wait 100 ms to simulate a real button press
                 usleep(100 * 1000);
                 
-                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
+                AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
             });
         } else if (peakTouchCount == 1) {
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
                 if (!self->isDragging){
                     Log(LOG_D, @"Sending left mouse button press");
                     
-                    LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+                    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
                     
                     // Wait 100 ms to simulate a real button press
                     usleep(100 * 1000);
                 }
                 self->isDragging = false;
-                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+                AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
             });
         }
     }
@@ -504,7 +505,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     dragTimer = nil;
     if (isDragging) {
         isDragging = false;
-        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+        AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
 #if !TARGET_OS_TV
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragEnded" object:nil];
 #endif
@@ -520,19 +521,19 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         // Mark this as touchMoved to avoid a duplicate press on touch up
         self->touchMoved = true;
         
-        LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+        AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
         
         // Wait 100 ms to simulate a real button press
         usleep(100 * 1000);
             
-        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+        AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
     });
 }
 - (void)remoteButtonLongPressed:(id)sender {
     Log(LOG_D, @"Holding left mouse button");
     
     isDragging = true;
-    LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
 }
 #endif
 

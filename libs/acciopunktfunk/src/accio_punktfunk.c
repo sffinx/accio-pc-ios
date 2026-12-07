@@ -76,6 +76,53 @@ PunktfunkStatus AccioPunktfunkKeyboard(PunktfunkConnection *c, uint16_t key,
     return punktfunk_connection_send_input(c, &event);
 }
 
+/* Une valeur scalaire Unicode, sans lecture après la fin du tampon. */
+static bool next_scalar(const uint8_t *text, size_t length, size_t *offset, uint32_t *scalar) {
+    size_t i = *offset;
+    if (i >= length) return false;
+    uint8_t first = text[i++];
+    unsigned extra;
+    uint32_t minimum;
+    if (first < 0x80) { *scalar = first; *offset = i; return true; }
+    if (first >= 0xc2 && first <= 0xdf) { extra = 1; minimum = 0x80; *scalar = first & 0x1f; }
+    else if (first >= 0xe0 && first <= 0xef) { extra = 2; minimum = 0x800; *scalar = first & 0xf; }
+    else if (first >= 0xf0 && first <= 0xf4) { extra = 3; minimum = 0x10000; *scalar = first & 7; }
+    else return false;
+    if (extra > length - i) return false;
+    while (extra--) {
+        uint8_t byte = text[i++];
+        if ((byte & 0xc0) != 0x80) return false;
+        *scalar = (*scalar << 6) | (byte & 0x3f);
+    }
+    if (*scalar < minimum || *scalar > 0x10ffff || (*scalar >= 0xd800 && *scalar <= 0xdfff)) return false;
+    *offset = i;
+    return true;
+}
+
+PunktfunkStatus AccioPunktfunkText(PunktfunkConnection *c, const char *text, size_t length) {
+    if (!c || (!text && length)) return PUNKTFUNK_STATUS_INVALID_ARG;
+    size_t offset = 0;
+    uint32_t scalar = 0;
+    while (offset < length) {
+        if (!next_scalar((const uint8_t *)text, length, &offset, &scalar)) return PUNKTFUNK_STATUS_INVALID_ARG;
+    }
+    if (!length) return PUNKTFUNK_STATUS_OK;
+    uint8_t caps = 0;
+    PunktfunkStatus status = punktfunk_connection_host_caps(c, &caps);
+    if (status != PUNKTFUNK_STATUS_OK) return status;
+    if (!(caps & PUNKTFUNK_HOST_CAP_TEXT_INPUT)) return PUNKTFUNK_STATUS_UNSUPPORTED;
+    offset = 0;
+    while (offset < length) {
+        if (!next_scalar((const uint8_t *)text, length, &offset, &scalar)) return PUNKTFUNK_STATUS_INVALID_ARG;
+        PunktfunkInputEvent event = {0};
+        event.kind = PUNKTFUNK_INPUT_KIND_TEXT_INPUT;
+        event.code = scalar;
+        status = punktfunk_connection_send_input(c, &event);
+        if (status != PUNKTFUNK_STATUS_OK) return status;
+    }
+    return PUNKTFUNK_STATUS_OK;
+}
+
 PunktfunkStatus AccioPunktfunkCopyNextVideo(PunktfunkConnection *c,
                                          PunktfunkFrame *frame, uint32_t timeoutMs) {
     if (!frame) return PUNKTFUNK_STATUS_INVALID_ARG;

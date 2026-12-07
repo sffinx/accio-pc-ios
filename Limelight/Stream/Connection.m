@@ -7,6 +7,7 @@
 //
 
 #import "Connection.h"
+#import "StreamInput.h"
 #import "Utils.h"
 
 #import <VideoToolbox/VideoToolbox.h>
@@ -18,6 +19,7 @@
 #include "opus_multistream.h"
 #include <stdatomic.h>
 #include <limits.h>
+#include <math.h>
 
 static atomic_bool bureauAudioMuted;
 static _Atomic unsigned long long bureauReceivedBytes;
@@ -62,6 +64,84 @@ static int audioFrameSize;
 
 static VideoDecoderRenderer* renderer;
 
+#if !TARGET_OS_TV
+static PunktfunkConnection *nativeInput;
+static BOOL nativeSelected;
+
+static NSLock *InputLock(void) {
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    return lock;
+}
+
+// Detaching waits for the current input call before the session frees its handle.
+static void SelectInput(PunktfunkConnection *connection, BOOL native) {
+    [InputLock() lock];
+    nativeInput = connection;
+    nativeSelected = native;
+    [InputLock() unlock];
+}
+
+static int RouteInput(int (^native)(PunktfunkConnection *), int (^legacy)(void)) {
+    [InputLock() lock];
+    if (!nativeSelected) {
+        [InputLock() unlock];
+        return legacy();
+    }
+    int result = nativeInput ? native(nativeInput) : PUNKTFUNK_STATUS_CLOSED;
+    [InputLock() unlock];
+    return result;
+}
+
+int AccioSendMouseMoveEvent(short dx, short dy) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkMouseMove(c, dx, dy); },
+                      ^int { return LiSendMouseMoveEvent(dx, dy); });
+}
+int AccioSendMousePositionEvent(short x, short y, short width, short height) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkMousePosition(c, x, y, width, height); },
+                      ^int { return LiSendMousePositionEvent(x, y, width, height); });
+}
+int AccioSendMouseButtonEvent(char action, int button) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        if (button < 1 || button > 5) return PUNKTFUNK_STATUS_INVALID_ARG;
+        return AccioPunktfunkMouseButton(c, (uint8_t)action, (uint8_t)button);
+    }, ^int { return LiSendMouseButtonEvent(action, button); });
+}
+int AccioSendHighResScrollEvent(short amount) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, amount, false); },
+                      ^int { return LiSendHighResScrollEvent(amount); });
+}
+int AccioSendHighResHScrollEvent(short amount) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, amount, true); },
+                      ^int { return LiSendHighResHScrollEvent(amount); });
+}
+int AccioSendScrollEvent(signed char clicks) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), false); },
+                      ^int { return LiSendScrollEvent(clicks); });
+}
+int AccioSendHScrollEvent(signed char clicks) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), true); },
+                      ^int { return LiSendHScrollEvent(clicks); });
+}
+int AccioSendKeyboardEvent2(short key, char action, char modifiers, char flags) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        return AccioPunktfunkKeyboard(c, (uint16_t)key, (uint8_t)action, (uint8_t)modifiers, (uint8_t)flags);
+    }, ^int { return LiSendKeyboardEvent2(key, action, modifiers, flags); });
+}
+int AccioSendKeyboardEvent(short key, char action, char modifiers) {
+    return AccioSendKeyboardEvent2(key, action, modifiers, 0);
+}
+int AccioSendUtf8TextEvent(const char *text, unsigned int length) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkText(c, text, length); },
+                      ^int { return LiSendUtf8TextEvent(text, length); });
+}
+void AccioRequestIdrFrame(void) {
+    RouteInput(^int(PunktfunkConnection *c) { return punktfunk_connection_request_keyframe(c); },
+               ^int { LiRequestIdrFrame(); return 0; });
+}
+#endif
+
 int DrDecoderSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags)
 {
     [renderer setupWithVideoFormat:videoFormat width:width height:height frameRate:redrawRate];
@@ -95,6 +175,23 @@ void DrStop(void)
     // No stats yet
     [videoStatsLock unlock];
     return NO;
+}
+
+-(BOOL) getRttMillis:(double*)rtt variance:(double*)variance {
+#if !TARGET_OS_TV
+    if (_nativeConfig) {
+        [InputLock() lock];
+        BOOL available = nativeInput && AccioPunktfunkRttMillis(nativeInput, rtt);
+        [InputLock() unlock];
+        if (available) *variance = NAN;
+        return available;
+    }
+#endif
+    uint32_t legacyRtt, legacyVariance;
+    if (!LiGetEstimatedRttInfo(&legacyRtt, &legacyVariance)) return NO;
+    *rtt = legacyRtt;
+    *variance = legacyVariance;
+    return YES;
 }
 
 -(NSString*) getActiveCodecName
@@ -241,7 +338,7 @@ _Static_assert(ACCIO_VIDEO_PICTURE == BUFFER_TYPE_PICDATA && ACCIO_VIDEO_SPS == 
                ACCIO_VIDEO_PPS == BUFFER_TYPE_PPS && ACCIO_VIDEO_VPS == BUFFER_TYPE_VPS,
                "Types de buffers vidéo incompatibles");
 // The transport owns frame->data. Only picture data is copied, once, for CoreMedia ownership.
-int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t presentationUs)
+int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t presentationUs, uint32_t hostUs)
 {
     if (!frame || frame->len > INT_MAX) return DR_NEED_IDR;
     size_t cursor = 0, length = 0, pictureLength = 0;
@@ -261,6 +358,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     unit.presentationTimeUs = presentationUs;
     unit.receiveTimeUs = frame->received_ns / 1000;
     unit.enqueueTimeUs = unit.receiveTimeUs;
+    unit.frameHostProcessingLatency = (uint16_t)MIN(UINT16_MAX, hostUs / 100);
     atomic_fetch_add(&bureauReceivedBytes, (unsigned long long)frame->len);
     DrRecordVideoFrame(&unit);
     cursor = 0;
@@ -601,6 +699,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
         [initLock unlock];
         return;
     }
+    SelectInput(NULL, NO);
 #endif
     LiStartConnection(&_serverInfo,
                       &_streamConfig,
@@ -615,6 +714,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
 #if !TARGET_OS_TV
 // This operation owns the transport until every media consumer has stopped.
 - (void)runNativeConnection {
+    SelectInput(NULL, YES);
     PunktfunkStatus status = PUNKTFUNK_STATUS_INVALID_ARG;
     StreamConfiguration *config = _nativeConfig;
     NSString *host = [Utils addressPortStringToAddress:config.host];
@@ -637,6 +737,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     options.bitrate_kbps = config.bitRate;
     options.timeout_ms = 15000;
     options.audio_channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(config.audioConfiguration);
+    options.video_caps = PUNKTFUNK_VIDEO_CAP_HOST_TIMING;
     int formats = config.supportedVideoFormats;
     if (formats & VIDEO_FORMAT_MASK_H264) options.video_codecs |= PUNKTFUNK_CODEC_H264;
     if (formats & VIDEO_FORMAT_MASK_H265) options.video_codecs |= PUNKTFUNK_CODEC_HEVC;
@@ -702,6 +803,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
         DrStart();
     });
     videoStarted = YES;
+    SelectInput(connection, YES);
     [_callbacks connectionStarted];
     uint64_t frameBytes = MAX(1, (uint64_t)sampleRate * frameUs / 1000000) * channels * sizeof(float);
     while (!atomic_load(&_nativeStop)) {
@@ -729,6 +831,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
         }
     }
 cleanup:
+    SelectInput(NULL, YES);
     if (videoStarted) dispatch_sync(dispatch_get_main_queue(), ^{
         DrStop();
         [renderer setNativeConnection:NULL];

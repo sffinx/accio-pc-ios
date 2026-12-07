@@ -1,3 +1,4 @@
+#import "../Stream/StreamInput.h"
 //
 //  AbsoluteTouchHandler.m
 //  Moonlight
@@ -40,8 +41,8 @@
 
 - (void)onLongPressStart:(NSTimer*)timer {
     // Raise the left click and start a right click
-    LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-    LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_RIGHT);
+    AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_RIGHT);
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
@@ -61,7 +62,7 @@
     }
     
     // Press the left button down
-    LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
     
     // Start the long press timer
     longPressTimer = [NSTimer scheduledTimerWithTimeInterval:LONG_PRESS_ACTIVATION_DELAY
@@ -101,10 +102,10 @@
         longPressTimer = nil;
 
         // Left button up on finger up
-        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+        AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
 
         // Raise right button too in case we triggered a long press gesture
-        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
+        AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
         
         // Remember this last touch for touch-down deadzoning
         lastTouchUp = [touches anyObject];

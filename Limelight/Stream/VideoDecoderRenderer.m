@@ -1,3 +1,4 @@
+#import "../Stream/StreamInput.h"
 //
 //  VideoDecoderRenderer.m
 //  Moonlight
@@ -45,6 +46,9 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     BOOL _nativeHasPts;
     atomic_int _nativeStatus;
     atomic_bool _nativeHdr;
+    PunktfunkHostTiming _nativeTiming[64];
+    unsigned _nativeTimingCount;
+    unsigned _nativeTimingNext;
 #endif
 }
 
@@ -135,7 +139,7 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 // TODO: Refactor this
 int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 #if !TARGET_OS_TV
-int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t presentationUs);
+int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t presentationUs, uint32_t hostUs);
 
 - (void)setNativeConnection:(PunktfunkConnection *)connection {
     NSAssert([NSThread isMainThread], @"Raccordement vidéo hors du fil principal");
@@ -143,10 +147,26 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     _nativeHasPts = NO;
     atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_OK);
     atomic_store(&_nativeHdr, false);
+    _nativeTimingCount = _nativeTimingNext = 0;
 }
 
 - (PunktfunkStatus)nativeStatus { return (PunktfunkStatus)atomic_load(&_nativeStatus); }
 - (BOOL)nativeHdr { return atomic_load(&_nativeHdr); }
+
+// Match the capture stamp exactly; an absent timing never becomes a made-up latency.
+- (uint32_t)nativeHostTime:(uint64_t)pts {
+    PunktfunkHostTiming timing;
+    for (unsigned i = 0; i < 64; ++i) {
+        if (punktfunk_connection_next_host_timing(_nativeConnection, &timing, 0) != PUNKTFUNK_STATUS_OK) break;
+        _nativeTiming[_nativeTimingNext] = timing;
+        _nativeTimingNext = (_nativeTimingNext + 1) % 64;
+        if (_nativeTimingCount < 64) ++_nativeTimingCount;
+    }
+    for (unsigned i = 0; i < _nativeTimingCount; ++i) {
+        if (_nativeTiming[i].pts_ns == pts) return _nativeTiming[i].host_us;
+    }
+    return 0;
+}
 
 - (void)updateNativeHdr {
     uint8_t transfer = 0;
@@ -200,7 +220,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         }
         uint64_t pts = frame.pts_ns >= _nativePtsOrigin ? (frame.pts_ns - _nativePtsOrigin) / 1000 : 0;
         [self updateNativeHdr];
-        if (DrSubmitNativeFrame(&frame, codec, pts) == DR_NEED_IDR) {
+        if (DrSubmitNativeFrame(&frame, codec, pts, [self nativeHostTime:frame.pts_ns]) == DR_NEED_IDR) {
             punktfunk_connection_request_keyframe(_nativeConnection);
         }
         return YES;
@@ -814,7 +834,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     
     // If the metadata changed, request an IDR frame to re-create the CMVideoFormatDescription
     if (metadataChanged) {
-        LiRequestIdrFrame();
+        AccioRequestIdrFrame();
     }
 }
 

@@ -1,3 +1,4 @@
+#import "../Stream/StreamInput.h"
 //
 //  StreamView.m
 //  Moonlight
@@ -479,17 +480,17 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         // Send key press event using keyCode parameter, toggle if necessary
         if (isToggleable){
             if (isOn){
-                LiSendKeyboardEvent(keyCode, KEY_ACTION_DOWN, 0);
+                AccioSendKeyboardEvent(keyCode, KEY_ACTION_DOWN, 0);
                 [keysDown addObject:@(keyCode)];
             } else {
-                LiSendKeyboardEvent(keyCode, KEY_ACTION_UP, 0);
+                AccioSendKeyboardEvent(keyCode, KEY_ACTION_UP, 0);
                 [keysDown removeObject:@(keyCode)];
             }
         }
         else {
-            LiSendKeyboardEvent(keyCode, KEY_ACTION_DOWN, 0);
+            AccioSendKeyboardEvent(keyCode, KEY_ACTION_DOWN, 0);
             usleep(50 * 1000);
-            LiSendKeyboardEvent(keyCode, KEY_ACTION_UP, 0);
+            AccioSendKeyboardEvent(keyCode, KEY_ACTION_UP, 0);
         }
     }
 }
@@ -542,7 +543,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                 }
                 
                 if (changedButtons & buttonFlag) {
-                    LiSendMouseButtonEvent(buttonAction, i);
+                    AccioSendMouseButtonEvent(buttonAction, i);
                 }
             }
             
@@ -691,7 +692,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     // mouse motion when using a Citrix X1 mouse.
     if (normalizedLocation.x != lastMouseX || normalizedLocation.y != lastMouseY || !isMouse) {
         if (lastMouseX != 0 || lastMouseY != 0 || !isMouse) {
-            LiSendMousePositionEvent(normalizedLocation.x, normalizedLocation.y, videoSize.width, videoSize.height);
+            AccioSendMousePositionEvent(normalizedLocation.x, normalizedLocation.y, videoSize.width, videoSize.height);
         }
         
         if (isMouse) {
@@ -756,7 +757,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     {
         short translationDeltaY = ((currentScrollTranslation.y - lastScrollTranslation.y) / self.bounds.size.height) * translationMultiplier;
         if (translationDeltaY != 0) {
-            LiSendHighResScrollEvent(translationDeltaY);
+            AccioSendHighResScrollEvent(translationDeltaY);
             lastScrollTranslation = currentScrollTranslation;
         }
     }
@@ -765,7 +766,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         short translationDeltaX = ((currentScrollTranslation.x - lastScrollTranslation.x) / self.bounds.size.width) * translationMultiplier;
         if (translationDeltaX != 0) {
             // Direction is reversed from vertical scrolling
-            LiSendHighResHScrollEvent(-translationDeltaX);
+            AccioSendHighResHScrollEvent(-translationDeltaX);
             lastScrollTranslation = currentScrollTranslation;
         }
     }
@@ -791,7 +792,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     {
         short translationDeltaY = currentScrollTranslation.y - lastScrollTranslation.y;
         if (translationDeltaY != 0) {
-            LiSendScrollEvent(translationDeltaY > 0 ? 1 : -1);
+            AccioSendScrollEvent(translationDeltaY > 0 ? 1 : -1);
         }
     }
 
@@ -799,7 +800,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         short translationDeltaX = currentScrollTranslation.x - lastScrollTranslation.x;
         if (translationDeltaX != 0) {
             // Direction is reversed from vertical scrolling
-            LiSendHScrollEvent(translationDeltaX < 0 ? 1 : -1);
+            AccioSendHScrollEvent(translationDeltaX < 0 ? 1 : -1);
         }
     }
     
@@ -820,15 +821,15 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     // This method is called when the "Return" key is pressed.
-    LiSendKeyboardEvent(0x0d, KEY_ACTION_DOWN, 0);
+    AccioSendKeyboardEvent(0x0d, KEY_ACTION_DOWN, 0);
     usleep(50 * 1000);
-    LiSendKeyboardEvent(0x0d, KEY_ACTION_UP, 0);
+    AccioSendKeyboardEvent(0x0d, KEY_ACTION_UP, 0);
     return NO;
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {
     for (NSNumber* keyCode in keysDown) {
-        LiSendKeyboardEvent([keyCode shortValue], KEY_ACTION_UP, 0);
+        AccioSendKeyboardEvent([keyCode shortValue], KEY_ACTION_UP, 0);
     }
     [keysDown removeAllObjects];
 }
@@ -838,9 +839,9 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         // If the text became empty, we know the user pressed the backspace key.
         if ([inputText isEqual:@""]) {
-            LiSendKeyboardEvent(0x08, KEY_ACTION_DOWN, 0);
+            AccioSendKeyboardEvent(0x08, KEY_ACTION_DOWN, 0);
             usleep(50 * 1000);
-            LiSendKeyboardEvent(0x08, KEY_ACTION_UP, 0);
+            AccioSendKeyboardEvent(0x08, KEY_ACTION_UP, 0);
         } else {
             // Character 0 will be our known sentinel value
             
@@ -852,7 +853,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                     const char* utf8String = [inputText UTF8String];
                     
                     // Skip the first character which is our sentinel
-                    LiSendUtf8TextEvent(utf8String + 1, (int)strlen(utf8String) - 1);
+                    AccioSendUtf8TextEvent(utf8String + 1, (int)strlen(utf8String) - 1);
                     return;
                 }
             }
@@ -890,14 +891,14 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         // When we want to send a modified key (like uppercase letters) we need to send the
         // modifier ("shift") seperately from the key itself.
         if (event.modifier != 0) {
-            LiSendKeyboardEvent(event.modifierKeycode, KEY_ACTION_DOWN, event.modifier);
+            AccioSendKeyboardEvent(event.modifierKeycode, KEY_ACTION_DOWN, event.modifier);
         }
         // Let the host know these are not (necessarily) normalized to US English scancodes
-        LiSendKeyboardEvent2(event.keycode, KEY_ACTION_DOWN, event.modifier, SS_KBE_FLAG_NON_NORMALIZED);
+        AccioSendKeyboardEvent2(event.keycode, KEY_ACTION_DOWN, event.modifier, SS_KBE_FLAG_NON_NORMALIZED);
         usleep(50 * 1000);
-        LiSendKeyboardEvent2(event.keycode, KEY_ACTION_UP, event.modifier, SS_KBE_FLAG_NON_NORMALIZED);
+        AccioSendKeyboardEvent2(event.keycode, KEY_ACTION_UP, event.modifier, SS_KBE_FLAG_NON_NORMALIZED);
         if (event.modifier != 0) {
-            LiSendKeyboardEvent(event.modifierKeycode, KEY_ACTION_UP, event.modifier);
+            AccioSendKeyboardEvent(event.modifierKeycode, KEY_ACTION_UP, event.modifier);
         }
     });
 }
@@ -965,7 +966,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         return;
     }
     
-    LiSendMouseMoveEvent(shortX, shortY);
+    AccioSendMouseMoveEvent(shortX, shortY);
     
     accumulatedMouseDeltaX -= shortX;
     accumulatedMouseDeltaY -= shortY;
@@ -985,15 +986,15 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void)mouseDownWithIdentifier:(NSUUID * _Nonnull)identifier button:(enum X1MouseButton)button {
-    LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, [self buttonFromX1ButtonCode:button]);
+    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, [self buttonFromX1ButtonCode:button]);
 }
 
 - (void)mouseUpWithIdentifier:(NSUUID * _Nonnull)identifier button:(enum X1MouseButton)button {
-    LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, [self buttonFromX1ButtonCode:button]);
+    AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, [self buttonFromX1ButtonCode:button]);
 }
 
 - (void)wheelDidScrollWithIdentifier:(NSUUID * _Nonnull)identifier deltaZ:(int8_t)deltaZ {
-    LiSendScrollEvent(deltaZ);
+    AccioSendScrollEvent(deltaZ);
 }
 
 #if !TARGET_OS_TV

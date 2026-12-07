@@ -148,6 +148,21 @@ int main(void) {
     CHECK(AccioPunktfunkKeyboard(connection, 0x800d, 0x04, 0x10, 0) == 0);
     expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 0x0d, 0, 0, 0x10);
 
+    /* Accent précomposé, accent combiné, apostrophe typographique et caractère hors BMP. */
+    const char text[] = "A\xc3\xa9" "e\xcc\x81\xe2\x80\x99\xf0\x9f\x8e\xae";
+    const uint32_t scalars[] = {0x41, 0xe9, 0x65, 0x301, 0x2019, 0x1f3ae};
+    CHECK(AccioPunktfunkText(connection, text, sizeof(text) - 1) == PUNKTFUNK_STATUS_OK);
+    for (size_t i = 0; i < sizeof(scalars) / sizeof(scalars[0]); ++i)
+        expect_input(host, PUNKTFUNK_INPUT_KIND_TEXT_INPUT, scalars[i], 0, 0, 0);
+    const char *invalid[] = {"A\xc0\xaf", "A\xed\xa0\x80", "A\xf4\x90\x80\x80", "A\xe2\x80", "A\x80"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
+        CHECK(AccioPunktfunkText(connection, invalid[i], strlen(invalid[i])) == PUNKTFUNK_STATUS_INVALID_ARG);
+    CHECK(AccioPunktfunkText(connection, NULL, 0) == PUNKTFUNK_STATUS_OK);
+    CHECK(AccioPunktfunkText(connection, NULL, 1) == PUNKTFUNK_STATUS_INVALID_ARG);
+    /* Une commande valide suivant les refus prouve que même le préfixe A n’a pas été envoyé. */
+    CHECK(AccioPunktfunkMouseMove(connection, 11, 12) == PUNKTFUNK_STATUS_OK);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_MOUSE_MOVE, 0, 11, 12, 0);
+
     uint8_t payload[30000];
     memset(payload, 0x5a, sizeof(payload));
     PunktfunkFrame first = {0}, second = {0};

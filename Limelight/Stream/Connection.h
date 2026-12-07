@@ -35,5 +35,7 @@ unsigned long long BureauTakeReceivedBytes(void);
 -(void) main;
 -(BOOL) getVideoStats:(video_stats_t*)stats;
 -(NSString*) getActiveCodecName;
+// Milliseconds; NAN variance means that the transport does not expose it.
+-(BOOL) getRttMillis:(double*)rtt variance:(double*)variance;
 
 @end

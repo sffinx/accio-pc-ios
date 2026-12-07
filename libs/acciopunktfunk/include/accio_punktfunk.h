@@ -28,6 +28,9 @@ PunktfunkStatus AccioPunktfunkScroll(PunktfunkConnection *connection,
  * À utiliser uniquement avec le moteur intégré Accio. */
 PunktfunkStatus AccioPunktfunkKeyboard(PunktfunkConnection *connection, uint16_t key,
                                      uint8_t action, uint8_t modifiers, uint8_t flags);
+/* Texte UTF-8 validé intégralement avant envoi, sans normalisation ni substitution. */
+PunktfunkStatus AccioPunktfunkText(PunktfunkConnection *connection,
+                                 const char *text, size_t length);
 
 /* Un seul consommateur vidéo. Sur succès, libérer frame->data avec free().
  * La copie reste valide après la lecture suivante et la fermeture du transport. */

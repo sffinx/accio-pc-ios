@@ -1,3 +1,4 @@
+#import "../Stream/StreamInput.h"
 //
 //  StreamFrameViewController.m
 //  Moonlight
@@ -2549,7 +2550,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [MainFrameViewController bureauCancelResume];
         // Fresh display layer and full picture right away (VideoDecoderRenderer)
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauVideoReset" object:nil];
-        LiRequestIdrFrame();
+        AccioRequestIdrFrame();
         // Someone may have moved the mouse on the PC meanwhile
         [self bureauSyncCursorSoon];
     }
@@ -3883,10 +3884,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     short horizontal = (short)MAX(MIN(trunc(dx), 32767), -32767);
     _bureauWheelRemainder = CGPointMake(dx - horizontal, dy - vertical);
     if (vertical != 0) {
-        LiSendHighResScrollEvent(vertical);
+        AccioSendHighResScrollEvent(vertical);
     }
     if (horizontal != 0) {
-        LiSendHighResHScrollEvent(horizontal);
+        AccioSendHighResHScrollEvent(horizontal);
     }
 }
 
@@ -5232,7 +5233,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 NSString *character = [line substringWithRange:range];
                 NSUInteger bytes = [character lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
                 if (chunkBytes + bytes > 32 && chunk.length > 0) {
-                    LiSendUtf8TextEvent(chunk.UTF8String, (unsigned int)chunkBytes);
+                    AccioSendUtf8TextEvent(chunk.UTF8String, (unsigned int)chunkBytes);
                     [chunk setString:@""];
                     chunkBytes = 0;
                 }
@@ -5243,7 +5244,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 index = NSMaxRange(range);
             }
             if (chunkBytes > 0) {
-                LiSendUtf8TextEvent(chunk.UTF8String, (unsigned int)chunkBytes);
+                AccioSendUtf8TextEvent(chunk.UTF8String, (unsigned int)chunkBytes);
             }
             usleep(10 * 1000);
         }
@@ -5264,23 +5265,23 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     for (int i = 0; i < 4; i++) {
         if (modifiers & modifierFlags[i]) {
             held |= modifierFlags[i];
-            LiSendKeyboardEvent(0x8000 | modifierKeys[i], KEY_ACTION_DOWN, held);
+            AccioSendKeyboardEvent(0x8000 | modifierKeys[i], KEY_ACTION_DOWN, held);
         }
     }
     // Let Windows register the modifiers before the key (Ctrl+C was sometimes taken as C)
     if (modifiers != 0) {
         usleep(40 * 1000);
     }
-    LiSendKeyboardEvent(0x8000 | vk, KEY_ACTION_DOWN, modifiers);
+    AccioSendKeyboardEvent(0x8000 | vk, KEY_ACTION_DOWN, modifiers);
     usleep(30 * 1000);
-    LiSendKeyboardEvent(0x8000 | vk, KEY_ACTION_UP, modifiers);
+    AccioSendKeyboardEvent(0x8000 | vk, KEY_ACTION_UP, modifiers);
     if (modifiers != 0) {
         usleep(40 * 1000);
     }
     for (int i = 3; i >= 0; i--) {
         if (modifiers & modifierFlags[i]) {
             held &= ~modifierFlags[i];
-            LiSendKeyboardEvent(0x8000 | modifierKeys[i], KEY_ACTION_UP, held);
+            AccioSendKeyboardEvent(0x8000 | modifierKeys[i], KEY_ACTION_UP, held);
         }
     }
 }
