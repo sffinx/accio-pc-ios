@@ -88,6 +88,19 @@ index 000000000..cb86a3f67
 +extern "C" fn NvEncodeAPIGetMaxSupportedVersion(_version: *mut u32) -> u32 {
 +    1 // NV_ENC_ERR_NO_ENCODE_DEVICE
 +}
+diff --git a/crates/host/pf-vdisplay/src/lib.rs b/crates/host/pf-vdisplay/src/lib.rs
+index 388f6dfb4..6484402e7 100644
+--- a/crates/host/pf-vdisplay/src/lib.rs
++++ b/crates/host/pf-vdisplay/src/lib.rs
+@@ -677,7 +677,7 @@ pub(crate) fn backend_by_id(id: &str) -> Option<Box<dyn VirtualDisplay>> {
+ /// Mirror backend for an explicit head, bypassing [`open`]'s
+ /// `PUNKTFUNK_CAPTURE_MONITOR` pin. `pf_host_config` snapshots env at
+ /// startup, so a tool cannot set the pin for itself.
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+ pub fn open_mirror(compositor: Compositor, connector: &str) -> Result<Box<dyn VirtualDisplay>> {
+     Ok(Box::new(mirror::MirrorDisplay::new(
+         compositor,
 diff --git a/crates/host/punktfunk-host/src/capture.rs b/crates/host/punktfunk-host/src/capture.rs
 index bf8259acd..47a303aaf 100644
 --- a/crates/host/punktfunk-host/src/capture.rs
@@ -104,11 +117,188 @@ index bf8259acd..47a303aaf 100644
  pub use pf_frame::PixelFormat;
  // `capturer_supports_hdr` is not re-exported: on Linux that name is the platform
  // floor and would silently miss the gamescope arm. Use [`capturer_supports_hdr_for`].
+diff --git a/crates/host/punktfunk-host/src/embedded.rs b/crates/host/punktfunk-host/src/embedded.rs
+new file mode 100644
+index 000000000..2fcb6de31
+--- /dev/null
++++ b/crates/host/punktfunk-host/src/embedded.rs
+@@ -0,0 +1,82 @@
++//! Accio owns display topology and device installation. The embedded host only streams
++//! the monitor explicitly selected by the companion; incomplete launch settings are errors.
++
++use anyhow::{bail, Result};
++
++pub(crate) fn enabled() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("ACCIO_EMBEDDED").as_deref() == Ok("1"))
++}
++
++pub(crate) fn validate() -> Result<()> {
++    validate_with(|key| std::env::var(key).ok())
++}
++
++fn validate_with(read: impl Fn(&str) -> Option<String>) -> Result<()> {
++    match read("ACCIO_EMBEDDED").as_deref() {
++        None => return Ok(()),
++        Some("1") if cfg!(windows) => {}
++        _ => bail!("mode intégré Accio invalide ou plateforme incompatible"),
++    }
++    let monitor = read("PUNKTFUNK_CAPTURE_MONITOR").unwrap_or_default();
++    let valid_monitor = monitor
++        .strip_prefix(r"\\.\DISPLAY")
++        .is_some_and(|n| !n.is_empty() && n.len() <= 10 && n.bytes().all(|b| b.is_ascii_digit()));
++    if !valid_monitor {
++        bail!("écran explicite requis pour le moteur intégré Accio");
++    }
++    let dir = read("PUNKTFUNK_CONFIG_DIR").unwrap_or_default();
++    if !std::path::Path::new(&dir).is_absolute() {
++        bail!("dossier de configuration absolu requis pour le moteur intégré Accio");
++    }
++    for (key, value) in [
++        ("PUNKTFUNK_NO_VIRTUAL_MOUSE", "1"),
++        ("PUNKTFUNK_NO_AUDIO_MINT", "1"),
++        ("PUNKTFUNK_NO_MIC_INSTALL", "1"),
++        ("PUNKTFUNK_PAD_AUDIO", "0"),
++        ("PUNKTFUNK_AUDIO_OUTPUT_MODE", "follow_default"),
++    ] {
++        if read(key).as_deref() != Some(value) {
++            bail!("paramètre du moteur intégré absent ou incohérent : {key}");
++        }
++    }
++    if !matches!(
++        read("PUNKTFUNK_CAPTURE_CONTEXT").as_deref(),
++        Some("session-user" | "current-user")
++    ) {
++        bail!("contexte de capture explicite requis pour le moteur intégré Accio");
++    }
++    Ok(())
++}
++
++#[cfg(all(test, windows))]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn refuses_incomplete_embedded_launch() {
++        let valid = std::collections::BTreeMap::from([
++            ("ACCIO_EMBEDDED", "1"),
++            ("PUNKTFUNK_CONFIG_DIR", r"C:\AccioTest\config"),
++            ("PUNKTFUNK_CAPTURE_MONITOR", r"\\.\DISPLAY3"),
++            ("PUNKTFUNK_CAPTURE_CONTEXT", "session-user"),
++            ("PUNKTFUNK_NO_VIRTUAL_MOUSE", "1"),
++            ("PUNKTFUNK_NO_AUDIO_MINT", "1"),
++            ("PUNKTFUNK_NO_MIC_INSTALL", "1"),
++            ("PUNKTFUNK_PAD_AUDIO", "0"),
++            ("PUNKTFUNK_AUDIO_OUTPUT_MODE", "follow_default"),
++        ]);
++        assert!(validate_with(|k| valid.get(k).map(|v| v.to_string())).is_ok());
++        for key in valid.keys().filter(|&&k| k != "ACCIO_EMBEDDED") {
++            let mut missing = valid.clone();
++            missing.remove(key);
++            assert!(validate_with(|k| missing.get(k).map(|v| v.to_string())).is_err());
++        }
++        for monitor in ["primary", "", r"\\.\DISPLAY", r"\\.\DISPLAY3\other"] {
++            let mut invalid = valid.clone();
++            invalid.insert("PUNKTFUNK_CAPTURE_MONITOR", monitor);
++            assert!(validate_with(|k| invalid.get(k).map(|v| v.to_string())).is_err());
++        }
++        assert!(validate_with(|_| None).is_ok());
++    }
++}
+diff --git a/crates/host/punktfunk-host/src/host.rs b/crates/host/punktfunk-host/src/host.rs
+index 281edb0dd..504a5da6f 100644
+--- a/crates/host/punktfunk-host/src/host.rs
++++ b/crates/host/punktfunk-host/src/host.rs
+@@ -265,7 +265,9 @@ pub fn serve(
+             if let Err(e) = profiles.ensure_owner(&state.host.hostname) {
+                 tracing::warn!(error = %format!("{e:#}"), "owner profile not created");
+             }
+-            profiles.share_light_seats();
++            if !crate::embedded::enabled() {
++                profiles.share_light_seats();
++            }
+             profiles
+         }
+     };
+@@ -366,7 +368,7 @@ pub fn serve(
+             tokio::spawn(crate::seats::events::relay_to_owner());
+             #[cfg(target_os = "linux")]
+             crate::door::publish_owner_key();
+-        } else {
++        } else if !crate::embedded::enabled() {
+             #[cfg(target_os = "linux")]
+             if pf_paths::seat::role().is_seat_host() {
+                 crate::seats::restart_when_replaced();
+diff --git a/crates/host/punktfunk-host/src/main.rs b/crates/host/punktfunk-host/src/main.rs
+index 9ca7d0026..5d8f5a7c7 100644
+--- a/crates/host/punktfunk-host/src/main.rs
++++ b/crates/host/punktfunk-host/src/main.rs
+@@ -177,6 +177,7 @@ mod session_plan;
+ mod slug;
+ mod spike;
+ // Session status, stats and log capture; the flat names keep `crate::session_status::*`.
++mod embedded;
+ mod telemetry;
+ mod tray_autostart;
+ use telemetry::{
+@@ -508,6 +509,7 @@ fn startup(args: &[String]) {
+ 
+ fn real_main() -> Result<()> {
+     take_env_credentials();
++    embedded::validate()?;
+     let args = launch_args();
+     // `play`'s environment is the game's: no encoder opt-in of the host's in it.
+     #[cfg(target_os = "linux")]
 diff --git a/crates/host/punktfunk-host/src/mgmt.rs b/crates/host/punktfunk-host/src/mgmt.rs
-index 07d49bc62..f80434df9 100644
+index 07d49bc62..675484770 100644
 --- a/crates/host/punktfunk-host/src/mgmt.rs
 +++ b/crates/host/punktfunk-host/src/mgmt.rs
-@@ -452,8 +452,8 @@ fn app(
+@@ -254,15 +254,16 @@ pub async fn run(
+ ) -> Result<()> {
+     // Close a leftover apply-intent from the previous boot (`update/jobs.rs`).
+     // Once per process, before serving.
+-    crate::update::reconcile_at_boot();
+-    crate::plugin_host::channel::remember_runtime();
+-    settings::write_seat_defaults();
+-    #[cfg(target_os = "windows")]
+-    crate::windows::background_input::start();
+-    // HKLM `Run` starts the tray only at sign-in, so without this watch an installer's stop or
+-    // a crash leaves no icon until the next logon.
+-    #[cfg(target_os = "windows")]
+-    crate::tray::supervise();
++    if !crate::embedded::enabled() {
++        crate::update::reconcile_at_boot();
++        crate::plugin_host::channel::remember_runtime();
++        settings::write_seat_defaults();
++        #[cfg(target_os = "windows")]
++        {
++            crate::windows::background_input::start();
++            crate::tray::supervise();
++        }
++    }
+ 
+     // HTTPS + token always, including loopback. `prepare_serve` always supplies
+     // one. Blank is none — fail rather than serve unauthenticated.
+@@ -318,11 +319,13 @@ pub async fn run(
+     crate::webtransport::mgmt::publish_router(app.clone());
+     // Each Windows plugin reaches this same router over a pipe of its own (`mgmt::pipes`).
+     #[cfg(windows)]
+-    tokio::spawn(pipes::serve(
+-        app.clone(),
+-        plugin_tokens,
+-        pf_paths::config_dir(),
+-    ));
++    if !crate::embedded::enabled() {
++        tokio::spawn(pipes::serve(
++            app.clone(),
++            plugin_tokens,
++            pf_paths::config_dir(),
++        ));
++    }
+     #[cfg(not(windows))]
+     drop(plugin_tokens);
+     // Plain HTTP answers only while the plane runs; a host serving no browsers drops plaintext
+@@ -452,8 +455,8 @@ fn app(
          )
  }
  
@@ -119,7 +309,7 @@ index 07d49bc62..f80434df9 100644
      let api_v1 = OpenApiRouter::new()
          .routes(routes!(host::get_health))
          .routes(routes!(host::get_host_info))
-@@ -506,7 +506,11 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+@@ -506,7 +509,11 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
      let api_v1 = api_v1
          .routes(routes!(clients::get_pairing_status))
          .routes(routes!(clients::submit_pairing_pin));
@@ -132,7 +322,7 @@ index 07d49bc62..f80434df9 100644
          .routes(routes!(webtransport::get_webtransport))
          .routes(routes!(device_auth::post_device_challenge))
          .routes(routes!(device_auth::post_device_token))
-@@ -554,6 +558,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+@@ -554,6 +561,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
          .routes(routes!(session::release_game_hold))
          .routes(routes!(session::hand_off_game))
          .routes(routes!(session::report_handoff))
@@ -143,7 +333,7 @@ index 07d49bc62..f80434df9 100644
          .routes(routes!(steam::list_steam_entries, steam::set_steam_entries))
          .routes(routes!(library::get_library))
          .routes(routes!(library::get_library_page))
-@@ -603,6 +611,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+@@ -603,6 +614,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
          .routes(routes!(downloads::pause_library_install))
          .routes(routes!(downloads::cancel_library_install))
          .routes(routes!(library::get_library_art))
@@ -154,7 +344,7 @@ index 07d49bc62..f80434df9 100644
          .routes(routes!(stats::stats_capture_start))
          .routes(routes!(stats::stats_capture_stop))
          .routes(routes!(stats::stats_capture_status))
-@@ -652,6 +664,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+@@ -652,6 +667,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
                      crate::plugins::netfs::MAX_CHUNK,
                  )),
          )
@@ -165,7 +355,7 @@ index 07d49bc62..f80434df9 100644
          .routes(routes!(emulators::get_emulators))
          .routes(routes!(emulators::get_emulator_registry))
          .routes(routes!(emulators::install_emulator))
-@@ -673,6 +689,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+@@ -673,6 +692,10 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
          .routes(routes!(store::list_sources))
          .routes(routes!(store::put_source, store::delete_source))
          .routes(routes!(store::get_runtime, store::set_runtime))
@@ -176,7 +366,7 @@ index 07d49bc62..f80434df9 100644
          .routes(routes!(profiles::enumerate_profiles))
          .routes(routes!(seating::get_seating, seating::put_seating))
          .routes(routes!(seating::get_seats_doctor))
-@@ -710,7 +730,17 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
+@@ -710,7 +733,47 @@ fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
          .routes(routes!(update::force_update_check))
          .routes(routes!(update::apply_update))
          .routes(routes!(actions::list_actions))
@@ -184,8 +374,38 @@ index 07d49bc62..f80434df9 100644
 +        .routes(routes!(actions::invoke_action))
 +}
 +
-+/// Shared by the live server and the `openapi` subcommand.
++/// Accio exposes association and stream control, without installers or system configuration.
++fn embedded_api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
++    let routes = OpenApiRouter::new()
++        .routes(routes!(host::get_health))
++        .routes(routes!(host::get_status))
++        .routes(routes!(native::get_native_pairing))
++        .routes(routes!(native::arm_native_pairing))
++        .routes(routes!(native::disarm_native_pairing))
++        .routes(routes!(
++            native::list_native_clients,
++            native::unpair_all_native_clients
++        ))
++        .routes(routes!(
++            native::unpair_native_client,
++            native::update_native_client_access
++        ))
++        .routes(routes!(session::stop_session))
++        .routes(routes!(session::request_idr))
++        .routes(routes!(session::stop_one_session))
++        .routes(routes!(session::request_session_idr));
++    let (router, mut api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
++        .nest("/api/v1", routes)
++        .split_for_parts();
++    scope::stamp(&mut api);
++    (router, api)
++}
++
++/// The live server and OpenAPI use the same table, restricted when Accio owns the host.
 +fn api_router_parts() -> (Router<Arc<MgmtState>>, utoipa::openapi::OpenApi) {
++    if crate::embedded::enabled() {
++        return embedded_api_router_parts();
++    }
 +    let api_v1 = host_routes();
 +    let api_v1 = native_routes(api_v1);
 +    let api_v1 = library_routes(api_v1);
@@ -196,10 +416,33 @@ index 07d49bc62..f80434df9 100644
          .nest("/api/v1", api_v1)
          .split_for_parts();
 diff --git a/crates/host/punktfunk-host/src/mgmt/tests/routes.rs b/crates/host/punktfunk-host/src/mgmt/tests/routes.rs
-index 395e150fb..2f9317e75 100644
+index 395e150fb..c06c017d5 100644
 --- a/crates/host/punktfunk-host/src/mgmt/tests/routes.rs
 +++ b/crates/host/punktfunk-host/src/mgmt/tests/routes.rs
-@@ -636,6 +636,26 @@ fn plugin_allowlist_matches_whole_segments_only() {
+@@ -1,5 +1,22 @@
+ //! The route table: every route's lanes, the seat proxy and the checked-in OpenAPI document.
+ 
++#[test]
++fn embedded_api_excludes_system_mutations() {
++    let (_, api) = super::super::embedded_api_router_parts();
++    let document = serde_json::to_value(api).unwrap();
++    let paths = document["paths"].as_object().unwrap();
++    assert!(paths.contains_key("/api/v1/native/pair/arm"));
++    assert!(paths.contains_key("/api/v1/native/clients/{fingerprint}"));
++    for path in paths.keys() {
++        assert!(
++            path.starts_with("/api/v1/native/")
++                || path.starts_with("/api/v1/session")
++                || matches!(path.as_str(), "/api/v1/health" | "/api/v1/status"),
++            "unexpected embedded route: {path}"
++        );
++    }
++}
++
+ use super::*;
+ 
+ /// Every live route has an explicit plugin/cert classification. A new route fails until a
+@@ -636,6 +653,26 @@ fn plugin_allowlist_matches_whole_segments_only() {
      }
  }
  
@@ -226,6 +469,121 @@ index 395e150fb..2f9317e75 100644
  /// Unique operationIds (codegen) and a current checked-in snapshot. `api/openapi.json` is
  /// the default-features document; a native-only spec (no PIN routes) is intentionally not checked in.
  #[cfg(feature = "gamestream")]
+diff --git a/crates/host/punktfunk-host/src/native.rs b/crates/host/punktfunk-host/src/native.rs
+index 8dd99c39e..7adb30583 100644
+--- a/crates/host/punktfunk-host/src/native.rs
++++ b/crates/host/punktfunk-host/src/native.rs
+@@ -347,12 +347,12 @@ pub(crate) async fn serve(
+     };
+     // A crashed host's claims left the box's audio defaults on its own nodes. Off-thread: a
+     // sick PipeWire must not hold up serving; a session's claim waits on the same lock.
+-    if !door {
++    if !door && !crate::embedded::enabled() {
+         std::thread::spawn(crate::audio::heal_audio_defaults);
+     }
+     // Host-lifetime virtual mic ([`crate::audio::MicPump`]): 0xCB Opus → a persistent source
+     // games can bind before they launch. Opens eagerly; self-heals if the backend dies.
+-    let mic_service = (!door).then(crate::audio::MicPump::start);
++    let mic_service = (!door && !crate::embedded::enabled()).then(crate::audio::MicPump::start);
+     let mic_sender = || {
+         mic_service
+             .as_ref()
+@@ -363,17 +363,20 @@ pub(crate) async fn serve(
+     // Failure logs once and leaves pads working without pad audio. A seat's pad endpoints come
+     // from its listener's enumerator; the box-wide ones are the console host's.
+     #[cfg(target_os = "windows")]
+-    if !pf_paths::seat::role().is_seat_host() {
++    if !pf_paths::seat::role().is_seat_host() && !crate::embedded::enabled() {
+         crate::audio::pad_endpoint::provision_at_startup(true);
+     }
+     // Windows: mint "Punktfunk Speakers/Microphone" (Valve streaming drivers). Best-effort;
+     // without Steam's drivers the wiring plan keeps its name-based ladder. The Speakers hide
+     // between captures, so Windows never defaults to the silent sink on its own.
+     #[cfg(target_os = "windows")]
+-    crate::audio::minted::provision_at_startup(true);
++    if !crate::embedded::enabled() {
++        crate::audio::minted::provision_at_startup(true);
++    }
+     // Debounced TV-session restore on idle, not per-disconnect. Dropping this stops it.
+-    let _restore_worker = (!door).then(crate::vdisplay::start_restore_worker);
+-    if !door {
++    let _restore_worker =
++        (!door && !crate::embedded::enabled()).then(crate::vdisplay::start_restore_worker);
++    if !door && !crate::embedded::enabled() {
+         // Take back the desk changes a crashed previous instance journaled; its gamescope
+         // takeover is adopted, then swept and handed back by the startup restore.
+         crate::vdisplay::reclaim_topology_journal();
+diff --git a/crates/host/punktfunk-host/src/serve_cli.rs b/crates/host/punktfunk-host/src/serve_cli.rs
+index 88e0b4bc9..447463d9e 100644
+--- a/crates/host/punktfunk-host/src/serve_cli.rs
++++ b/crates/host/punktfunk-host/src/serve_cli.rs
+@@ -186,14 +186,23 @@ pub(crate) fn parse_serve_args(args: &[String]) -> Result<ServeArgs> {
+     })
+ }
+ 
+-/// Everything `serve` writes before the planes start: the management, tray, person and plugin
+-/// tokens, the plugin ACLs and grants, the endpoint file and the flag pins. Returns
+-/// `(mgmt, native, gamestream)`.
+-///
+-/// The token exists before the endpoint file names it, and the config-dir ACLs converge before
+-/// any runner grant. A first mint of the runner's token, or a moved endpoint, marks the runner
+-/// for a restart. A moved endpoint also restarts a running console, which reads it only at start.
++/// Prepare credentials before serving. Accio publishes only its authenticated loopback
++/// endpoint; the standalone host also configures its tray, plugins and account services.
++/// Returns `(mgmt, native, gamestream)`.
+ pub(crate) fn prepare_serve(args: ServeArgs) -> Result<(mgmt::Options, native::NativeServe, bool)> {
++    if crate::embedded::enabled()
++        && (!args.mgmt_bind.ip().is_loopback()
++            || !args.native.require_pairing
++            || args.gamestream
++            || args.webtransport
++            || pf_host_config::config().gamestream
++            || pf_host_config::config().webtransport
++            || pf_paths::seat::role() != HostRole::Plain)
++    {
++        bail!(
++            "le moteur intégré exige un contrôle local, une association et aucune autre interface"
++        );
++    }
+     let mut opts = mgmt::Options {
+         bind: args.mgmt_bind,
+         ..Default::default()
+@@ -202,6 +211,10 @@ pub(crate) fn prepare_serve(args: ServeArgs) -> Result<(mgmt::Options, native::N
+     if opts.token.is_none() {
+         opts.token = Some(crate::mgmt_token::load_or_generate()?);
+     }
++    if crate::embedded::enabled() {
++        mgmt::publish_endpoint(opts.bind);
++        return Ok((opts, args.native, false));
++    }
+     // An older install may still grant every local account read on the config tree; this strips it.
+     #[cfg(windows)]
+     crate::plugins::converge_config_dir_acls();
+diff --git a/crates/host/punktfunk-host/src/vdisplay.rs b/crates/host/punktfunk-host/src/vdisplay.rs
+index b9efaad55..aad59d641 100644
+--- a/crates/host/punktfunk-host/src/vdisplay.rs
++++ b/crates/host/punktfunk-host/src/vdisplay.rs
+@@ -20,13 +20,18 @@ pub(crate) fn resolve_screen(
+     pick(None, policy::fp_hex(client).as_deref(), wanted)
+ }
+ 
+-/// Open the display `client` gets on `compositor` ([`resolve_screen`]), and anchor absolute
+-/// input at it: the monitor it mirrors, or no monitor for its own screen.
++/// Accio opens only its explicit external monitor, without display creation or fallback.
++/// Other hosts resolve the device's screen and anchor absolute input at it.
+ pub(crate) fn open_for(
+     compositor: Compositor,
+     client: Option<[u8; 32]>,
+     wanted: Option<DisplayTarget>,
+ ) -> anyhow::Result<Box<dyn VirtualDisplay>> {
++    if crate::embedded::enabled() {
++        let monitor = pf_vdisplay::capture_monitor()
++            .ok_or_else(|| anyhow::anyhow!("écran Accio absent de la configuration"))?;
++        return pf_vdisplay::open_mirror(compositor, &monitor);
++    }
+     let pick = pick(Some(compositor), policy::fp_hex(client).as_deref(), wanted);
+     let vd = pf_vdisplay::open_for(compositor, pick.target.clone())?;
+     #[cfg(target_os = "linux")]
 diff --git a/crates/host/punktfunk-host/src/windows/capture_worker.rs b/crates/host/punktfunk-host/src/windows/capture_worker.rs
 index 031080f01..8e5241cfb 100644
 --- a/crates/host/punktfunk-host/src/windows/capture_worker.rs
@@ -520,6 +878,24 @@ index 031080f01..8e5241cfb 100644
 +        }
 +    }
 +}
+diff --git a/crates/host/punktfunk-host/src/windows/entry.rs b/crates/host/punktfunk-host/src/windows/entry.rs
+index f52dd49f5..5518ebea8 100644
+--- a/crates/host/punktfunk-host/src/windows/entry.rs
++++ b/crates/host/punktfunk-host/src/windows/entry.rs
+@@ -32,8 +32,12 @@ pub(crate) fn preflight(management_cli: bool) {
+     }
+ }
+ 
+-/// Undo what a prior host left on the display stack, before any session touches it.
++/// Observe displays in Accio; the standalone host also recovers its own prior display state.
+ pub(crate) fn serve_startup_recover() {
++    if crate::embedded::enabled() {
++        pf_win_display::display_events::spawn_once();
++        return;
++    }
+     // First-comer-wins: claim before any client, or an idle service loses the driver to a stray host.
+     crate::vdisplay::manager::claim_instance_eagerly();
+     // Re-enable PnP monitors a prior Exclusive session disabled and never restored.
 diff --git a/include/punktfunk_core.h b/include/punktfunk_core.h
 index 28f3777a3..3d9192280 100644
 --- a/include/punktfunk_core.h
