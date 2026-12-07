@@ -13,6 +13,7 @@
 #import "HttpRequest.h"
 #import "DataManager.h"
 #import "../Utility/BureauDiag.h"
+#import "../Utility/BureauCanal.h"
 #include <ifaddrs.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -178,6 +179,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 }
 
 - (void) discoverHost {
+    if ([self discoverNativeHost]) return;
     BOOL receivedResponse = NO;
     NSArray *addresses = [self getHostAddressList];
     
@@ -196,6 +198,8 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
             
             NSTimeInterval started = [NSProcessInfo processInfo].systemUptime;
             ServerInfoResponse* serverInfoResp = [self requestInfoAtAddress:address cert:_host.serverCert];
+            // A native announcement may arrive while the historical HTTP request is pending.
+            if ([self discoverNativeHost]) return;
             receivedResponse = [self checkResponse:serverInfoResp];
             if (BureauDiagEnabled()) {
                 double ms = ([NSProcessInfo processInfo].systemUptime - started) * 1000;
@@ -222,11 +226,22 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         }
     }
 
+    if ([self discoverNativeHost]) return;
     _host.state = receivedResponse ? StateOnline : StateOffline;
     _host.bureauCheckedAt = [NSProcessInfo processInfo].systemUptime;
     if (receivedResponse) {
         Log(LOG_D, @"Received response from: %@\n{\n\t address:%@ \n\t localAddress:%@ \n\t externalAddress:%@ \n\t ipv6Address:%@ \n\t uuid:%@ \n\t mac:%@ \n\t pairState:%d \n\t online:%d \n\t activeAddress:%@ \n}", _host.name, _host.address, _host.localAddress, _host.externalAddress, _host.ipv6Address, _host.uuid, _host.mac, _host.pairState, _host.state, _host.activeAddress);
     }
+}
+
+// A native PC has no GameStream serverinfo. Reachability follows the pinned Accio channel.
+- (BOOL)discoverNativeHost {
+    if (!_host.nativePort) return NO;
+    NSString *address = [[BureauCanal shared] activeAddress:_host.uuid];
+    _host.state = address.length ? StateOnline : StateOffline;
+    if (address.length) _host.activeAddress = address;
+    _host.bureauCheckedAt = [NSProcessInfo processInfo].systemUptime;
+    return YES;
 }
 
 - (ServerInfoResponse*) requestInfoAtAddress:(NSString*)address cert:(NSData*)cert {

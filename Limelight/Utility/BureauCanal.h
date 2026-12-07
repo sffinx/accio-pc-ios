@@ -32,4 +32,6 @@
 
 // A message of this PC arrived less than 12 s ago (no state shown otherwise: "Recherche")
 - (BOOL)isLive:(NSString *)key;
+// Address that completed mutual TLS and negotiation; nil once the channel is stale or closed.
+- (NSString *)activeAddress:(NSString *)key;
 @end

@@ -103,6 +103,7 @@ static void scenario(int kind) {
     if (kind == 0) {
         CHECK(until(^BOOL{ return gotState; }, 5));
         CHECK([channel isLive:@"pc"]);
+        CHECK(([[channel activeAddress:@"pc"] isEqual:[NSString stringWithFormat:@"local.%u", port + 3]]));
         CHECK(([channel send:@{@"type":@"ecran.choix", @"mode":@"telquel", @"version":@1} to:@"pc"] > 0));
         CHECK(until(^BOOL{ return refused; }, 2));
     } else {
@@ -111,6 +112,7 @@ static void scenario(int kind) {
     }
     [channel stopAll];
     CHECK(![channel isLive:@"pc"]);
+    CHECK([channel activeAddress:@"pc"] == nil);
     CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
     CHECK(accepted == (kind != 1)); CHECK(!mutation);
 }

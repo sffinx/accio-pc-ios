@@ -11379,7 +11379,12 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
             port.doubleValue != port.unsignedShortValue || port.unsignedShortValue == 0) return;
         @synchronized (hostList) {
             for (TemporaryHost *host in hostList) {
-                if ([host.uuid isEqual:key]) { host.nativePort = port.unsignedShortValue; break; }
+                if ([host.uuid isEqual:key]) {
+                    host.nativePort = port.unsignedShortValue;
+                    NSString *address = [[BureauCanal shared] activeAddress:key];
+                    if (address.length) { host.activeAddress = address; host.state = StateOnline; }
+                    break;
+                }
             }
         }
     };

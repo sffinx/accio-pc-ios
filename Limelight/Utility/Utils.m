@@ -556,6 +556,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
 - (void)run;
 - (void)stop;
 - (BOOL)isLive;
+- (NSString *)activeAddress;
 - (BOOL)enqueue:(NSDictionary *)message;
 @end
 
@@ -566,6 +567,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     int _fd;
     int _wake[2];
     NSTimeInterval _lastSeen;
+    NSString *_connectedAddress;
 }
 - (instancetype)initWithDefinition:(NSDictionary *)definition {
     if ((self = [super init])) {
@@ -601,6 +603,12 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     BOOL live = !_stopped && _lastSeen > 0 && BureauCanalNow() - _lastSeen < 12;
     [_lock unlock];
     return live;
+}
+- (NSString *)activeAddress {
+    [_lock lock];
+    NSString *address = !_stopped && _lastSeen > 0 && BureauCanalNow() - _lastSeen < 12 ? _connectedAddress : nil;
+    [_lock unlock];
+    return address;
 }
 - (BOOL)enqueue:(NSDictionary *)message {
     if (!BureauCanalJSON(message)) return NO;
@@ -742,11 +750,14 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
                     tls = SSL_new(ctx);
                 }
                 NSTimeInterval start = BureauCanalNow();
-                if (tls && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) [self exchange:tls socket:fd];
+                if (tls && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) {
+                    [_lock lock]; _connectedAddress = addressPort; [_lock unlock];
+                    [self exchange:tls socket:fd];
+                }
                 SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(key);
                 BIO_free(certBio); BIO_free(keyBio);
                 [_lock lock];
-                _fd = -1; _lastSeen = 0;
+                _fd = -1; _lastSeen = 0; _connectedAddress = nil;
                 close(fd);
                 [_lock unlock];
                 if (BureauCanalNow() - start > 12) backoff = 1;
@@ -803,6 +814,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
 }
 - (void)stopAll { [self watch:@{}]; }
 - (BOOL)isLive:(NSString *)key { @synchronized (self) { return [_workers[key] isLive]; } }
+- (NSString *)activeAddress:(NSString *)key { @synchronized (self) { return [_workers[key] activeAddress]; } }
 - (NSInteger)send:(NSDictionary *)message to:(NSString *)key {
     @synchronized (self) {
         NSMutableDictionary *numbered = [message mutableCopy];
