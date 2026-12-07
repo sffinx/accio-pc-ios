@@ -105,7 +105,7 @@ index bf8259acde7a9ff9c19d1b31360f6eb286fca013..47a303aaf7cb7da246a671fc148d2370
  // `capturer_supports_hdr` is not re-exported: on Linux that name is the platform
  // floor and would silently miss the gamescope arm. Use [`capturer_supports_hdr_for`].
 diff --git a/crates/host/punktfunk-host/src/windows/capture_worker.rs b/crates/host/punktfunk-host/src/windows/capture_worker.rs
-index 031080f012f55796169ae94a2b0b0dbfed138962..fdeda57c84422900889968a8533ef93f47fe0c30 100644
+index 031080f012f55796169ae94a2b0b0dbfed138962..8e5241cfb9ae64024a7aaebafc48acb24211efe7 100644
 --- a/crates/host/punktfunk-host/src/windows/capture_worker.rs
 +++ b/crates/host/punktfunk-host/src/windows/capture_worker.rs
 @@ -13,17 +13,67 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -261,7 +261,7 @@ index 031080f012f55796169ae94a2b0b0dbfed138962..fdeda57c84422900889968a8533ef93f
      // SAFETY: the launch succeeded, so both handles in `pi` are this frame's alone.
      let (process, _thread) = unsafe {
          (
-@@ -162,3 +232,50 @@ pub(crate) fn spawn() -> Result<pf_capture::WorkerProcess> {
+@@ -162,3 +232,136 @@ pub(crate) fn spawn() -> Result<pf_capture::WorkerProcess> {
          log: File::from(log),
      })
  }
@@ -269,6 +269,92 @@ index 031080f012f55796169ae94a2b0b0dbfed138962..fdeda57c84422900889968a8533ef93f
 +#[cfg(test)]
 +mod tests {
 +    use super::validate_current_user;
++
++    #[test]
++    #[ignore = "requires an explicitly selected console monitor and NVIDIA encoder"]
++    fn standalone_capture_encodes_console_display() {
++        use pf_driver_proto::encode::backend;
++        use std::time::{Duration, Instant};
++        assert_eq!(
++            std::env::var("ACCIO_CONSOLE_CAPTURE_TEST").as_deref(),
++            Ok("1")
++        );
++        assert_eq!(
++            std::env::var("PUNKTFUNK_CAPTURE_CONTEXT").as_deref(),
++            Ok("current-user")
++        );
++        let _ = tracing_subscriber::fmt()
++            .with_test_writer()
++            .with_ansi(false)
++            .try_init();
++        let gdi_name = std::env::var("ACCIO_TEST_GDI").expect("explicit monitor");
++        let side = |name| {
++            std::env::var(name)
++                .expect("explicit monitor size")
++                .parse::<u32>()
++                .expect("monitor pixels")
++        };
++        let size = (side("ACCIO_TEST_WIDTH"), side("ACCIO_TEST_HEIGHT"));
++        assert!(size.0 >= 2 && size.1 >= 2);
++        for codec in [crate::encode::Codec::H264, crate::encode::Codec::H265] {
++            let worker = super::spawn().expect("unelevated capture worker");
++            let source = pf_capture::WgcSource {
++                gdi_name: gdi_name.clone(),
++                target_id: 0,
++                hdr: false,
++            };
++            let capture = pf_capture::open_wgc(worker, source, false, 30, false, Box::new(()))
++                .expect("monitor capture");
++            let mut params =
++                pf_capture::DriverEncodeParams::for_session(pf_capture::SessionFacts {
++                    codec,
++                    chroma: crate::encode::ChromaFormat::Yuv420,
++                    backend: Some(backend::NVENC),
++                    hdr: false,
++                    bit_depth: 8,
++                    full_range: true,
++                    colour: capture.colour(),
++                    client_hdr: None,
++                    size,
++                    crop: [0, 0, size.0, size.1],
++                    out: (1280, 720),
++                    fps: 30,
++                    bitrate_bps: 5_000_000,
++                    peak_bitrate_bps: 5_000_000,
++                    slices: 1,
++                    wire_chunk: None,
++                    wire_seq_base: 0,
++                })
++                .expect("encode parameters");
++            // This probe must prove NVENC, never an automatic Media Foundation substitute.
++            params.backends = [backend::NVENC, 0, 0, 0];
++            let mut encoder = capture
++                .remote_encoder()
++                .expect("remote encoder")
++                .open(&params)
++                .expect("NVENC open");
++            assert_eq!(encoder.telemetry().map(|t| t.backend), Some("nvenc"));
++            let deadline = Instant::now() + Duration::from_secs(10);
++            let mut received = None;
++            while Instant::now() < deadline {
++                if encoder.ready_aus(deadline).unwrap_or(0) > 0 {
++                    received = encoder.poll().expect("encoded frame");
++                    if received.is_some() {
++                        break;
++                    }
++                }
++            }
++            let frame = received.expect("encoded access unit within deadline");
++            assert!(frame.keyframe && frame.data.len() > 5);
++            assert!(frame.data.starts_with(&[0, 0, 0, 1]) || frame.data.starts_with(&[0, 0, 1]));
++            eprintln!(
++                "{codec:?}: NVENC, 1280x720, {} octets, image clé reçue",
++                frame.data.len()
++            );
++            drop(encoder);
++            drop(capture);
++        }
++    }
 +
 +    #[test]
 +    fn standalone_capture_rejects_elevation_and_other_sessions() {
