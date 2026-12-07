@@ -38,6 +38,13 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     BOOL framePacing;
     // Moonlight Bureau: back from the background, the picture restarts from a fresh layer
     BOOL bureauResetPending;
+#if !TARGET_OS_TV
+    PunktfunkConnection *_nativeConnection;
+    uint64_t _nativePtsOrigin;
+    BOOL _nativeHasPts;
+    BOOL _nativeEnded;
+    BOOL _nativeHdr;
+#endif
 }
 
 - (void)reinitializeDisplayLayer
@@ -126,14 +133,98 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 
 // TODO: Refactor this
 int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
+#if !TARGET_OS_TV
+int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t presentationUs);
+
+- (void)setNativeConnection:(PunktfunkConnection *)connection {
+    NSAssert([NSThread isMainThread], @"Raccordement vidéo hors du fil principal");
+    _nativeConnection = connection;
+    _nativeHasPts = NO;
+    _nativeEnded = NO;
+    _nativeHdr = NO;
+}
+
+- (void)updateNativeHdr {
+    uint8_t transfer = 0;
+    punktfunk_connection_color_info(_nativeConnection, NULL, &transfer, NULL, NULL, NULL);
+    BOOL hdr = transfer == 16 || transfer == 18;
+    if (hdr != _nativeHdr) {
+        _nativeHdr = hdr;
+        if (!hdr) {
+            masteringDisplayColorVolume = nil;
+            contentLightLevelInfo = nil;
+        }
+        [_callbacks setHdrMode:hdr];
+    }
+    PunktfunkHdrMeta metadata;
+    while (punktfunk_connection_next_hdr_meta(_nativeConnection, &metadata, 0) == PUNKTFUNK_STATUS_OK) {
+        if (!hdr) continue;
+        uint8_t mastering[24], light[4];
+        AccioPunktfunkHdrBytes(&metadata, mastering, light);
+        NSData *mdcv = metadata.display_primaries_x[0] && metadata.max_display_mastering_luminance
+            ? [NSData dataWithBytes:mastering length:sizeof(mastering)] : nil;
+        NSData *cll = metadata.max_cll && metadata.max_fall
+            ? [NSData dataWithBytes:light length:sizeof(light)] : nil;
+        BOOL changed = !((mdcv == masteringDisplayColorVolume || [mdcv isEqualToData:masteringDisplayColorVolume]) &&
+                         (cll == contentLightLevelInfo || [cll isEqualToData:contentLightLevelInfo]));
+        masteringDisplayColorVolume = mdcv;
+        contentLightLevelInfo = cll;
+        if (changed) punktfunk_connection_request_keyframe(_nativeConnection);
+    }
+}
+#endif
+
+- (BOOL)submitNextVideoFrame {
+#if !TARGET_OS_TV
+    if (_nativeConnection) {
+        if (_nativeEnded) return NO;
+        PunktfunkFrame frame = {0};
+        PunktfunkStatus status = punktfunk_connection_next_au(_nativeConnection, &frame, 0);
+        if (status == PUNKTFUNK_STATUS_NO_FRAME) return NO;
+        if (status != PUNKTFUNK_STATUS_OK) {
+            _nativeEnded = YES;
+            [_callbacks connectionTerminated:status];
+            return NO;
+        }
+        uint8_t codec = 0;
+        if (punktfunk_connection_codec(_nativeConnection, &codec) != PUNKTFUNK_STATUS_OK) {
+            _nativeEnded = YES;
+            [_callbacks connectionTerminated:PUNKTFUNK_STATUS_BAD_PACKET];
+            return NO;
+        }
+        if (!_nativeHasPts) {
+            _nativePtsOrigin = frame.pts_ns;
+            _nativeHasPts = YES;
+        }
+        uint64_t pts = frame.pts_ns >= _nativePtsOrigin ? (frame.pts_ns - _nativePtsOrigin) / 1000 : 0;
+        [self updateNativeHdr];
+        if (DrSubmitNativeFrame(&frame, codec, pts) == DR_NEED_IDR) {
+            punktfunk_connection_request_keyframe(_nativeConnection);
+        }
+        return YES;
+    }
+#endif
+    VIDEO_FRAME_HANDLE handle;
+    PDECODE_UNIT du;
+    if (!LiPollNextVideoFrame(&handle, &du)) return NO;
+    LiCompleteVideoFrame(handle, DrSubmitDecodeUnit(du));
+    return YES;
+}
+
+- (uint32_t)pendingVideoFrames {
+#if !TARGET_OS_TV
+    if (_nativeConnection) {
+        uint32_t count = 0;
+        punktfunk_connection_pending_video_frames(_nativeConnection, &count);
+        return count;
+    }
+#endif
+    return (uint32_t)LiGetPendingVideoFrames();
+}
 
 - (void)displayLinkCallback:(CADisplayLink *)sender
 {
-    VIDEO_FRAME_HANDLE handle;
-    PDECODE_UNIT du;
-    
-    while (LiPollNextVideoFrame(&handle, &du)) {
-        LiCompleteVideoFrame(handle, DrSubmitDecodeUnit(du));
+    while ([self submitNextVideoFrame]) {
         
         if (framePacing) {
             // Calculate the actual display refresh rate
@@ -145,7 +236,7 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
             if (displayRefreshRate >= frameRate * 0.9f) {
                 // Keep one pending frame to smooth out gaps due to
                 // network jitter at the cost of 1 frame of latency
-                if (LiGetPendingVideoFrames() == 1) {
+                if ([self pendingVideoFrames] == 1) {
                     break;
                 }
             }
@@ -654,6 +745,10 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
 }
 
 - (void)setHdrMode:(BOOL)enabled {
+#if !TARGET_OS_TV
+    // Native metadata comes from its own authenticated control stream.
+    if (_nativeConnection) return;
+#endif
     SS_HDR_METADATA hdrMetadata;
     
     BOOL hasMetadata = enabled && LiGetHdrMetadata(&hdrMetadata);

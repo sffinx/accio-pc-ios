@@ -72,6 +72,19 @@ int main(void) {
         previousPts = frame.pts_ns;
         bytes += frame.len;
         if (frame.flags & PUNKTFUNK_FLAG_SOF) ++keyframes;
+        size_t offset = 0, partLength = 0;
+        const uint8_t *part = NULL;
+        enum AccioVideoPart partType;
+        unsigned pictures = 0, sps = 0, pps = 0;
+        PunktfunkStatus split;
+        while ((split = AccioPunktfunkNextVideoPart(&frame, PUNKTFUNK_CODEC_H264,
+                &offset, &part, &partLength, &partType)) == PUNKTFUNK_STATUS_OK) {
+            if (partType == ACCIO_VIDEO_PICTURE) ++pictures;
+            if (partType == ACCIO_VIDEO_SPS) ++sps;
+            if (partType == ACCIO_VIDEO_PPS) ++pps;
+        }
+        valid = valid && split == PUNKTFUNK_STATUS_NO_FRAME && pictures > 0;
+        if (frame.flags & PUNKTFUNK_FLAG_SOF) valid = valid && sps > 0 && pps > 0;
         ++frames;
         free((void *)frame.data);
         if (!valid) break;

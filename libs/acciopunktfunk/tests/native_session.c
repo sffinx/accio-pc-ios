@@ -27,8 +27,65 @@ static void expect_input(PunktfunkDemoHost *host, PunktfunkInputKind kind,
     CHECK(event.x == x && event.y == y && event.flags == flags);
 }
 
+static void check_video_parts(void) {
+    const uint8_t h264[] = {0,0,0,1,0x67,0x11, 0,0,1,0x68,0x22, 0,0,0,1,0x65,0x33};
+    const uint8_t hevc[] = {0,0,1,0x40,1,0x11, 0,0,0,1,0x42,1,0x22,
+                            0,0,1,0x44,1,0x33, 0,0,1,0x26,1,0x44};
+    const enum AccioVideoPart want[][4] = {
+        {ACCIO_VIDEO_SPS, ACCIO_VIDEO_PPS, ACCIO_VIDEO_PICTURE},
+        {ACCIO_VIDEO_VPS, ACCIO_VIDEO_SPS, ACCIO_VIDEO_PPS, ACCIO_VIDEO_PICTURE}
+    };
+    for (unsigned codec = 0; codec < 2; ++codec) {
+        PunktfunkFrame frame = {0};
+        frame.data = codec ? hevc : h264;
+        frame.len = codec ? sizeof(hevc) : sizeof(h264);
+        size_t offset = 0, length = 0;
+        const uint8_t *part = NULL;
+        enum AccioVideoPart type;
+        for (unsigned i = 0; i < 3 + codec; ++i) {
+            CHECK(AccioPunktfunkNextVideoPart(&frame, codec ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_H264,
+                &offset, &part, &length, &type) == PUNKTFUNK_STATUS_OK);
+            CHECK(type == want[codec][i]);
+            CHECK(length == 5 + codec && part[0] == 0 && part[1] == 0 && part[2] == 1);
+        }
+        CHECK(offset == frame.len);
+        CHECK(AccioPunktfunkNextVideoPart(&frame, PUNKTFUNK_CODEC_H264,
+            &offset, &part, &length, &type) == PUNKTFUNK_STATUS_NO_FRAME);
+    }
+    const uint8_t bad[] = {0,0,1,0x40};
+    PunktfunkFrame frame = {0};
+    frame.data = bad; frame.len = sizeof(bad);
+    size_t offset = 0, length = 0;
+    const uint8_t *part = NULL;
+    enum AccioVideoPart type;
+    CHECK(AccioPunktfunkNextVideoPart(&frame, PUNKTFUNK_CODEC_HEVC,
+        &offset, &part, &length, &type) == PUNKTFUNK_STATUS_BAD_PACKET);
+    CHECK(offset == 0);
+    frame.len = 3;
+    CHECK(AccioPunktfunkNextVideoPart(&frame, PUNKTFUNK_CODEC_H264,
+        &offset, &part, &length, &type) == PUNKTFUNK_STATUS_BAD_PACKET);
+    CHECK(AccioPunktfunkNextVideoPart(&frame, PUNKTFUNK_CODEC_AV1,
+        &offset, &part, &length, &type) == PUNKTFUNK_STATUS_OK);
+    CHECK(part == bad && length == 3 && type == ACCIO_VIDEO_PICTURE);
+    offset = 4;
+    CHECK(AccioPunktfunkNextVideoPart(&frame, PUNKTFUNK_CODEC_H264,
+        &offset, &part, &length, &type) == PUNKTFUNK_STATUS_INVALID_ARG);
+}
+
 int main(void) {
-    CHECK(punktfunk_abi_version() == 84);
+    const PunktfunkHdrMeta hdr = {
+        {0x1122, 0x3344, 0x5566}, {0x7788, 0x99aa, 0xbbcc}, 0xddee, 0xff00,
+        0x12345678, 0x87654321, 0x0123, 0x4567
+    };
+    const uint8_t expectedMastering[] = {0x11,0x22,0x77,0x88,0x33,0x44,0x99,0xaa,
+        0x55,0x66,0xbb,0xcc,0xdd,0xee,0xff,0x00,0x12,0x34,0x56,0x78,0x87,0x65,0x43,0x21};
+    const uint8_t expectedLight[] = {0x01,0x23,0x45,0x67};
+    uint8_t mastering[24], light[4];
+    AccioPunktfunkHdrBytes(&hdr, mastering, light);
+    CHECK(memcmp(mastering, expectedMastering, sizeof(mastering)) == 0);
+    CHECK(memcmp(light, expectedLight, sizeof(light)) == 0);
+    check_video_parts();
+    CHECK(punktfunk_abi_version() == 85);
     PunktfunkDemoHost *host = punktfunk_demo_host_start(PUNKTFUNK_CODEC_H264);
     CHECK(host != NULL);
     uint8_t pin[32];
@@ -81,11 +138,15 @@ int main(void) {
     uint8_t payload[30000];
     memset(payload, 0x5a, sizeof(payload));
     PunktfunkFrame first = {0}, second = {0};
-    for (int i = 0; i < 40 && !first.data; ++i) {
-        CHECK(punktfunk_demo_host_submit_video(host, payload, sizeof(payload), true));
-        status = AccioPunktfunkCopyNextVideo(connection, &first, 100);
-        CHECK(status == PUNKTFUNK_STATUS_OK || status == PUNKTFUNK_STATUS_NO_FRAME);
+    CHECK(punktfunk_demo_host_submit_video(host, payload, sizeof(payload), true));
+    uint32_t pending = 0;
+    for (int i = 0; i < 200 && !pending; ++i) {
+        CHECK(punktfunk_connection_pending_video_frames(connection, &pending) == PUNKTFUNK_STATUS_OK);
+        if (!pending) pause_ms();
     }
+    CHECK(pending == 1);
+    CHECK(punktfunk_connection_pending_video_frames(connection, &pending) == PUNKTFUNK_STATUS_OK && pending == 1);
+    CHECK(AccioPunktfunkCopyNextVideo(connection, &first, 100) == PUNKTFUNK_STATUS_OK);
     CHECK(first.data && first.len == sizeof(payload));
     CHECK(memcmp(first.data, payload, sizeof(payload)) == 0);
     memset(payload, 0x3c, sizeof(payload));

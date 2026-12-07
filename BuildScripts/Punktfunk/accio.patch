@@ -1,8 +1,8 @@
 diff --git a/crates/client/punktfunk-ffi/src/connection/control.rs b/crates/client/punktfunk-ffi/src/connection/control.rs
-index 99ec7f503..376beef28 100644
+index 99ec7f503..9efd72b3f 100644
 --- a/crates/client/punktfunk-ffi/src/connection/control.rs
 +++ b/crates/client/punktfunk-ffi/src/connection/control.rs
-@@ -5,6 +5,20 @@
+@@ -5,6 +5,33 @@
  #[cfg(feature = "quic")]
  use crate::*;
  
@@ -20,11 +20,24 @@ index 99ec7f503..376beef28 100644
 +    conn_out!(c, rtt_us => c.inner.rtt_us())
 +}
 +
++/// Complete access units waiting for the embedder, without pulling or changing their order.
++///
++/// # Safety
++/// `c` is a valid connection; `frames` is writable (NULL is skipped).
++#[cfg(feature = "quic")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn punktfunk_connection_pending_video_frames(
++    c: *const PunktfunkConnection,
++    frames: *mut u32,
++) -> PunktfunkStatus {
++    conn_out!(c, frames => c.inner.pending_video_frames())
++}
++
  /// Compositor the host resolved (`PUNKTFUNK_COMPOSITOR_*`; Welcome echo of
  /// [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
  /// PipeWire node carries no cursor, so the host composites one in.
 diff --git a/crates/client/punktfunk-ffi/src/lib.rs b/crates/client/punktfunk-ffi/src/lib.rs
-index e7edecca7..e39a7662e 100644
+index e7edecca7..9e4496b62 100644
 --- a/crates/client/punktfunk-ffi/src/lib.rs
 +++ b/crates/client/punktfunk-ffi/src/lib.rs
 @@ -350,8 +350,8 @@ mod abi_version_tests {
@@ -33,13 +46,29 @@ index e7edecca7..e39a7662e 100644
          // Current ABI. A bump must update this pin.
 -        assert_eq!(punktfunk_core::ABI_VERSION, 83);
 -        assert_eq!(super::punktfunk_abi_version(), 83);
-+        assert_eq!(punktfunk_core::ABI_VERSION, 84);
-+        assert_eq!(super::punktfunk_abi_version(), 84);
++        assert_eq!(punktfunk_core::ABI_VERSION, 85);
++        assert_eq!(super::punktfunk_abi_version(), 85);
      }
  
      /// The C cap and the wire's are one number.
+diff --git a/crates/core/punktfunk-core/src/client/mod.rs b/crates/core/punktfunk-core/src/client/mod.rs
+index 8d978f8fd..bdc2a8f35 100644
+--- a/crates/core/punktfunk-core/src/client/mod.rs
++++ b/crates/core/punktfunk-core/src/client/mod.rs
+@@ -1729,6 +1729,11 @@ impl NativeClient {
+         }
+     }
+ 
++    /// Complete access units waiting for the embedder's display cadence, without consuming one.
++    pub fn pending_video_frames(&self) -> u32 {
++        self.shared.frames.depth().try_into().unwrap_or(u32::MAX)
++    }
++
+     /// Next FEC-recovered AU. [`PunktfunkError::NoFrame`] on timeout, `Closed` once ended.
+     /// One thread per plane; `&self` is for sharing across planes, not two consumers of one.
+     pub fn next_frame(&self, timeout: Duration) -> Result<Frame> {
 diff --git a/crates/core/punktfunk-core/src/lib.rs b/crates/core/punktfunk-core/src/lib.rs
-index 59b9958d3..c007614d4 100644
+index 59b9958d3..d9a168ecb 100644
 --- a/crates/core/punktfunk-core/src/lib.rs
 +++ b/crates/core/punktfunk-core/src/lib.rs
 @@ -117,11 +117,11 @@ fn env_value_on(value: &str) -> bool {
@@ -47,12 +76,12 @@ index 59b9958d3..c007614d4 100644
  /// The wire is versioned by ALPN, not by this. Pin the integer in `punktfunk-ffi`
  /// (`abi_version_is_pinned`). Per-bump notes live in `CHANGELOG.md`.
 -pub const ABI_VERSION: u32 = 83;
-+pub const ABI_VERSION: u32 = 84;
++pub const ABI_VERSION: u32 = 85;
  /// FNV-1a of the generated `include/punktfunk_core.h` without comments or the version define.
  /// `gen-headers`'s `abi_header_hash` test fails on a change; update this beside `ABI_VERSION`.
  /// cbindgen:ignore
 -pub const ABI_HEADER_HASH: u64 = 0x287a_eedb_c75a_fe44;
-+pub const ABI_HEADER_HASH: u64 = 0x6389_51ca_9906_cd6f;
++pub const ABI_HEADER_HASH: u64 = 0x8669_4b30_eb50_0c2c;
  
  #[cfg(test)]
  mod env_tests {
@@ -897,7 +926,7 @@ index f52dd49f5..5518ebea8 100644
      crate::vdisplay::manager::claim_instance_eagerly();
      // Re-enable PnP monitors a prior Exclusive session disabled and never restored.
 diff --git a/include/punktfunk_core.h b/include/punktfunk_core.h
-index 28f3777a3..3d9192280 100644
+index 28f3777a3..5503e6594 100644
 --- a/include/punktfunk_core.h
 +++ b/include/punktfunk_core.h
 @@ -492,7 +492,7 @@
@@ -905,11 +934,11 @@ index 28f3777a3..3d9192280 100644
  // The wire is versioned by ALPN, not by this. Pin the integer in `punktfunk-ffi`
  // (`abi_version_is_pinned`). Per-bump notes live in `CHANGELOG.md`.
 -#define PUNKTFUNK_ABI_VERSION 83
-+#define PUNKTFUNK_ABI_VERSION 84
++#define PUNKTFUNK_ABI_VERSION 85
  
  // This client silenced its own speakers (`client::NativeClient::set_audio_muted`). The host
  // keeps sending, so a session joined to the same sink still hears the game.
-@@ -4154,6 +4154,15 @@ PunktfunkStatus punktfunk_connection_next_clipboard(PunktfunkConnection *c,
+@@ -4154,6 +4154,24 @@ PunktfunkStatus punktfunk_connection_next_clipboard(PunktfunkConnection *c,
                                                      uint32_t timeout_ms);
  #endif
  
@@ -920,6 +949,15 @@ index 28f3777a3..3d9192280 100644
 +// # Safety
 +// `c` is a valid connection; `rtt_us` is writable (NULL is skipped).
 +PunktfunkStatus punktfunk_connection_rtt_us(const PunktfunkConnection *c, uint32_t *rtt_us);
++#endif
++
++#if defined(PUNKTFUNK_FEATURE_QUIC)
++// Complete access units waiting for the embedder, without pulling or changing their order.
++//
++// # Safety
++// `c` is a valid connection; `frames` is writable (NULL is skipped).
++PunktfunkStatus punktfunk_connection_pending_video_frames(const PunktfunkConnection *c,
++                                                          uint32_t *frames);
 +#endif
 +
  #if defined(PUNKTFUNK_FEATURE_QUIC)

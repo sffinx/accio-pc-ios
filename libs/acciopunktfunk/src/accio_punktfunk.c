@@ -6,7 +6,7 @@ PunktfunkConnection *AccioPunktfunkOpen(const PunktfunkConnectOpts *o,
                                       PunktfunkStatus *status) {
     if (status) *status = PUNKTFUNK_STATUS_INVALID_ARG;
     if (!status || !o || o->struct_size != sizeof(*o) ||
-        punktfunk_abi_version() != 84 || !o->host || !o->host[0] || !o->port ||
+        punktfunk_abi_version() != 85 || !o->host || !o->host[0] || !o->port ||
         !o->pin_sha256 || !o->client_cert_pem || !o->client_cert_pem[0] ||
         !o->client_key_pem || !o->client_key_pem[0] ||
         o->width < 2 || o->height < 2 || !o->refresh_hz ||
@@ -87,4 +87,79 @@ bool AccioPunktfunkRttMillis(PunktfunkConnection *c, double *milliseconds) {
     if (punktfunk_connection_rtt_us(c, &us) != PUNKTFUNK_STATUS_OK || !us) return false;
     *milliseconds = us / 1000.0;
     return true;
+}
+
+static void store16(uint8_t *out, uint16_t value) {
+    out[0] = (uint8_t)(value >> 8);
+    out[1] = (uint8_t)value;
+}
+
+static void store32(uint8_t *out, uint32_t value) {
+    store16(out, (uint16_t)(value >> 16));
+    store16(out + 2, (uint16_t)value);
+}
+
+void AccioPunktfunkHdrBytes(const PunktfunkHdrMeta *m, uint8_t mastering[24], uint8_t light[4]) {
+    for (size_t i = 0; i < 3; ++i) {
+        store16(mastering + i * 4, m->display_primaries_x[i]);
+        store16(mastering + i * 4 + 2, m->display_primaries_y[i]);
+    }
+    store16(mastering + 12, m->white_point_x);
+    store16(mastering + 14, m->white_point_y);
+    store32(mastering + 16, m->max_display_mastering_luminance);
+    store32(mastering + 20, m->min_display_mastering_luminance);
+    store16(light, m->max_cll);
+    store16(light + 2, m->max_fall);
+}
+
+static size_t videoPrefix(const uint8_t *data, size_t length) {
+    if (length >= 3 && data[0] == 0 && data[1] == 0) {
+        if (data[2] == 1) return 3;
+        if (length >= 4 && data[2] == 0 && data[3] == 1) return 4;
+    }
+    return 0;
+}
+
+PunktfunkStatus AccioPunktfunkNextVideoPart(const PunktfunkFrame *frame, uint8_t codec,
+                                         size_t *offset, const uint8_t **data,
+                                         size_t *length, enum AccioVideoPart *type) {
+    if (!frame || !offset || !data || !length || !type || !frame->data ||
+        !frame->len || *offset > frame->len) return PUNKTFUNK_STATUS_INVALID_ARG;
+    *data = NULL;
+    *length = 0;
+    *type = ACCIO_VIDEO_PICTURE;
+    if (*offset == frame->len) return PUNKTFUNK_STATUS_NO_FRAME;
+    if (codec == PUNKTFUNK_CODEC_AV1) {
+        if (*offset) return PUNKTFUNK_STATUS_INVALID_ARG;
+        *data = frame->data;
+        *length = frame->len;
+        *offset = frame->len;
+        return PUNKTFUNK_STATUS_OK;
+    }
+    if (codec != PUNKTFUNK_CODEC_H264 && codec != PUNKTFUNK_CODEC_HEVC)
+        return PUNKTFUNK_STATUS_UNSUPPORTED;
+    size_t start = *offset;
+    size_t prefix = videoPrefix(frame->data + start, frame->len - start);
+    size_t header = codec == PUNKTFUNK_CODEC_HEVC ? 2 : 1;
+    if (!prefix || frame->len - start < prefix + header) return PUNKTFUNK_STATUS_BAD_PACKET;
+    size_t end = start + prefix + header;
+    while (end < frame->len && !videoPrefix(frame->data + end, frame->len - end)) ++end;
+    uint8_t nal = frame->data[start + prefix];
+    if (nal & 0x80) return PUNKTFUNK_STATUS_BAD_PACKET;
+    if (codec == PUNKTFUNK_CODEC_H264) {
+        if ((nal & 31) == 7) *type = ACCIO_VIDEO_SPS;
+        else if ((nal & 31) == 8) *type = ACCIO_VIDEO_PPS;
+    } else {
+        if (!(frame->data[start + prefix + 1] & 7)) return PUNKTFUNK_STATUS_BAD_PACKET;
+        switch ((nal >> 1) & 63) {
+            case 32: *type = ACCIO_VIDEO_VPS; break;
+            case 33: *type = ACCIO_VIDEO_SPS; break;
+            case 34: *type = ACCIO_VIDEO_PPS; break;
+        }
+    }
+    start += prefix - 3;
+    *data = frame->data + start;
+    *length = end - start;
+    *offset = end;
+    return PUNKTFUNK_STATUS_OK;
 }

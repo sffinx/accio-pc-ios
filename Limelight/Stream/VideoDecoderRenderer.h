@@ -11,6 +11,9 @@
 #import "ConnectionCallbacks.h"
 
 #include "Limelight.h"
+#if !TARGET_OS_TV
+#include "../../libs/acciopunktfunk/include/accio_punktfunk.h"
+#endif
 
 @interface VideoDecoderRenderer : NSObject
 
@@ -20,6 +23,10 @@
 - (void)start;
 - (void)stop;
 - (void)setHdrMode:(BOOL)enabled;
+#if !TARGET_OS_TV
+// Main thread only. The session owner detaches after stop, before closing the transport.
+- (void)setNativeConnection:(PunktfunkConnection *)connection;
+#endif
 
 - (int)submitDecodeBuffer:(unsigned char *)data length:(int)length bufferType:(int)bufferType decodeUnit:(PDECODE_UNIT)du;
 

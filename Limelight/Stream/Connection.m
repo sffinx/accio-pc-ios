@@ -17,6 +17,7 @@
 #include "Limelight.h"
 #include "opus_multistream.h"
 #include <stdatomic.h>
+#include <limits.h>
 
 static atomic_bool bureauAudioMuted;
 static _Atomic unsigned long long bureauReceivedBytes;
@@ -141,17 +142,8 @@ void DrStop(void)
     }
 }
 
-int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
+static void DrRecordVideoFrame(PDECODE_UNIT decodeUnit)
 {
-    int offset = 0;
-    int ret;
-    atomic_fetch_add(&bureauReceivedBytes, (unsigned long long)decodeUnit->fullLength);
-    unsigned char* data = (unsigned char*) malloc(decodeUnit->fullLength);
-    if (data == NULL) {
-        // A frame was lost due to OOM condition
-        return DR_NEED_IDR;
-    }
-    
     CFTimeInterval now = CACurrentMediaTime();
     if (!lastFrameNumber) {
         currentVideoStats.startTime = now;
@@ -191,6 +183,20 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
     
     currentVideoStats.receivedFrames++;
     currentVideoStats.totalFrames++;
+}
+
+int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
+{
+    int offset = 0;
+    int ret;
+    atomic_fetch_add(&bureauReceivedBytes, (unsigned long long)decodeUnit->fullLength);
+    unsigned char* data = (unsigned char*) malloc(decodeUnit->fullLength);
+    if (data == NULL) {
+        // A frame was lost due to OOM condition
+        return DR_NEED_IDR;
+    }
+
+    DrRecordVideoFrame(decodeUnit);
 
     PLENTRY entry = decodeUnit->bufferList;
     while (entry != NULL) {
@@ -219,6 +225,50 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
                              bufferType:BUFFER_TYPE_PICDATA
                              decodeUnit:decodeUnit];
 }
+
+#if !TARGET_OS_TV
+_Static_assert(ACCIO_VIDEO_PICTURE == BUFFER_TYPE_PICDATA && ACCIO_VIDEO_SPS == BUFFER_TYPE_SPS &&
+               ACCIO_VIDEO_PPS == BUFFER_TYPE_PPS && ACCIO_VIDEO_VPS == BUFFER_TYPE_VPS,
+               "Types de buffers vidéo incompatibles");
+// The transport owns frame->data. Only picture data is copied, once, for CoreMedia ownership.
+int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t presentationUs)
+{
+    if (!frame || frame->len > INT_MAX) return DR_NEED_IDR;
+    size_t cursor = 0, length = 0, pictureLength = 0;
+    const uint8_t *part = NULL;
+    enum AccioVideoPart type;
+    PunktfunkStatus status;
+    while ((status = AccioPunktfunkNextVideoPart(frame, codec, &cursor, &part, &length, &type)) == PUNKTFUNK_STATUS_OK) {
+        if (type == ACCIO_VIDEO_PICTURE) pictureLength += length;
+    }
+    if (status != PUNKTFUNK_STATUS_NO_FRAME || !pictureLength) return DR_NEED_IDR;
+    unsigned char *picture = malloc(pictureLength);
+    if (!picture) return DR_NEED_IDR;
+    DECODE_UNIT unit = {0};
+    unit.frameNumber = (int)(frame->frame_index + 1);
+    unit.frameType = (frame->flags & PUNKTFUNK_FLAG_SOF) ? FRAME_TYPE_IDR : FRAME_TYPE_PFRAME;
+    unit.fullLength = (int)frame->len;
+    unit.presentationTimeUs = presentationUs;
+    unit.receiveTimeUs = frame->received_ns / 1000;
+    unit.enqueueTimeUs = unit.receiveTimeUs;
+    atomic_fetch_add(&bureauReceivedBytes, (unsigned long long)frame->len);
+    DrRecordVideoFrame(&unit);
+    cursor = 0;
+    size_t written = 0;
+    while (AccioPunktfunkNextVideoPart(frame, codec, &cursor, &part, &length, &type) == PUNKTFUNK_STATUS_OK) {
+        if (type == ACCIO_VIDEO_PICTURE) {
+            memcpy(picture + written, part, length);
+            written += length;
+        } else {
+            int result = [renderer submitDecodeBuffer:(unsigned char *)part length:(int)length
+                                          bufferType:(int)type decodeUnit:&unit];
+            if (result != DR_OK) { free(picture); return result; }
+        }
+    }
+    return [renderer submitDecodeBuffer:picture length:(int)pictureLength
+                            bufferType:BUFFER_TYPE_PICDATA decodeUnit:&unit];
+}
+#endif
 
 int ArInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int flags)
 {

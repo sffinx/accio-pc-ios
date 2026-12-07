@@ -32,6 +32,18 @@ PunktfunkStatus AccioPunktfunkCopyNextVideo(PunktfunkConnection *connection,
 /* false avant la première mesure ; le destinataire reste inchangé dans ce cas. */
 bool AccioPunktfunkRttMillis(PunktfunkConnection *connection, double *milliseconds);
 
+/* Métadonnées CoreMedia en ordre réseau, sans arrondir la luminance HDR10. */
+void AccioPunktfunkHdrBytes(const PunktfunkHdrMeta *metadata,
+                          uint8_t mastering[24], uint8_t light[4]);
+
+/* Découpage sans allocation pour le décodeur Accio existant.
+ * Les unités H264/HEVC gardent un préfixe Annex B de trois octets ; les paramètres
+ * restent séparés des images. Offset à zéro au début, NO_FRAME à la fin. */
+enum AccioVideoPart { ACCIO_VIDEO_PICTURE, ACCIO_VIDEO_SPS, ACCIO_VIDEO_PPS, ACCIO_VIDEO_VPS };
+PunktfunkStatus AccioPunktfunkNextVideoPart(const PunktfunkFrame *frame, uint8_t codec,
+                                         size_t *offset, const uint8_t **data,
+                                         size_t *length, enum AccioVideoPart *type);
+
 #ifdef __cplusplus
 }
 #endif
