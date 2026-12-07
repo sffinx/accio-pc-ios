@@ -1,0 +1,2 @@
+BuildScripts/Punktfunk/* text eol=lf
+BuildScripts/Punktfunk/*.patch -whitespace

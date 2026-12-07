@@ -6,3 +6,5 @@ Build
 DerivedData
 libs/acciocode/target/
 libs/acciocode/lib/
+libs/acciopunktfunk/lib/
+libs/acciopunktfunk/include/punktfunk_core.h

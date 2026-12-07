@@ -1,0 +1,367 @@
+diff --git a/crates/client/punktfunk-ffi/src/connection/control.rs b/crates/client/punktfunk-ffi/src/connection/control.rs
+index 99ec7f50319d1b82efcfa68ba0ea517747653f79..376beef28a74a6678915193105eec713b8c5556c 100644
+--- a/crates/client/punktfunk-ffi/src/connection/control.rs
++++ b/crates/client/punktfunk-ffi/src/connection/control.rs
+@@ -5,6 +5,20 @@
+ #[cfg(feature = "quic")]
+ use crate::*;
+ 
++/// Smoothed QUIC round trip in microseconds, or zero before the first sample.
++/// This numeric measurement is independent of the translated stats overlay.
++///
++/// # Safety
++/// `c` is a valid connection; `rtt_us` is writable (NULL is skipped).
++#[cfg(feature = "quic")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn punktfunk_connection_rtt_us(
++    c: *const PunktfunkConnection,
++    rtt_us: *mut u32,
++) -> PunktfunkStatus {
++    conn_out!(c, rtt_us => c.inner.rtt_us())
++}
++
+ /// Compositor the host resolved (`PUNKTFUNK_COMPOSITOR_*`; Welcome echo of
+ /// [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
+ /// PipeWire node carries no cursor, so the host composites one in.
+diff --git a/crates/client/punktfunk-ffi/src/lib.rs b/crates/client/punktfunk-ffi/src/lib.rs
+index e7edecca75367657f47758f44ef2505ac91d76c7..e39a7662eb2b7a9103eabcc35f5deac7d4d0a7d1 100644
+--- a/crates/client/punktfunk-ffi/src/lib.rs
++++ b/crates/client/punktfunk-ffi/src/lib.rs
+@@ -350,8 +350,8 @@ mod abi_version_tests {
+     #[test]
+     fn abi_version_is_pinned() {
+         // Current ABI. A bump must update this pin.
+-        assert_eq!(punktfunk_core::ABI_VERSION, 83);
+-        assert_eq!(super::punktfunk_abi_version(), 83);
++        assert_eq!(punktfunk_core::ABI_VERSION, 84);
++        assert_eq!(super::punktfunk_abi_version(), 84);
+     }
+ 
+     /// The C cap and the wire's are one number.
+diff --git a/crates/core/punktfunk-core/src/lib.rs b/crates/core/punktfunk-core/src/lib.rs
+index 59b9958d3cad61417ba68dfac20a7bc2ad718414..c007614d485000cde3195195ecf5152bdcca9cd3 100644
+--- a/crates/core/punktfunk-core/src/lib.rs
++++ b/crates/core/punktfunk-core/src/lib.rs
+@@ -117,11 +117,11 @@ fn env_value_on(value: &str) -> bool {
+ ///
+ /// The wire is versioned by ALPN, not by this. Pin the integer in `punktfunk-ffi`
+ /// (`abi_version_is_pinned`). Per-bump notes live in `CHANGELOG.md`.
+-pub const ABI_VERSION: u32 = 83;
++pub const ABI_VERSION: u32 = 84;
+ /// FNV-1a of the generated `include/punktfunk_core.h` without comments or the version define.
+ /// `gen-headers`'s `abi_header_hash` test fails on a change; update this beside `ABI_VERSION`.
+ /// cbindgen:ignore
+-pub const ABI_HEADER_HASH: u64 = 0x287a_eedb_c75a_fe44;
++pub const ABI_HEADER_HASH: u64 = 0x6389_51ca_9906_cd6f;
+ 
+ #[cfg(test)]
+ mod env_tests {
+diff --git a/crates/host/pf-encode-core/src/lib.rs b/crates/host/pf-encode-core/src/lib.rs
+index e23608ee34f81eadfaec04fae3efe9a442b1f477..a42c3a74f6843ff27b5596247c4c7ea314a90b25 100644
+--- a/crates/host/pf-encode-core/src/lib.rs
++++ b/crates/host/pf-encode-core/src/lib.rs
+@@ -24,6 +24,8 @@ pub mod nvenc_status;
+ // Shared `nvEncodeAPI` glue (`NvStatusExt`/`nv_ok`, `codec_guid`). Sibling of `nvenc_status`.
+ #[cfg(all(any(target_os = "linux", target_os = "windows"), feature = "nvenc"))]
+ pub mod nvenc_core;
++#[cfg(all(target_os = "windows", feature = "nvenc"))]
++mod nvenc_link;
+ // The direct-NVENC session both backends drive: open ladder, submit, RFI, retrieve.
+ #[cfg(all(any(target_os = "linux", target_os = "windows"), feature = "nvenc"))]
+ pub mod nvenc_session;
+diff --git a/crates/host/pf-encode-core/src/nvenc_link.rs b/crates/host/pf-encode-core/src/nvenc_link.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb86a3f677454d40bfc83fd970460a7906011f0d
+--- /dev/null
++++ b/crates/host/pf-encode-core/src/nvenc_link.rs
+@@ -0,0 +1,13 @@
++// The SDK's unused safe CUDA wrapper references these static entry points.
++// Reject that path for every Windows consumer; the D3D11 backend resolves the real
++// exports from the system NVENC DLL at runtime. No NVIDIA DLL is imported at load.
++
++#[unsafe(no_mangle)]
++extern "C" fn NvEncodeAPICreateInstance(_list: *mut core::ffi::c_void) -> u32 {
++    1 // NV_ENC_ERR_NO_ENCODE_DEVICE
++}
++
++#[unsafe(no_mangle)]
++extern "C" fn NvEncodeAPIGetMaxSupportedVersion(_version: *mut u32) -> u32 {
++    1 // NV_ENC_ERR_NO_ENCODE_DEVICE
++}
+diff --git a/crates/host/punktfunk-host/src/capture.rs b/crates/host/punktfunk-host/src/capture.rs
+index bf8259acde7a9ff9c19d1b31360f6eb286fca013..47a303aaf7cb7da246a671fc148d2370070bf6b4 100644
+--- a/crates/host/punktfunk-host/src/capture.rs
++++ b/crates/host/punktfunk-host/src/capture.rs
+@@ -8,9 +8,8 @@
+ use anyhow::Result;
+ 
+ pub use pf_frame::{CapturedFrame, OutputFormat};
+-// Named only by the GameStream media path and the Linux modifier plumbing below.
+-// Off both, a native-only Windows build would trip -D warnings.
+-#[cfg(any(target_os = "linux", feature = "gamestream"))]
++// Used by media tests, GameStream and the Linux modifier plumbing.
++#[cfg(any(test, target_os = "linux", feature = "gamestream"))]
+ pub use pf_frame::PixelFormat;
+ // `capturer_supports_hdr` is not re-exported: on Linux that name is the platform
+ // floor and would silently miss the gamescope arm. Use [`capturer_supports_hdr_for`].
+diff --git a/crates/host/punktfunk-host/src/windows/capture_worker.rs b/crates/host/punktfunk-host/src/windows/capture_worker.rs
+index 031080f012f55796169ae94a2b0b0dbfed138962..fdeda57c84422900889968a8533ef93f47fe0c30 100644
+--- a/crates/host/punktfunk-host/src/windows/capture_worker.rs
++++ b/crates/host/punktfunk-host/src/windows/capture_worker.rs
+@@ -13,17 +13,67 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+ use std::path::PathBuf;
+ use windows::core::{HSTRING, PCWSTR, PWSTR};
+ use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT};
+-use windows::Win32::Security::SECURITY_ATTRIBUTES;
++use windows::Win32::Security::{
++    GetTokenInformation, TokenElevation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY,
++};
+ use windows::Win32::System::Pipes::CreatePipe;
++use windows::Win32::System::RemoteDesktop::WTSGetActiveConsoleSessionId;
+ use windows::Win32::System::Threading::{
+-    CreateProcessAsUserW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList,
+-    UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT,
+-    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
++    CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
++    InitializeProcThreadAttributeList, OpenProcessToken, UpdateProcThreadAttribute,
++    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
++    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
++    STARTF_USESTDHANDLES, STARTUPINFOEXW,
+ };
+ 
+ const WORKER_EXE: &str = "punktfunk-capture-worker.exe";
+ 
++fn validate_current_user(session: u32, console: u32, elevated: bool) -> Result<()> {
++    anyhow::ensure!(
++        session != 0 && session == console,
++        "la capture exige la session de console"
++    );
++    anyhow::ensure!(!elevated, "la capture autonome exige un moteur non élevé");
++    Ok(())
++}
++
++/// Explicit standalone mode never retries a failed service-token launch as another identity.
++fn current_user_mode() -> Result<bool> {
++    match std::env::var("PUNKTFUNK_CAPTURE_CONTEXT") {
++        Err(std::env::VarError::NotPresent) => return Ok(false),
++        Ok(value) if value == "session-user" => return Ok(false),
++        Ok(value) if value == "current-user" => {}
++        _ => anyhow::bail!("valeur de PUNKTFUNK_CAPTURE_CONTEXT invalide"),
++    }
++    let mut raw = HANDLE::default();
++    // SAFETY: the pseudo process handle is live and `raw` is a writable out-parameter.
++    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) }
++        .context("ouverture du jeton de capture")?;
++    // SAFETY: OpenProcessToken succeeded; this scope owns the returned handle.
++    let token = unsafe { OwnedHandle::from_raw_handle(raw.0) };
++    let mut elevation = TOKEN_ELEVATION::default();
++    let mut len = 0;
++    // SAFETY: the token is live; the buffer is exactly one TOKEN_ELEVATION.
++    unsafe {
++        GetTokenInformation(
++            HANDLE(token.as_raw_handle()),
++            TokenElevation,
++            Some((&mut elevation as *mut TOKEN_ELEVATION).cast()),
++            size_of::<TOKEN_ELEVATION>() as u32,
++            &mut len,
++        )
++    }
++    .context("lecture de l’élévation du jeton de capture")?;
++    // SAFETY: this query has no arguments or ownership requirements.
++    let console = unsafe { WTSGetActiveConsoleSessionId() };
++    validate_current_user(
++        super::interactive::current_process_session_id()?,
++        console,
++        elevation.TokenIsElevated != 0,
++    )?;
++    Ok(true)
++}
++
+ /// The worker's image: beside this one, where the installer puts both. The directory is one
+ /// the user cannot write, which is what makes running it with their token safe.
+ fn worker_exe() -> Result<PathBuf> {
+@@ -66,12 +116,17 @@ fn keep(end: &OwnedHandle) -> Result<()> {
+     .context("SetHandleInformation")
+ }
+ 
+-/// Start a capture worker as the signed-in user of this process's session. Fails when nobody
+-/// is signed in: there is then no desktop a worker could capture.
++/// Start as the session user, or the explicitly selected unelevated console user.
+ pub(crate) fn spawn() -> Result<pf_capture::WorkerProcess> {
+     let exe = worker_exe()?;
+-    let primary = super::interactive::session_user_token()?;
+-    let env = super::interactive::user_env_block(&primary, &[]);
++    let primary = if current_user_mode()? {
++        None
++    } else {
++        Some(super::interactive::session_user_token()?)
++    };
++    let env = primary
++        .as_ref()
++        .map(|token| super::interactive::user_env_block(token, &[]));
+ 
+     // (child reads, host writes), (host reads, child writes), (host reads, child's stderr).
+     let (requests_child, requests) = pipe()?;
+@@ -124,27 +179,42 @@ pub(crate) fn spawn() -> Result<pf_capture::WorkerProcess> {
+     .collect();
+     let cwd = exe.parent().map(|d| HSTRING::from(d.as_os_str()));
+     let mut pi = PROCESS_INFORMATION::default();
+-    // SAFETY: `primary` is the live primary token; `cmd`, `desktop`, `cwd` and `env` are
++    // SAFETY: the optional primary token is live; `cmd`, `desktop`, `cwd` and `env` are
+     // NUL-terminated locals that outlive the call (`env` doubly so); `si` is a whole
+     // STARTUPINFOEXW whose list is initialised above; `pi` is a live out-param.
+     let created = listed.and_then(|()| unsafe {
+-        CreateProcessAsUserW(
+-            Some(*primary),
+-            None,
+-            Some(PWSTR(cmd.as_mut_ptr())),
+-            None,
+-            None,
+-            true,
+-            CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+-            Some(env.as_ptr().cast()),
+-            cwd.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+-            &si.StartupInfo,
+-            &mut pi,
+-        )
++        if let Some(primary) = primary.as_ref() {
++            CreateProcessAsUserW(
++                Some(**primary),
++                None,
++                Some(PWSTR(cmd.as_mut_ptr())),
++                None,
++                None,
++                true,
++                CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
++                env.as_ref().map(|env| env.as_ptr().cast()),
++                cwd.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
++                &si.StartupInfo,
++                &mut pi,
++            )
++        } else {
++            CreateProcessW(
++                None,
++                Some(PWSTR(cmd.as_mut_ptr())),
++                None,
++                None,
++                true,
++                CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
++                None,
++                cwd.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
++                &si.StartupInfo,
++                &mut pi,
++            )
++        }
+     });
+     // SAFETY: `list` was initialised above and is not used after this.
+     unsafe { DeleteProcThreadAttributeList(list) };
+-    created.context("CreateProcessAsUserW (capture worker)")?;
++    created.context("lancement de la capture dans le contexte choisi")?;
+     // SAFETY: the launch succeeded, so both handles in `pi` are this frame's alone.
+     let (process, _thread) = unsafe {
+         (
+@@ -162,3 +232,50 @@ pub(crate) fn spawn() -> Result<pf_capture::WorkerProcess> {
+         log: File::from(log),
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::validate_current_user;
++
++    #[test]
++    fn standalone_capture_rejects_elevation_and_other_sessions() {
++        assert!(validate_current_user(1, 1, false).is_ok());
++        assert!(validate_current_user(1, 1, true).is_err());
++        assert!(validate_current_user(0, 0, false).is_err());
++        assert!(validate_current_user(2, 1, false).is_err());
++        assert!(validate_current_user(1, u32::MAX, false).is_err());
++    }
++
++    #[test]
++    #[ignore = "requires an explicitly configured disposable Windows VM console"]
++    fn standalone_capture_opens_and_releases_vm_display() {
++        use std::os::windows::io::AsRawHandle;
++        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
++        use windows::Win32::System::Threading::WaitForSingleObject;
++        assert_eq!(std::env::var("ACCIO_VM_CAPTURE_TEST").as_deref(), Ok("1"));
++        assert_eq!(
++            std::env::var("PUNKTFUNK_CAPTURE_CONTEXT").as_deref(),
++            Ok("current-user")
++        );
++        let gdi_name = std::env::var("ACCIO_TEST_GDI").expect("VM monitor explicitly selected");
++        for _ in 0..2 {
++            let worker = super::spawn().expect("unelevated capture worker");
++            let process = worker
++                .process
++                .try_clone()
++                .expect("retain process for exit check");
++            let source = pf_capture::WgcSource {
++                gdi_name: gdi_name.clone(),
++                target_id: 0,
++                hdr: false,
++            };
++            let capture = pf_capture::open_wgc(worker, source, false, 30, false, Box::new(()))
++                .expect("open the existing VM monitor");
++            assert!(capture.is_alive());
++            drop(capture);
++            // SAFETY: this test owns a live process handle; the wait is bounded.
++            let exited = unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 3000) };
++            assert_eq!(exited, WAIT_OBJECT_0);
++        }
++    }
++}
+diff --git a/include/punktfunk_core.h b/include/punktfunk_core.h
+index 28f3777a3304b998d84754632ee6624edbf42e27..3d91922802289baf9a86a8886bf47ec4b4eed0aa 100644
+--- a/include/punktfunk_core.h
++++ b/include/punktfunk_core.h
+@@ -492,7 +492,7 @@
+ //
+ // The wire is versioned by ALPN, not by this. Pin the integer in `punktfunk-ffi`
+ // (`abi_version_is_pinned`). Per-bump notes live in `CHANGELOG.md`.
+-#define PUNKTFUNK_ABI_VERSION 83
++#define PUNKTFUNK_ABI_VERSION 84
+ 
+ // This client silenced its own speakers (`client::NativeClient::set_audio_muted`). The host
+ // keeps sending, so a session joined to the same sink still hears the game.
+@@ -4154,6 +4154,15 @@ PunktfunkStatus punktfunk_connection_next_clipboard(PunktfunkConnection *c,
+                                                     uint32_t timeout_ms);
+ #endif
+ 
++#if defined(PUNKTFUNK_FEATURE_QUIC)
++// Smoothed QUIC round trip in microseconds, or zero before the first sample.
++// This numeric measurement is independent of the translated stats overlay.
++//
++// # Safety
++// `c` is a valid connection; `rtt_us` is writable (NULL is skipped).
++PunktfunkStatus punktfunk_connection_rtt_us(const PunktfunkConnection *c, uint32_t *rtt_us);
++#endif
++
+ #if defined(PUNKTFUNK_FEATURE_QUIC)
+ // Compositor the host resolved (`PUNKTFUNK_COMPOSITOR_*`; Welcome echo of
+ // [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
+diff --git a/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs b/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs
+index 3504f2a5c95dd2c1e424fac440f975ce09979f9f..5f132665f00e62fa2c55dd789a651d764fd98f4d 100644
+--- a/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs
++++ b/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs
+@@ -250,19 +250,3 @@ fn reset(monitor: &Arc<Monitor>, session: &Arc<EncodeSession>, wire_seq_base: u3
+         }
+     }
+ }
+-
+-// `nvidia-video-codec-sdk` (feature `ci-check`) links no import library, and the DLL still pulls
+-// its `EncodeAPI` object, which names these two entry points. The NVENC backend resolves both
+-// from `nvEncodeAPI64.dll` at runtime and never calls these; they only satisfy the linker.
+-// Not `pub`: internal linkage only, nothing is exported from the DLL.
+-#[unsafe(no_mangle)]
+-extern "C" fn NvEncodeAPICreateInstance(_list: *mut core::ffi::c_void) -> u32 {
+-    // NV_ENC_ERR_NO_ENCODE_DEVICE
+-    1
+-}
+-
+-#[unsafe(no_mangle)]
+-extern "C" fn NvEncodeAPIGetMaxSupportedVersion(_version: *mut u32) -> u32 {
+-    // NV_ENC_ERR_NO_ENCODE_DEVICE
+-    1
+-}

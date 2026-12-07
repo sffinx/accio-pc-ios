@@ -33,6 +33,14 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Moteur Punktfunk épinglé (iOS)
+        if: matrix.platform == 'iOS'
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios-sim,x86_64-apple-ios
+          python3 BuildScripts/Punktfunk/prepare.py "$RUNNER_TEMP/accio-punktfunk"
+          echo "PUNKTFUNK_SOURCE_DIR=$RUNNER_TEMP/accio-punktfunk" >> "$GITHUB_ENV"
+
       - name: Download ${{ matrix.platform }} platform
         run: xcodebuild -downloadPlatform ${{ matrix.platform }}
 

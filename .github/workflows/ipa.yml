@@ -93,8 +93,8 @@ jobs:
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           export CGO_ENABLED=1 GOOS=ios GOARCH=arm64
           export CC="$(xcrun --sdk iphoneos --find clang)"
-          export CGO_CFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=15.0"
-          export CGO_LDFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=15.0"
+          export CGO_CFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=17.0"
+          export CGO_LDFLAGS="-isysroot $SDK -arch arm64 -miphoneos-version-min=17.0"
           mkdir -p ../lib/iOS
           go vet -mod=readonly -tags ts_omit_logtail .
           go build -mod=readonly -tags ts_omit_logtail -trimpath -ldflags="-s -w" -buildmode=c-archive -o ../lib/iOS/libtsbridge.a .
@@ -108,12 +108,19 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.91.1 --profile minimal --target aarch64-apple-ios
-          export IPHONEOS_DEPLOYMENT_TARGET=15.0
+          export IPHONEOS_DEPLOYMENT_TARGET=17.0
           cargo +1.91.1 test --locked
           cargo +1.91.1 build --locked --release --target aarch64-apple-ios
           mkdir -p lib/iOS
           cp target/aarch64-apple-ios/release/libacciocode.a lib/iOS/
           ls -l lib/iOS
+
+      - name: Moteur Punktfunk épinglé (iOS)
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios
+          python3 BuildScripts/Punktfunk/prepare.py "$RUNNER_TEMP/accio-punktfunk"
+          echo "PUNKTFUNK_SOURCE_DIR=$RUNNER_TEMP/accio-punktfunk" >> "$GITHUB_ENV"
 
       - name: Build Release (iphoneos, non signé)
         run: |
@@ -206,7 +213,7 @@ jobs:
                       "downloadURL": url,
                       "size": int(size),
                       "sha256": sha,
-                      "minOSVersion": "15.0",
+                      "minOSVersion": "17.0",
                   }],
               }],
               "news": [],
