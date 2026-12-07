@@ -65,6 +65,17 @@ PunktfunkStatus AccioPunktfunkScroll(PunktfunkConnection *c,
     return punktfunk_connection_send_input(c, &e);
 }
 
+PunktfunkStatus AccioPunktfunkKeyboard(PunktfunkConnection *c, uint16_t key,
+                                     uint8_t action, uint8_t modifiers, uint8_t flags) {
+    if ((action != 0x03 && action != 0x04) || (flags & ~1u) || (modifiers & ~31u))
+        return PUNKTFUNK_STATUS_INVALID_ARG;
+    PunktfunkInputEvent event = {0};
+    event.kind = action == 0x03 ? PUNKTFUNK_INPUT_KIND_KEY_DOWN : PUNKTFUNK_INPUT_KIND_KEY_UP;
+    event.code = key & 0xff;
+    event.flags = modifiers | ((flags & 1u) ? 0x00010000u : 0);
+    return punktfunk_connection_send_input(c, &event);
+}
+
 PunktfunkStatus AccioPunktfunkCopyNextVideo(PunktfunkConnection *c,
                                          PunktfunkFrame *frame, uint32_t timeoutMs) {
     if (!frame) return PUNKTFUNK_STATUS_INVALID_ARG;

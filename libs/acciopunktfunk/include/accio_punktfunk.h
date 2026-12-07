@@ -24,6 +24,10 @@ PunktfunkStatus AccioPunktfunkMouseButton(PunktfunkConnection *connection,
                                         uint8_t action, uint8_t button);
 PunktfunkStatus AccioPunktfunkScroll(PunktfunkConnection *connection,
                                    int16_t amount, bool horizontal);
+/* Protocole privé Accio : mêmes VK, modificateurs et NON_NORMALIZED que le client actuel.
+ * À utiliser uniquement avec le moteur intégré Accio. */
+PunktfunkStatus AccioPunktfunkKeyboard(PunktfunkConnection *connection, uint16_t key,
+                                     uint8_t action, uint8_t modifiers, uint8_t flags);
 
 /* Un seul consommateur vidéo. Sur succès, libérer frame->data avec free().
  * La copie reste valide après la lecture suivante et la fermeture du transport. */

@@ -135,6 +135,19 @@ int main(void) {
         }
     }
 
+    for (uint8_t flags = 0; flags <= 1; ++flags) {
+        CHECK(AccioPunktfunkKeyboard(connection, 0x8041, 0x03, 3, flags) == 0);
+        expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_DOWN, 0x41, 0, 0, 3u | ((uint32_t)flags << 16));
+        CHECK(AccioPunktfunkKeyboard(connection, 0x8041, 0x04, 3, flags) == 0);
+        expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 0x41, 0, 0, 3u | ((uint32_t)flags << 16));
+    }
+    CHECK(AccioPunktfunkKeyboard(connection, 0x41, 0x07, 0, 0) == PUNKTFUNK_STATUS_INVALID_ARG);
+    CHECK(AccioPunktfunkKeyboard(connection, 0x41, 0x03, 0, 2) == PUNKTFUNK_STATUS_INVALID_ARG);
+    CHECK(AccioPunktfunkKeyboard(connection, 0x800d, 0x03, 0x10, 0) == 0);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_DOWN, 0x0d, 0, 0, 0x10);
+    CHECK(AccioPunktfunkKeyboard(connection, 0x800d, 0x04, 0x10, 0) == 0);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 0x0d, 0, 0, 0x10);
+
     uint8_t payload[30000];
     memset(payload, 0x5a, sizeof(payload));
     PunktfunkFrame first = {0}, second = {0};

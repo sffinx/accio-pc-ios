@@ -148,14 +148,34 @@ index bf8259acd..47a303aaf 100644
  // floor and would silently miss the gamescope arm. Use [`capturer_supports_hdr_for`].
 diff --git a/crates/host/punktfunk-host/src/embedded.rs b/crates/host/punktfunk-host/src/embedded.rs
 new file mode 100644
-index 000000000..2fcb6de31
+index 000000000..7b50a11a3
 --- /dev/null
 +++ b/crates/host/punktfunk-host/src/embedded.rs
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,156 @@
 +//! Accio owns display topology and device installation. The embedded host only streams
 +//! the monitor explicitly selected by the companion; incomplete launch settings are errors.
 +
 +use anyhow::{bail, Result};
++
++/// Private Accio key flag: the VK names a character under the host layout.
++const ACCIO_KEY_NON_NORMALIZED: u32 = 0x0001_0000;
++
++/// Native keys are positional unless Accio's explicit embedded protocol marks them.
++/// The injector's internal flag is never accepted directly from the wire.
++pub(crate) fn decode_key_flags(event: &mut punktfunk_core::input::InputEvent, accio: bool) {
++    use punktfunk_core::input::InputKind;
++    if matches!(event.kind, InputKind::KeyDown | InputKind::KeyUp) {
++        let semantic = accio && event.flags & ACCIO_KEY_NON_NORMALIZED != 0;
++        let keypad_enter = accio && event.code == 0x0d && event.flags & 0x10 != 0;
++        event.flags &= !(crate::inject::KEY_FLAG_SEMANTIC_VK | ACCIO_KEY_NON_NORMALIZED);
++        if keypad_enter {
++            // Accio distinguishes the two Enter keys by MODIFIER_EXTENDED; Punktfunk by VK.
++            event.code = 0x6c;
++        } else if semantic {
++            event.flags |= crate::inject::KEY_FLAG_SEMANTIC_VK;
++        }
++    }
++}
 +
 +pub(crate) fn enabled() -> bool {
 +    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -206,6 +226,60 @@ index 000000000..2fcb6de31
 +#[cfg(all(test, windows))]
 +mod tests {
 +    use super::*;
++
++    #[test]
++    fn accio_keys_preserve_layout_semantics_without_accepting_internal_flags() {
++        use punktfunk_core::input::{InputEvent, InputKind};
++        for kind in [InputKind::KeyDown, InputKind::KeyUp] {
++            for accio in [false, true] {
++                for flags in [
++                    0,
++                    ACCIO_KEY_NON_NORMALIZED,
++                    crate::inject::KEY_FLAG_SEMANTIC_VK,
++                ] {
++                    let mut event = InputEvent {
++                        kind,
++                        _pad: [0; 3],
++                        code: 0x41,
++                        x: 0,
++                        y: 0,
++                        flags: flags | 7,
++                    };
++                    decode_key_flags(&mut event, accio);
++                    let expected = if accio && flags == ACCIO_KEY_NON_NORMALIZED {
++                        crate::inject::KEY_FLAG_SEMANTIC_VK | 7
++                    } else {
++                        7
++                    };
++                    assert_eq!(event.flags, expected);
++                }
++            }
++        }
++        let mut pointer = InputEvent {
++            kind: InputKind::MouseMoveAbs,
++            _pad: [0; 3],
++            code: 0,
++            x: 1,
++            y: 2,
++            flags: 0xffff_ffff,
++        };
++        decode_key_flags(&mut pointer, true);
++        assert_eq!(pointer.flags, 0xffff_ffff);
++        for kind in [InputKind::KeyDown, InputKind::KeyUp] {
++            let mut enter = InputEvent {
++                kind,
++                _pad: [0; 3],
++                code: 0x0d,
++                x: 0,
++                y: 0,
++                flags: 0x10,
++            };
++            decode_key_flags(&mut enter, false);
++            assert_eq!(enter.code, 0x0d);
++            decode_key_flags(&mut enter, true);
++            assert_eq!(enter.code, 0x6c);
++        }
++    }
 +
 +    #[test]
 +    fn refuses_incomplete_embedded_launch() {
@@ -542,6 +616,72 @@ index 8dd99c39e..7adb30583 100644
          // Take back the desk changes a crashed previous instance journaled; its gamescope
          // takeover is adopted, then swept and handed back by the startup restore.
          crate::vdisplay::reclaim_topology_journal();
+diff --git a/crates/host/punktfunk-host/src/native/control/mod.rs b/crates/host/punktfunk-host/src/native/control/mod.rs
+index ce796adcd..2b78719ae 100644
+--- a/crates/host/punktfunk-host/src/native/control/mod.rs
++++ b/crates/host/punktfunk-host/src/native/control/mod.rs
+@@ -1044,11 +1044,9 @@ fn clip_offer_permitted(grants: u32, clip_enabled: bool) -> bool {
+     grants & punktfunk_core::quic::GRANT_CLIPBOARD != 0 && clip_enabled
+ }
+ 
+-/// An edge off the control stream joins the datagram plane's queue: the same grant gate
+-/// and count, and a press drops when the input thread is behind. A release and a typed
+-/// character wait up to [`MUST_ARRIVE_WAIT`] for room: a lost release holds the key down,
+-/// a lost character is missing text, and this lane exists so neither is lost. The lane
+-/// keeps its order; the queue keeps it too.
++/// Reliable edges use the datagram plane's grant gate, key decoding and queue.
++/// Presses drop on overflow; releases and text wait up to [`MUST_ARRIVE_WAIT`].
++/// The queue preserves the control stream's order.
+ async fn offer_edge(
+     ev: InputEvent,
+     grants: &AtomicU32,
+@@ -1063,10 +1061,7 @@ async fn offer_edge(
+     }
+     counters.input_events.fetch_add(1, Ordering::Relaxed);
+     let mut ev = ev;
+-    // KEY_FLAG_SEMANTIC_VK is in-process (GameStream ingest). Strip it from the wire.
+-    if matches!(ev.kind, InputKind::KeyDown | InputKind::KeyUp) {
+-        ev.flags &= !crate::inject::KEY_FLAG_SEMANTIC_VK;
+-    }
++    crate::embedded::decode_key_flags(&mut ev, crate::embedded::enabled());
+     let must_arrive = matches!(
+         ev.kind,
+         InputKind::KeyUp | InputKind::MouseButtonUp | InputKind::TouchUp | InputKind::TextInput
+diff --git a/crates/host/punktfunk-host/src/native/input.rs b/crates/host/punktfunk-host/src/native/input.rs
+index 3bf665ed3..85d078414 100644
+--- a/crates/host/punktfunk-host/src/native/input.rs
++++ b/crates/host/punktfunk-host/src/native/input.rs
+@@ -1260,11 +1260,9 @@ fn declare_pad(
+     }
+ }
+ 
+-/// The session's one `read_datagram` loop (two would race): 0xCB mic, 0xCC rich, pen and
+-/// touchpad, 0xC8 input, magics disjoint. Each is tested against the live grant mask before it
+-/// is offered, and a full queue drops rather than block the mic and this reader. The client's
+-/// feedback goes to the control task. A 0xCC datagram no decoder takes warns once with its
+-/// bytes and is counted at the end. Ends with the connection.
++/// One reader per session dispatches mic, rich input, pointer and keyboard by their tags.
++/// The live grant mask gates every input before key decoding. Full queues drop datagrams;
++/// reliable edges use the control stream. Ends with the connection.
+ pub(super) fn spawn_datagram_reader(
+     conn: super::link::SessionLink,
+     grants: Arc<AtomicU32>,
+@@ -1348,14 +1346,7 @@ pub(super) fn spawn_datagram_reader(
+                 if matches!(ev.kind, InputKind::MouseMove | InputKind::MouseMoveAbs) {
+                     n.pointer_moves.fetch_add(1, Ordering::Relaxed);
+                 }
+-                // KEY_FLAG_SEMANTIC_VK is in-process (GameStream ingest). Strip it from the wire.
+-                if matches!(
+-                    ev.kind,
+-                    punktfunk_core::input::InputKind::KeyDown
+-                        | punktfunk_core::input::InputKind::KeyUp
+-                ) {
+-                    ev.flags &= !crate::inject::KEY_FLAG_SEMANTIC_VK;
+-                }
++                crate::embedded::decode_key_flags(&mut ev, crate::embedded::enabled());
+                 if !offer(&input_tx, ClientInput::Event(ev)) {
+                     break;
+                 }
 diff --git a/crates/host/punktfunk-host/src/serve_cli.rs b/crates/host/punktfunk-host/src/serve_cli.rs
 index 88e0b4bc9..447463d9e 100644
 --- a/crates/host/punktfunk-host/src/serve_cli.rs
