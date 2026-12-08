@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.13.9-alpha
+
+- Correction de l’image étirée lorsque l’écran du PC n’a pas les mêmes proportions que l’iPhone, avec conservation du placement de la souris et du zoom.
+
 ## 0.13.8-alpha
 
 - Correction du PC affiché hors ligne à l’extérieur lorsque son adresse distante n’avait pas encore été enregistrée sur l’iPhone.

@@ -131,6 +131,19 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 }
 
 #if !TARGET_OS_TV
+- (void)bureauApplyNativeVideoGeometry {
+    if (!_nativeConnection || !formatDesc) return;
+    // A mirrored desktop may keep its own mode instead of the requested phone mode.
+    // Use the bitstream's presentation size, including clean aperture and pixel aspect.
+    CGSize size = CMVideoFormatDescriptionGetPresentationDimensions(formatDesc, YES, YES);
+    if (!isfinite(size.width) || !isfinite(size.height) || size.width <= 0 || size.height <= 0) return;
+    _streamAspectRatio = (float)(size.width / size.height);
+    if (!CGSizeEqualToSize(size, _view.bureauVideoSize)) {
+        BureauDiagEvent(@"native_video_size", @{@"w": @(size.width), @"h": @(size.height)});
+        [_view bureauSetVideoSize:size];
+    }
+}
+
 - (void)bureauRequestVideoReset {
     bureauResetPending = YES;
 }
@@ -649,6 +662,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     }
     
 #if !TARGET_OS_TV
+    if (du->frameType == FRAME_TYPE_IDR) [self bureauApplyNativeVideoGeometry];
     // Moonlight Bureau: while the app was in the background iOS paused the decoder. It then
     // ignores new frames until flushed (requiresFlushToResumeDecoding), and the frames missed
     // meanwhile break the chain of partial updates: only the parts of the PC screen that

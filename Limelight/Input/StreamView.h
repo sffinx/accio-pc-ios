@@ -32,6 +32,8 @@
 // Moonlight Bureau: used by the trackpad cursor to send absolute positions
 - (CGSize) getVideoAreaSize;
 #if !TARGET_OS_TV
+@property (nonatomic, readonly) CGSize bureauVideoSize;
+- (void)bureauSetVideoSize:(CGSize)size;
 - (void) bureauSyncCursor;
 #endif
 

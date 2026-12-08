@@ -53,6 +53,9 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                   config:(StreamConfiguration*)streamConfig {
     self->interactionDelegate = interactionDelegate;
     self->streamAspectRatio = (float)streamConfig.width / (float)streamConfig.height;
+#if !TARGET_OS_TV
+    _bureauVideoSize = CGSizeMake(streamConfig.width, streamConfig.height);
+#endif
     
     TemporarySettings* settings = [[[DataManager alloc] init] getSettings];
     
@@ -179,6 +182,17 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 #if !TARGET_OS_TV
+- (void)bureauSetVideoSize:(CGSize)size {
+    NSAssert([NSThread isMainThread], @"Géométrie vidéo hors du fil principal");
+    if (!isfinite(size.width) || !isfinite(size.height) || size.width <= 0 || size.height <= 0 ||
+        CGSizeEqualToSize(size, _bureauVideoSize)) return;
+    _bureauVideoSize = size;
+    streamAspectRatio = (float)(size.width / size.height);
+    // The picture and every pointer/zoom calculation share this video area.
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+}
+
 // Moonlight Bureau: portrait support, the video layer is fitted (letterboxed) again when
 // the view size changes, like the initial sizing in VideoDecoderRenderer.
 - (void)layoutSubviews {

@@ -4935,17 +4935,19 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         CGSize area = [self->_streamView getVideoAreaSize];
         CGSize view = self->_streamView.bounds.size;
+        CGSize video = self->_streamView.bureauVideoSize;
         BureauDiagEvent(@"stream", @{@"w": @(self.streamConfig.width), @"h": @(self.streamConfig.height),
+                                     @"video_w": @(video.width), @"video_h": @(video.height),
                                      @"fps": @(self.streamConfig.frameRate), @"kbps": @(self.streamConfig.bitRate),
                                      @"data": @([MainFrameViewController bureauSessionInDataMode]),
                                      @"view": @[@(view.width), @(view.height)], @"area": @[@(round(area.width)), @(round(area.height))]});
         // Expected: the stream fitted in the view (the side bands of "visible edges" are normal)
-        CGFloat fit = MIN(view.width / MAX(self.streamConfig.width, 1), view.height / MAX(self.streamConfig.height, 1));
-        CGSize expected = CGSizeMake(self.streamConfig.width * fit, self.streamConfig.height * fit);
+        CGFloat fit = MIN(view.width / MAX(video.width, 1), view.height / MAX(video.height, 1));
+        CGSize expected = CGSizeMake(video.width * fit, video.height * fit);
         if (area.width > 1 && (fabs(area.width - expected.width) > 4 || fabs(area.height - expected.height) > 4)) {
-            BureauDiagAnomaly(@"picture", [NSString stringWithFormat:@"Image de %.0f×%.0f pt au lieu de %.0f×%.0f pt pour un flux %d×%d dans une vue %.0f×%.0f pt.",
+            BureauDiagAnomaly(@"picture", [NSString stringWithFormat:@"Image de %.0f×%.0f pt au lieu de %.0f×%.0f pt pour un flux %.0f×%.0f dans une vue %.0f×%.0f pt.",
                                            area.width, area.height, expected.width, expected.height,
-                                           self.streamConfig.width, self.streamConfig.height, view.width, view.height]);
+                                           video.width, video.height, view.width, view.height]);
         }
     });
     [_bureauDiagTimer invalidate];
@@ -4983,6 +4985,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     NSMutableDictionary *extra = [NSMutableDictionary dictionaryWithDictionary:[_streamMan bureauDiagStats] ?: @{}];
     extra[@"w"] = @(self.streamConfig.width);
     extra[@"h"] = @(self.streamConfig.height);
+    extra[@"video_w"] = @(_streamView.bureauVideoSize.width);
+    extra[@"video_h"] = @(_streamView.bureauVideoSize.height);
     extra[@"req_fps"] = @(self.streamConfig.frameRate);
     extra[@"kbps"] = @(self.streamConfig.bitRate);
     extra[@"data"] = @([MainFrameViewController bureauSessionInDataMode]);

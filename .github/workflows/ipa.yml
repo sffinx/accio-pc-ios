@@ -99,6 +99,9 @@ jobs:
       - name: Session exclusivement native (lancement et arrêt concurrent)
         run: python3 BuildScripts/test-session-route.py
 
+      - name: Proportions vidéo et coordonnées de la souris
+        run: python3 BuildScripts/test-video-geometry.py
+
       - name: Go (Tailscale intégré)
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
