@@ -11442,9 +11442,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     }
     
 #if !TARGET_OS_TV
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"AccioNativeRouteChanged" object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauWatchCompanions)
-                                                 name:@"AccioNativeRouteChanged" object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSessionClosed" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(beginForegroundRefresh)
                                                  name:@"MoonlightBureauSessionClosed" object:nil];
@@ -11473,6 +11470,11 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 {
     [super viewWillAppear:animated];
 #if !TARGET_OS_TV
+    // Observe before discovery starts: a fast authenticated route may be found
+    // while the appearance animation is still running.
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"AccioNativeRouteChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauWatchCompanions)
+                                                 name:@"AccioNativeRouteChanged" object:nil];
     // Accio PC: no bar at the top of "Mes PC" (title and gear are in the page)
     [self.navigationController setNavigationBarHidden:YES animated:NO];
 #endif
