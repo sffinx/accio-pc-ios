@@ -45,7 +45,7 @@ static NSData *der(NSString *who) {
     NSData *result = [NSData dataWithBytes:bytes length:(NSUInteger)size];
     OPENSSL_free(bytes); X509_free(cert); return result;
 }
-static void scenario(int kind) {
+static void scenario(int kind, int protocol) {
     int listener = socket(AF_INET, SOCK_STREAM, 0); CHECK(listener >= 0);
     struct sockaddr_in address = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
     CHECK(bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0);
@@ -62,6 +62,11 @@ static void scenario(int kind) {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
         SSL_CTX *ctx = SSL_CTX_new(TLS_server_method()); CHECK(ctx);
+        const char *group = protocol == 0 ? "X25519MLKEM768" : "P-256";
+        int version = protocol == 2 ? TLS1_2_VERSION : TLS1_3_VERSION;
+        CHECK(SSL_CTX_set_min_proto_version(ctx, version));
+        CHECK(SSL_CTX_set_max_proto_version(ctx, version));
+        CHECK(SSL_CTX_set1_groups_list(ctx, group));
         CHECK(SSL_CTX_use_certificate_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.pem"] fileSystemRepresentation], SSL_FILETYPE_PEM));
         CHECK(SSL_CTX_use_PrivateKey_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.key"] fileSystemRepresentation], SSL_FILETYPE_PEM));
         CHECK(SSL_CTX_load_verify_locations(ctx, [[fixture stringByAppendingPathComponent:@"client.pem"] fileSystemRepresentation], NULL));
@@ -69,6 +74,14 @@ static void scenario(int kind) {
         SSL *tls = SSL_new(ctx); CHECK(tls); CHECK(SSL_set_fd(tls, fd));
         accepted = SSL_accept(tls) == 1;
         if (accepted) {
+            CHECK(SSL_version(tls) == version);
+            int negotiated = SSL_get_negotiated_group(tls);
+            if (protocol == 0) {
+                const char *name = SSL_group_to_name(tls, negotiated);
+                CHECK(name && strcmp(name, "X25519MLKEM768") == 0);
+            } else {
+                CHECK(negotiated == NID_X9_62_prime256v1);
+            }
             NSData *hash = BureauCertificateHash(der(@"pc"));
             const uint8_t *bytes = hash.bytes;
             NSMutableString *expectedName = [NSMutableString stringWithString:@"accio."];
@@ -152,7 +165,9 @@ int main(int argc, const char **argv) {
                 [nativePin stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@" "]]) {
             CHECK(BureauNativePin(@{@"empreinte":invalid}) == nil);
         }
-        for (int kind = 0; kind < 6; kind++) scenario(kind);
-        puts("Canal ACCIO1 : TLS mutuel, épinglage, fragmentation, capacités, limite et arrêt validés.");
+        for (int protocol = 0; protocol < 3; protocol++) {
+            for (int kind = 0; kind < 6; kind++) scenario(kind, protocol);
+        }
+        puts("Canal ACCIO1 : TLS 1.3 hybride ML-KEM, compatibilité TLS 1.2/1.3 classique, authentification et protocole validés.");
     }
 }
