@@ -117,29 +117,8 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         [array removeObjectsAtIndexes:wrongRelays];
     }
     
-    // Remove duplicate addresses from the list.
-    // This is done using an array rather than a set
-    // to preserve insertion order of addresses.
-    for (int i = 0; i < [array count]; i++) {
-        NSString *addr1 = [array objectAtIndex:i];
-        
-        for (int j = 1; j < [array count]; j++) {
-            if (i == j) {
-                continue;
-            }
-            
-            NSString *addr2 = [array objectAtIndex:j];
-            
-            if ([addr1 isEqualToString:addr2]) {
-                // Remove the last address
-                [array removeObjectAtIndex:j];
-                
-                // Begin searching again from the start
-                i = -1;
-                break;
-            }
-        }
-    }
+    // Preserve the first occurrence of each address.
+    array = [[NSOrderedSet orderedSetWithArray:array].array mutableCopy];
     
     // Moonlight Bureau: the PC's addresses on its home network (learned by the PC list), only when
     // the iPhone is on that network. Reached through Tailscale, the PC gives its Tailscale address
