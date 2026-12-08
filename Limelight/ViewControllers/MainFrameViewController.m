@@ -8328,7 +8328,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         // Same order as the search: the relay while it reaches the PC, its home-network address
         // when the iPhone is on that network (first with Tailscale paused or off), then the others
-        NSArray *addresses = [DiscoveryWorker bureauAddressesForHost:host];
+        NSArray *addresses = [DiscoveryWorker bureauControlAddressesForHost:host];
         BOOL native = BureauUsesNativeHost(host);
         BOOL answered = NO, closed = NO;
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:25];
@@ -10870,8 +10870,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         BureauAddIssue(issues, @"ts_err", @"w", [NSString stringWithFormat:@"Tailscale : %@", ts[@"error"]]);
     }
 
-    // Same order as the search (so the report reaches the PC the way the app does)
-    NSArray *addresses = [DiscoveryWorker bureauAddressesForHost:host];
+    // Prefer the live authenticated route without changing the discovery channel.
+    NSArray *addresses = [DiscoveryWorker bureauControlAddressesForHost:host];
     NSMutableArray *masked = [NSMutableArray array];
     for (NSString *a in addresses) {
         [masked addObject:BureauMaskAddress(a)];

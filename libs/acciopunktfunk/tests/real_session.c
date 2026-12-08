@@ -5,11 +5,42 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <windows.h>
 #endif
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #condition); return 1; \
 } } while (0)
+
+#ifdef _WIN32
+/* Opt-in on an isolated host, with one physical screen. Observe Windows itself,
+ * not only the transport's successful enqueue. Restore the original position. */
+static bool check_pointer(PunktfunkConnection *connection, const char *phase) {
+    if (!getenv("ACCIO_NATIVE_EXPECT_POINTER")) return true;
+    POINT original, seen;
+    if (GetSystemMetrics(SM_CMONITORS) != 1 || !GetCursorPos(&original)) return false;
+    int width = GetSystemMetrics(SM_CXVIRTUALSCREEN), height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    int left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    bool valid = true;
+    const int fractions[] = {250, 750};
+    for (unsigned i = 0; i < 2; ++i) {
+        int f = fractions[i];
+        int x = left + ((width - 1) * f + 500) / 1000;
+        int y = top + ((height - 1) * f + 500) / 1000;
+        ULONGLONG start = GetTickCount64();
+        PunktfunkStatus status = AccioPunktfunkMousePosition(connection, f, f, 1001, 1001);
+        bool moved = false;
+        while (status == PUNKTFUNK_STATUS_OK && GetTickCount64() - start < 2000) {
+            if (GetCursorPos(&seen) && abs(seen.x - x) <= 2 && abs(seen.y - y) <= 2) { moved = true; break; }
+            Sleep(5);
+        }
+        printf("Souris %s, point %u : statut %d, observé %d, %llu ms.\n",
+            phase, i + 1, status, moved, (unsigned long long)(GetTickCount64() - start));
+        if (!moved) { valid = false; break; }
+    }
+    return SetCursorPos(original.x, original.y) && valid;
+}
+#endif
 
 /* Identité éphémère et code reçus sur stdin, jamais dans les arguments ou les logs.
  * Le parent arme le vrai moteur pour ce seul certificat, puis révoque l'identité. */
@@ -58,6 +89,9 @@ int main(void) {
     size_t bytes = 0;
     uint64_t previousPts = 0;
     bool valid = true;
+#ifdef _WIN32
+    valid = check_pointer(connection, "ouverture");
+#endif
     for (unsigned attempts = 0; attempts < 150 && frames < 30; ++attempts) {
         PunktfunkFrame frame = {0};
         status = AccioPunktfunkCopyNextVideo(connection, &frame, 100);
@@ -66,7 +100,7 @@ int main(void) {
             fprintf(stderr, "Lecture vidéo : %d\n", status);
             valid = false; break;
         }
-        valid = frame.len >= 5 && frame.data[0] == 0 && frame.data[1] == 0 &&
+        valid = valid && frame.len >= 5 && frame.data[0] == 0 && frame.data[1] == 0 &&
             (frame.data[2] == 1 || (frame.data[2] == 0 && frame.data[3] == 1)) &&
             (frames == 0 || frame.pts_ns >= previousPts);
         previousPts = frame.pts_ns;
@@ -97,7 +131,19 @@ int main(void) {
     }
     double rtt = 0;
     bool measured = AccioPunktfunkRttMillis(connection, &rtt);
+#ifdef _WIN32
+    valid = check_pointer(connection, "après vidéo") && valid;
+#endif
     AccioPunktfunkClose(connection, true);
+#ifdef _WIN32
+    if (getenv("ACCIO_NATIVE_EXPECT_POINTER")) {
+        connection = AccioPunktfunkOpen(&options, &status);
+        if (connection) {
+            valid = check_pointer(connection, "reconnexion") && valid;
+            AccioPunktfunkClose(connection, true);
+        } else valid = false;
+    }
+#endif
     memset(key, 0, sizeof(key));
     printf("Vidéo H264 : %u images, %zu octets, %u images clés. Audio : %u blocs. RTT : %.3f ms.\n",
         frames, bytes, keyframes, audioFrames, rtt);

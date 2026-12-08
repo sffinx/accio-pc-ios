@@ -164,8 +164,14 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         [ordered addObjectsFromArray:relay];
     }
     [ordered addObjectsFromArray:rest];
+    return ordered;
+}
+
++ (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host {
+    NSMutableArray *ordered = [[self bureauAddressesForHost:host] mutableCopy];
     // Prefer the route that has already authenticated this PC, while it is live
-    // and still belongs to the current network's candidates.
+    // and still belongs to the current network's candidates. Keep the discovery
+    // definition stable so this preference never restarts its own live channel.
     NSString *active = [[BureauCanal shared] activeAddress:host.uuid];
     if (active.length && [ordered containsObject:active]) {
         [ordered removeObject:active];

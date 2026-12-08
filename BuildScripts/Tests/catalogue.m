@@ -75,6 +75,7 @@ static NSUInteger historicalRequests;
 @property(strong) TemporaryHost *host;
 - (BOOL)discoverNativeHost;
 + (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
++ (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host;
 @end
 static BOOL BureauRelayUp;
 static BOOL onLAN = YES;
@@ -145,9 +146,10 @@ int main(void) {
             assert(([[DiscoveryWorker bureauAddressesForHost:host] isEqual:@[@"192.0.2.10:52989"]]));
             host.externalAddress = @"198.51.100.10:52989";
             liveAddress = host.externalAddress;
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:liveAddress]);
+            assert([[DiscoveryWorker bureauControlAddressesForHost:host].firstObject isEqual:liveAddress]);
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
             liveAddress = @"203.0.113.10:52989"; // A stale route cannot introduce a new candidate.
-            assert(![[DiscoveryWorker bureauAddressesForHost:host] containsObject:liveAddress]);
+            assert(![[DiscoveryWorker bureauControlAddressesForHost:host] containsObject:liveAddress]);
             host.address = @"127.0.0.1:48989";
             host.localAddress = @"192.0.2.10:48989";
             host.externalAddress = nil;

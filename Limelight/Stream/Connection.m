@@ -9,6 +9,7 @@
 #import "Connection.h"
 #import "StreamInput.h"
 #import "Utils.h"
+#import "../Utility/BureauDiag.h"
 
 #import <VideoToolbox/VideoToolbox.h>
 
@@ -68,6 +69,8 @@ static VideoDecoderRenderer* renderer;
 static PunktfunkConnection *nativeInput;
 static BOOL nativeSelected;
 static AccioPunktfunkPads nativePads;
+static unsigned nativePointerReports;
+static int nativePointerStatus;
 
 static NSLock *InputLock(void) {
     static NSLock *lock;
@@ -81,6 +84,8 @@ static void SelectInput(PunktfunkConnection *connection, BOOL native) {
     [InputLock() lock];
     nativeInput = connection;
     nativeSelected = native;
+    nativePointerReports = 0;
+    nativePointerStatus = PUNKTFUNK_STATUS_OK;
     memset(&nativePads, 0, sizeof(nativePads));
     [InputLock() unlock];
 }
@@ -101,7 +106,17 @@ int AccioSendMouseMoveEvent(short dx, short dy) {
                       ^int { return LiSendMouseMoveEvent(dx, dy); });
 }
 int AccioSendMousePositionEvent(short x, short y, short width, short height) {
-    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkMousePosition(c, x, y, width, height); },
+    return RouteInput(^int(PunktfunkConnection *c) {
+        int status = AccioPunktfunkMousePosition(c, x, y, width, height);
+        // First pointer send and status changes only, bounded per connection.
+        // No coordinates, keystrokes or clipboard contents enter the diagnostic.
+        if (nativePointerReports < 4 && (!nativePointerReports || status != nativePointerStatus)) {
+            BureauDiagEvent(@"pointer_native", @{@"status": @(status), @"width": @(width), @"height": @(height)});
+            ++nativePointerReports;
+        }
+        nativePointerStatus = status;
+        return status;
+    },
                       ^int { return LiSendMousePositionEvent(x, y, width, height); });
 }
 int AccioSendMouseButtonEvent(char action, int button) {
