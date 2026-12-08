@@ -10918,7 +10918,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             }
         }
 
-        // Each address: 3 serverinfo requests (latency and answer)
+        // Each address: the active engine's identity probe (latency and answer).
         NSMutableArray *si = [NSMutableArray array];
         NSMutableDictionary *siOk = [NSMutableDictionary dictionary];
         BOOL anyOk = NO;
@@ -10930,6 +10930,23 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             NSString *game = @"";
             for (int i = 0; i < 3; i++) {
                 NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
+                if ([host usesNativeTransport]) {
+                    unsigned short base = [Utils addressPortStringToPort:address];
+                    uint8_t observed[32];
+                    __attribute__((objc_precise_lifetime)) NSData *pin = host.nativeServerPin;
+                    BOOL valid = pin.length == 32 && base > 0 && base <= 65526;
+                    PunktfunkStatus nativeStatus = valid ? punktfunk_probe(
+                        [Utils addressPortStringToAddress:address].UTF8String, base + 9, 3000, observed) : PUNKTFUNK_STATUS_INVALID_ARG;
+                    ok = nativeStatus == PUNKTFUNK_STATUS_OK &&
+                        memcmp(observed, pin.bytes, 32) == 0;
+                    double ms = round(([NSProcessInfo processInfo].systemUptime - start) * 1000);
+                    [times addObject:@(ms)];
+                    status = ok ? 200 : 503;
+                    if (!ok) break;
+                    best = MIN(best, ms);
+                    game = host.currentGame ?: @"";
+                    continue;
+                }
                 HttpManager *hMan = [[HttpManager alloc] initWithAddress:address httpsPort:0 serverCert:host.serverCert];
                 ServerInfoResponse *resp = [[ServerInfoResponse alloc] init];
                 [hMan executeRequestSynchronously:[HttpRequest requestForResponse:resp withUrlRequest:[hMan newServerInfoRequest:true]
