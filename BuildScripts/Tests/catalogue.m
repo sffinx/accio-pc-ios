@@ -5,6 +5,7 @@
 // identity binding and response construction below come from production sources.
 #define Log(...) ((void)0)
 enum { PairStateUnpaired, PairStatePaired };
+enum { StateOffline, StateOnline };
 @interface TemporaryHost : NSObject
 @property(copy) NSString *uuid;
 @property(copy) NSData *serverCert;
@@ -12,6 +13,9 @@ enum { PairStateUnpaired, PairStatePaired };
 @property(copy) NSSet *appList;
 @property unsigned short nativePort;
 @property int pairState;
+@property int state;
+@property NSTimeInterval bureauCheckedAt;
+@property(copy) NSString *activeAddress;
 - (BOOL)usesNativeTransport;
 @end
 @interface TemporaryApp : NSObject
@@ -63,6 +67,10 @@ static NSUInteger historicalRequests;
 @interface ConnectionHelper : NSObject
 + (AppListResponse *)getAppListForHost:(TemporaryHost *)host;
 @end
+@interface DiscoveryWorker : NSObject
+@property(strong) TemporaryHost *host;
+- (BOOL)discoverNativeHost;
+@end
 #include "catalogue-under-test.inc"
 
 int main(void) {
@@ -96,8 +104,16 @@ int main(void) {
             host.nativeServerPin = [NSData data];
             assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
             assert(historicalRequests == 0);
+            DiscoveryWorker *discovery = [DiscoveryWorker new];
+            discovery.host = host;
+            assert([discovery discoverNativeHost] && host.state == StateOffline);
+            host.nativeServerPin = [NSMutableData dataWithLength:32];
+            assert([discovery discoverNativeHost] && host.state == StateOnline);
+            liveAddress = nil;
+            assert([discovery discoverNativeHost] && host.state == StateOffline);
             host.serverCert = [@"different-identity" dataUsingEncoding:NSUTF8StringEncoding];
             assert(![host usesNativeTransport]);
+            assert(![discovery discoverNativeHost]);
             assert([[ConnectionHelper getAppListForHost:host] isStatusOk]);
             assert(historicalRequests == 1);
             puts("Catalogue natif : identité, canal, cache et transport historique vérifiés.");

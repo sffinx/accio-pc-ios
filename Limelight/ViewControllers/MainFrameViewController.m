@@ -6116,6 +6116,12 @@ static NSMutableSet* hostList;
                 return;
             }
             
+            // Native session state already comes from the pinned companion channel.
+            // This also covers a cold catalogue and returning from a background session.
+            if ([host usesNativeTransport] && host.pairState == PairStatePaired) {
+                [self alreadyPaired];
+                return;
+            }
             HttpManager* hMan = [[HttpManager alloc] initWithHost:host];
             ServerInfoResponse* serverInfoResp = [[ServerInfoResponse alloc] init];
             

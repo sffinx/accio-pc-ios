@@ -10,13 +10,16 @@ helper = (root / "Limelight/Network/ConnectionHelper.m").read_text(encoding="utf
 helper = helper[helper.index("@implementation ConnectionHelper"):]
 response = (root / "Limelight/Network/AppListResponse.m").read_text(encoding="utf-8")
 initializer = response[response.index("- (instancetype)initWithAppList:"):response.index("static const char* TAG_APP =")]
+discovery = (root / "Limelight/Network/DiscoveryWorker.m").read_text(encoding="utf-8")
+discovery = discovery[discovery.index("- (BOOL)discoverNativeHost {"):discovery.index("- (ServerInfoResponse*) requestInfoAtAddress:")]
 with tempfile.TemporaryDirectory(prefix="accio-catalogue-") as temporary:
     work = Path(temporary)
     (work / "catalogue-under-test.inc").write_text(
         "@implementation TemporaryHost\n" + hint + "@end\n"
         "@implementation AppListResponse { NSMutableSet *_appList; }\n" + initializer +
         "- (NSSet *)getAppList { return _appList; }\n"
-        "- (BOOL)isStatusOk { return self.statusCode == 200; }\n@end\n" + helper,
+        "- (BOOL)isStatusOk { return self.statusCode == 200; }\n@end\n" + helper +
+        "\n@implementation DiscoveryWorker\n" + discovery + "@end\n",
         encoding="utf-8")
     executable = work / "test-catalogue"
     subprocess.run(["clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",

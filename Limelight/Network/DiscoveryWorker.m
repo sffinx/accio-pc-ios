@@ -238,8 +238,9 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 - (BOOL)discoverNativeHost {
     if (![_host usesNativeTransport]) return NO;
     NSString *address = [[BureauCanal shared] activeAddress:_host.uuid];
-    _host.state = address.length ? StateOnline : StateOffline;
-    if (address.length) _host.activeAddress = address;
+    BOOL ready = address.length && _host.nativePort && _host.nativeServerPin.length == 32;
+    _host.state = ready ? StateOnline : StateOffline;
+    if (ready) _host.activeAddress = address;
     _host.bureauCheckedAt = [NSProcessInfo processInfo].systemUptime;
     return YES;
 }
