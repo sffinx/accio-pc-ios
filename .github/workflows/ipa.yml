@@ -29,7 +29,7 @@ jobs:
     runs-on: ${{ inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-latest' }}
     permissions:
       contents: read
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -101,6 +101,9 @@ jobs:
 
       - name: Proportions vidéo et coordonnées de la souris
         run: python3 BuildScripts/test-video-geometry.py
+
+      - name: Modes écran (capacités et choix par PC)
+        run: python3 BuildScripts/test-screen-modes.py
 
       - name: Go (Tailscale intégré)
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5

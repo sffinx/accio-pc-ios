@@ -40,5 +40,7 @@
 @property NSData *nativeServerPin;
 @property NSString *nativeClientCertificate;
 @property NSString *nativeClientKey;
+@property(copy) NSString *bureauScreenMode;
+@property NSNumber *bureauScreenVersion;
 
 @end

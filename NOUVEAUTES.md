@@ -5,6 +5,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 ## 0.13.9-alpha
 
 - Correction de l’image étirée lorsque l’écran du PC n’a pas les mêmes proportions que l’iPhone, avec conservation du placement de la souris et du zoom.
+- Les modes d’écran disponibles sont synchronisés avec le PC et confirmés avant la connexion.
 
 ## 0.13.8-alpha
 

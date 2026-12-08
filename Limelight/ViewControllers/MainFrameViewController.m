@@ -1076,6 +1076,45 @@ static void BureauScreenSetChoice(NSString *key, BureauScreenMode mode) {
     [defaults setObject:choices forKey:BUREAU_SCREEN_CHOICE_KEY];
 }
 
+// Only capabilities received on the authenticated channel can enable screen modes.
+static BOOL BureauScreenRememberModes(NSString *key, NSDictionary *message) {
+    id version = message[@"version"], modes = message[@"modes"];
+    if (!key.length || ![version isKindOfClass:NSNumber.class] || [version doubleValue] < 0 ||
+        CFGetTypeID((__bridge CFTypeRef)version) == CFBooleanGetTypeID() ||
+        ![modes isKindOfClass:NSDictionary.class]) return NO;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *all = [[defaults dictionaryForKey:BUREAU_SCREEN_MODES_KEY] mutableCopy] ?: [NSMutableDictionary dictionary];
+    if ([all[key][@"version"] unsignedLongLongValue] > [version unsignedLongLongValue]) return NO;
+    NSMutableDictionary *known = [NSMutableDictionary dictionary];
+    for (NSInteger mode = 0; mode < BureauScreenModeCount; mode++) {
+        NSString *identifier = BureauScreenModeId((BureauScreenMode)mode);
+        id state = modes[identifier];
+        if (state && ![@[@"ok", @"impossible", @"aucun_ecran"] containsObject:state]) return NO;
+        if (state) known[identifier] = state;
+    }
+    NSMutableDictionary *value = [@{@"modes":known, @"version":version} mutableCopy];
+    for (NSString *dimension in @[@"largeur", @"hauteur"]) {
+        id size = message[dimension];
+        if ([size isKindOfClass:NSNumber.class] && [size intValue] > 0 && [size intValue] <= 32768)
+            value[dimension] = size;
+    }
+    all[key] = value;
+    [defaults setObject:all forKey:BUREAU_SCREEN_MODES_KEY];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"AccioScreenModesChanged" object:key];
+    return YES;
+}
+
+static NSNumber *BureauScreenNextVersion(NSString *key) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *versions = [[defaults dictionaryForKey:@"AccioScreenChoiceVersions"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    uint64_t previous = [versions[key] unsignedLongLongValue];
+    uint64_t now = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000);
+    NSNumber *version = @(MAX(now, previous + 1));
+    versions[key] = version;
+    [defaults setObject:versions forKey:@"AccioScreenChoiceVersions"];
+    return version;
+}
+
 // "Tel quel": "Plein écran" (the picture fills the iPhone, cut) rather than "Image entière"
 static BOOL BureauScreenFill(NSString *key) {
     id value = key.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:BUREAU_SCREEN_FILL_KEY][key] : nil;
@@ -1711,6 +1750,19 @@ static const CGFloat BureauGridGap = 12;
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauModesChanged:)
+                                                 name:@"AccioScreenModesChanged" object:nil];
+    [self bureauRefresh:NO];
+    [self.tableView reloadData];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"AccioScreenModesChanged" object:nil];
+}
+
+- (void)bureauModesChanged:(NSNotification *)notification {
+    if (![notification.object isEqual:_key]) return;
     [self bureauRefresh:NO];
     [self.tableView reloadData];
 }
@@ -6891,6 +6943,9 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         _streamConfig.nativeServerPin = app.host.nativeServerPin;
         _streamConfig.nativeClientCertificate = [[NSString alloc] initWithData:[CryptoManager readCertFromFile] encoding:NSUTF8StringEncoding];
         _streamConfig.nativeClientKey = [[NSString alloc] initWithData:[CryptoManager readKeyFromFile] encoding:NSUTF8StringEncoding];
+        NSString *screenKey = BureauHostKey(app.host);
+        _streamConfig.bureauScreenMode = BureauScreenModeId(BureauScreenChoice(screenKey));
+        _streamConfig.bureauScreenVersion = BureauScreenNextVersion(screenKey);
     }
 #endif
 
@@ -11609,6 +11664,10 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [BureauCanal shared].onMessage = ^(NSString *key, NSDictionary *message) {
         MainFrameViewController *owner = weakSelf;
         if (!owner) return;
+        if ([message[@"type"] isEqual:@"ecran.modes"]) {
+            if (BureauScreenRememberModes(key, message)) [owner bureauReloadList];
+            return;
+        }
         if (![message[@"type"] isEqual:@"pc.etat"]) return;
         NSDictionary *transport = message[@"diffusion"];
         unsigned short port = BureauNativePort(transport);

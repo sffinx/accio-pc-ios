@@ -97,7 +97,7 @@ static void scenario(int kind, int protocol) {
             }
             char request[4096] = {0};
             int n = SSL_read(tls, request, sizeof(request) - 1); CHECK(n > 0);
-            if (kind >= 6) {
+            if (kind >= 6 && kind <= 8) {
                 const char *expected = kind == 6 ? "MBSEQ1\n" : kind == 7 ? "MBQUIT1\n" : "MBDIAG1 2\n{}";
                 CHECK(strcmp(request, expected) == 0);
                 NSData *reply = [(kind == 6 ? @"MBSEQ 42\n" : @"OK\n") dataUsingEncoding:NSUTF8StringEncoding];
@@ -109,8 +109,9 @@ static void scenario(int kind, int protocol) {
             CHECK(strstr(request, "protocole_min") != NULL);
             NSString *hello = kind == 2 ? @"{\"type\":\"bonjour\",\"protocole\":1,\"capacites\":[\"inconnue\"]}\n" :
                 @"{\"type\":\"bonjour\",\"protocole\":1,\"capacites\":[\"etat\"]}\n";
+            if (kind == 9) hello = @"{\"type\":\"bonjour\",\"protocole\":1,\"capacites\":[\"etat\",\"ecran_modes\"]}\n";
             CHECK(BureauCanalWrite(tls, [hello dataUsingEncoding:NSUTF8StringEncoding]));
-            if (kind == 0) {
+            if (kind == 0 || kind == 9) {
                 [NSThread sleepForTimeInterval:0.15]; // Catalogue requested before the first state.
                 NSData *state = BureauCanalJSON(@{@"type":@"pc.etat", @"diffusion":@{
                     @"moteur":@"natif", @"protocole":@1, @"port":@48998, @"empreinte":nativePin}});
@@ -119,14 +120,32 @@ static void scenario(int kind, int protocol) {
             } else if (kind == 3) {
                 CHECK(BureauCanalWrite(tls, [NSMutableData dataWithLength:BureauCanalLimit]));
             }
-            while ((n = SSL_read(tls, request, sizeof(request) - 1)) > 0) {
+            NSMutableData *commands = [NSMutableData data];
+            BOOL closeCommand = NO;
+            while (!closeCommand && (n = SSL_read(tls, request, sizeof(request) - 1)) > 0) {
                 request[n] = 0;
                 if (strstr(request, "ecran.choix")) mutation = YES;
+                if (kind == 9) {
+                    [commands appendBytes:request length:(NSUInteger)n];
+                    const uint8_t *end;
+                    while ((end = memchr(commands.bytes, '\n', commands.length))) {
+                        NSUInteger length = (NSUInteger)(end - (const uint8_t *)commands.bytes);
+                        NSData *line = [commands subdataWithRange:NSMakeRange(0, length)];
+                        [commands replaceBytesInRange:NSMakeRange(0, length + 1) withBytes:NULL length:0];
+                        NSDictionary *command = [NSJSONSerialization JSONObjectWithData:line options:0 error:nil];
+                        CHECK([command[@"type"] isEqual:@"ecran.choix"]);
+                        if ([command[@"version"] isEqual:@3]) { closeCommand = YES; break; }
+                        if ([command[@"version"] isEqual:@2]) continue; // Deliberately unanswered.
+                        CHECK(BureauCanalWrite(tls, BureauCanalJSON(@{@"type":@"ecran.choix", @"id":@(-1)})));
+                        CHECK(BureauCanalWrite(tls, BureauCanalJSON(@{@"type":@"ecran.choix", @"id":command[@"id"],
+                            @"choix":command[@"mode"], @"mode":command[@"mode"], @"version":command[@"version"]})));
+                    }
+                }
             }
         }
         SSL_free(tls); SSL_CTX_free(ctx); close(fd);
     });
-    if (kind >= 4) {
+    if (kind >= 4 && kind <= 8) {
         if (kind < 6) {
             // The probe works after database reload and rejects a different identity.
             BOOL reachable = BureauCompanionReachable(@"127.0.0.1", port, der(kind == 5 ? @"client" : @"pc"));
@@ -152,7 +171,7 @@ static void scenario(int kind, int protocol) {
         if ([message[@"erreur"] isEqual:@"capacite_absente"]) refused = YES;
     };
     [channel watch:@{@"pc":@{@"addresses":@[[NSString stringWithFormat:@"local.%u", port + 3]], @"cert":der(kind == 1 ? @"client" : @"pc")}}];
-    if (kind == 0) {
+    if (kind == 0 || kind == 9) {
         CHECK([channel waitForState:@"pc" certificate:der(@"client") timeout:1] == nil);
         NSDictionary *state = [channel waitForState:@"pc" certificate:der(@"pc") timeout:3];
         CHECK([state[@"type"] isEqual:@"pc.etat"]);
@@ -161,8 +180,21 @@ static void scenario(int kind, int protocol) {
         CHECK(until(^BOOL{ return gotState; }, 5));
         CHECK([channel isLive:@"pc"]);
         CHECK(([[channel activeAddress:@"pc"] isEqual:[NSString stringWithFormat:@"local.%u", port + 3]]));
-        CHECK(([channel send:@{@"type":@"ecran.choix", @"mode":@"telquel", @"version":@1} to:@"pc"] > 0));
-        CHECK(until(^BOOL{ return refused; }, 2));
+        NSDictionary *command = @{@"type":@"ecran.choix", @"mode":@"eteint", @"version":@1};
+        CHECK([channel request:command to:@"pc" certificate:der(@"client") timeout:1] == nil);
+        NSDictionary *reply = [channel request:command to:@"pc" certificate:der(@"pc") timeout:1];
+        if (kind == 0) {
+            CHECK([reply[@"erreur"] isEqual:@"capacite_absente"]);
+            CHECK(until(^BOOL{ return refused; }, 2));
+        } else {
+            CHECK([reply[@"mode"] isEqual:@"eteint"] && [reply[@"version"] isEqual:@1]);
+            command = @{@"type":@"ecran.choix", @"mode":@"eteint", @"version":@2};
+            NSTimeInterval started = BureauCanalNow();
+            CHECK([channel request:command to:@"pc" certificate:der(@"pc") timeout:0.1] == nil);
+            CHECK(BureauCanalNow() - started < 1);
+            command = @{@"type":@"ecran.choix", @"mode":@"eteint", @"version":@3};
+            CHECK([channel request:command to:@"pc" certificate:der(@"pc") timeout:1] == nil);
+        }
     } else {
         CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
         CHECK(!gotState);
@@ -172,7 +204,7 @@ static void scenario(int kind, int protocol) {
     CHECK([channel activeAddress:@"pc"] == nil);
     CHECK([channel waitForState:@"pc" certificate:der(@"pc") timeout:1] == nil);
     CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
-    CHECK(accepted == (kind != 1)); CHECK(!mutation);
+    CHECK(accepted == (kind != 1)); CHECK(mutation == (kind == 9));
 }
 int main(int argc, const char **argv) {
     @autoreleasepool {
@@ -199,7 +231,7 @@ int main(int argc, const char **argv) {
             CHECK(BureauNativePin(@{@"empreinte":invalid}) == nil);
         }
         for (int protocol = 0; protocol < 3; protocol++) {
-            for (int kind = 0; kind < 9; kind++) scenario(kind, protocol);
+            for (int kind = 0; kind < 10; kind++) scenario(kind, protocol);
         }
         puts("Canal ACCIO1 : TLS 1.3 hybride ML-KEM, compatibilité TLS 1.2/1.3 classique, authentification et protocole validés.");
     }

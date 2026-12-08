@@ -44,4 +44,6 @@ BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *ce
 - (NSString *)activeAddress:(NSString *)key;
 // Background thread: wait for pc.etat from this exact pinned identity, never an old connection.
 - (NSDictionary *)waitForState:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout;
+// Background thread: one acknowledged command on this pinned connection; never replayed.
+- (NSDictionary *)request:(NSDictionary *)message to:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout;
 @end

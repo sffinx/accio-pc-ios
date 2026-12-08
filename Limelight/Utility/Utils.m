@@ -651,6 +651,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
 - (NSString *)activeAddress;
 - (NSDictionary *)waitForState:(NSTimeInterval)timeout;
 - (BOOL)enqueue:(NSDictionary *)message;
+- (NSDictionary *)request:(NSDictionary *)message timeout:(NSTimeInterval)timeout;
 @end
 
 @implementation BureauCanalWorker {
@@ -662,6 +663,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     NSTimeInterval _lastSeen;
     NSString *_connectedAddress;
     NSDictionary *_state;
+    NSMutableDictionary<NSNumber *, id> *_responses;
 }
 - (instancetype)initWithDefinition:(NSDictionary *)definition {
     if ((self = [super init])) {
@@ -672,6 +674,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
         _definition = [definition copy];
         _lock = [[NSCondition alloc] init];
         _pending = [NSMutableArray array];
+        _responses = [NSMutableDictionary dictionary];
         _fd = -1;
     }
     return self;
@@ -686,6 +689,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     _lastSeen = 0;
     _state = nil;
     [_pending removeAllObjects];
+    [_responses removeAllObjects];
     if (_fd >= 0) shutdown(_fd, SHUT_RDWR);
     [_lock broadcast];
     [_lock unlock];
@@ -727,6 +731,39 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     [_lock unlock];
     return state;
 }
+- (NSDictionary *)request:(NSDictionary *)message timeout:(NSTimeInterval)timeout {
+    if (!BureauCanalJSON(message) || ![message[@"id"] isKindOfClass:NSNumber.class]) return nil;
+    NSNumber *identifier = message[@"id"];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:MAX(0, timeout)];
+    [_lock lock];
+    if (_stopped || !_state || _lastSeen <= 0 || BureauCanalNow() - _lastSeen >= 12 ||
+        _pending.count >= 64 || _responses.count >= 16) { [_lock unlock]; return nil; }
+    _responses[identifier] = NSNull.null;
+    [_pending addObject:@{@"message":[message copy], @"until":@(BureauCanalNow() + MAX(0, timeout)), @"reply":@YES}];
+    (void)write(_wake[1], ".", 1);
+    while (!_stopped && _responses[identifier] == NSNull.null && deadline.timeIntervalSinceNow > 0) {
+        [_lock waitUntilDate:deadline];
+    }
+    id response = _responses[identifier];
+    [_responses removeObjectForKey:identifier];
+    NSIndexSet *unsent = [_pending indexesOfObjectsPassingTest:^BOOL(NSDictionary *entry, NSUInteger index, BOOL *stop) {
+        (void)index; (void)stop;
+        return [entry[@"message"][@"id"] isEqual:identifier];
+    }];
+    [_pending removeObjectsAtIndexes:unsent];
+    [_lock unlock];
+    return [response isKindOfClass:NSDictionary.class] ? response : nil;
+}
+- (void)deliver:(NSDictionary *)message {
+    id identifier = message[@"id"];
+    [_lock lock];
+    if ([identifier isKindOfClass:NSNumber.class] && _responses[identifier]) {
+        _responses[identifier] = message;
+        [_lock broadcast];
+    }
+    [_lock unlock];
+    self.receive(message);
+}
 - (BOOL)sendPending:(SSL *)tls capabilities:(NSArray *)capabilities {
     [_lock lock];
     NSArray *pending = [_pending copy];
@@ -735,16 +772,20 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     BOOL connected = YES;
     for (NSDictionary *entry in pending) {
         NSDictionary *message = entry[@"message"];
+        if ([entry[@"reply"] boolValue]) {
+            [_lock lock]; BOOL waiting = _responses[message[@"id"]] != nil; [_lock unlock];
+            if (!waiting) continue;
+        }
         NSString *error = nil;
         if (!connected) error = @"canal_ferme";
         if ([entry[@"until"] doubleValue] < BureauCanalNow()) error = @"delai_depasse";
         if ([message[@"type"] isEqual:@"ecran.choix"] && ![capabilities containsObject:@"ecran_modes"])
             error = @"capacite_absente";
         if (error) {
-            self.receive(@{@"type":@"erreur", @"id":message[@"id"] ?: @0, @"erreur":error});
+            [self deliver:@{@"type":@"erreur", @"id":message[@"id"] ?: @0, @"erreur":error}];
         } else if (!BureauCanalWrite(tls, BureauCanalJSON(message))) {
             // A partially sent mutation is never replayed on another connection.
-            self.receive(@{@"type":@"erreur", @"id":message[@"id"] ?: @0, @"erreur":@"canal_ferme"});
+            [self deliver:@{@"type":@"erreur", @"id":message[@"id"] ?: @0, @"erreur":@"canal_ferme"}];
             connected = NO;
         }
     }
@@ -821,7 +862,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
             if ([type isEqual:@"pc.etat"]) _state = message;
             [_lock broadcast];
             [_lock unlock];
-            if (![type isEqual:@"pong"]) self.receive(message);
+            if (![type isEqual:@"pong"]) [self deliver:message];
             partialSince = buffer.length ? seen : 0;
         }
         if (buffer.length >= BureauCanalLimit) return NO;
@@ -867,6 +908,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
                 BIO_free(certBio); BIO_free(keyBio);
                 [_lock lock];
                 _fd = -1; _lastSeen = 0; _connectedAddress = nil; _state = nil;
+                [_responses removeAllObjects];
                 [_lock broadcast];
                 close(fd);
                 [_lock unlock];
@@ -936,6 +978,18 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     @synchronized (self) {
         return _workers[key] == worker ? state : nil;
     }
+}
+- (NSDictionary *)request:(NSDictionary *)message to:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout {
+    if (!key.length || !certificate.length) return nil;
+    BureauCanalWorker *worker;
+    NSMutableDictionary *numbered = [message mutableCopy];
+    @synchronized (self) {
+        worker = _workers[key];
+        if (![worker.definition[@"cert"] isEqual:certificate]) return nil;
+        numbered[@"id"] = @(++_nextID);
+    }
+    NSDictionary *response = [worker request:numbered timeout:timeout];
+    @synchronized (self) { return _workers[key] == worker ? response : nil; }
 }
 - (NSInteger)send:(NSDictionary *)message to:(NSString *)key {
     @synchronized (self) {

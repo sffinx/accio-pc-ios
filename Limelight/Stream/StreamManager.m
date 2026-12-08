@@ -16,6 +16,8 @@
 #import "HttpResponse.h"
 #import "HttpRequest.h"
 #import "IdManager.h"
+#import "../Utility/BureauCanal.h"
+#import "../Utility/BureauDiag.h"
 
 #include <Limelight.h>
 #include <math.h>
@@ -61,6 +63,19 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
         [_callbacks launchFailed:@"Mets à jour le compagnon sur ce PC pour ouvrir une session."];
         return;
     }
+    NSDictionary *choice = [[BureauCanal shared] request:@{@"type":@"ecran.choix",
+        @"mode":_config.bureauScreenMode ?: @"eteint", @"version":_config.bureauScreenVersion ?: @0}
+        to:_config.nativeRelayKey certificate:_config.serverCert timeout:3];
+    if (self.cancelled) return;
+    if (![choice[@"type"] isEqual:@"ecran.choix"] || [choice[@"ignore"] isEqual:@YES] ||
+        ![choice[@"choix"] isEqual:_config.bureauScreenMode] || ![choice[@"mode"] isEqual:_config.bureauScreenMode] ||
+        ![choice[@"version"] isEqual:_config.bureauScreenVersion]) {
+        BureauDiagEvent(@"screen_refused", @{@"requested":_config.bureauScreenMode ?: @"", @"applied":choice[@"mode"] ?: @""});
+        [_callbacks launchFailed:choice ? @"Le mode d’écran choisi est indisponible. Vérifie « Écran du PC »."
+                                       : @"Le PC n’a pas confirmé le mode d’écran. Réessaie."];
+        return;
+    }
+    BureauDiagEvent(@"screen_confirmed", @{@"mode":_config.bureauScreenMode});
     [self startConnection];
 #else
     [CryptoManager generateKeyPairUsingSSL];
