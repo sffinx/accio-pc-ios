@@ -21,6 +21,7 @@
 @property (nonatomic) unsigned short port;          // HTTP port of the PC's streaming engine
 @property (nonatomic, copy) NSString *name;         // name of the PC (manual code only)
 @property (nonatomic) BOOL manual;                  // from the manual code
+@property (nonatomic) BOOL native;                  // explicit QR v2 or authenticated manual box
 // "ip:port" for the HTTP requests
 @property (nonatomic, readonly) NSString *addressPort;
 

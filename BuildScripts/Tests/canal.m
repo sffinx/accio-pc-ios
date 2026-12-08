@@ -69,6 +69,19 @@ static void scenario(int kind) {
         SSL *tls = SSL_new(ctx); CHECK(tls); CHECK(SSL_set_fd(tls, fd));
         accepted = SSL_accept(tls) == 1;
         if (accepted) {
+            NSData *hash = BureauCertificateHash(der(@"pc"));
+            const uint8_t *bytes = hash.bytes;
+            NSMutableString *expectedName = [NSMutableString stringWithString:@"accio."];
+            for (NSUInteger i = 0; i < hash.length; i++) {
+                if (i == 16) [expectedName appendString:@"."];
+                [expectedName appendFormat:@"%02x", bytes[i]];
+            }
+            const char *selected = SSL_get_servername(tls, TLSEXT_NAMETYPE_host_name);
+            CHECK(selected && strcmp(selected, expectedName.UTF8String) == 0);
+            if (kind >= 4) {
+                SSL_free(tls); SSL_CTX_free(ctx); close(fd);
+                return;
+            }
             char request[4096] = {0};
             int n = SSL_read(tls, request, sizeof(request) - 1); CHECK(n > 0);
             CHECK(strstr(request, "ACCIO1\n") == request);
@@ -91,6 +104,13 @@ static void scenario(int kind) {
         }
         SSL_free(tls); SSL_CTX_free(ctx); close(fd);
     });
+    if (kind >= 4) {
+        NSData *pin = BureauCertificateHash(der(kind == 5 ? @"client" : @"pc"));
+        NSData *certificate = BureauNativeCertificate(@"127.0.0.1", port, pin);
+        CHECK(kind == 4 ? [certificate isEqual:der(@"pc")] : certificate == nil);
+        CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+        return;
+    }
     __block BOOL gotState = NO, refused = NO;
     BureauCanal *channel = BureauCanal.shared;
     channel.onMessage = ^(NSString *key, NSDictionary *message) {
@@ -132,7 +152,7 @@ int main(int argc, const char **argv) {
                 [nativePin stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@" "]]) {
             CHECK(BureauNativePin(@{@"empreinte":invalid}) == nil);
         }
-        for (int kind = 0; kind < 4; kind++) scenario(kind);
+        for (int kind = 0; kind < 6; kind++) scenario(kind);
         puts("Canal ACCIO1 : TLS mutuel, épinglage, fragmentation, capacités, limite et arrêt validés.");
     }
 }

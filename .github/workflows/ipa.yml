@@ -81,6 +81,9 @@ jobs:
       - name: Catalogue natif (identité et canal authentifié)
         run: python3 BuildScripts/test-catalogue.py
 
+      - name: Association native (QR et code manuel)
+        run: python3 BuildScripts/test-association.py
+
       - name: Go (Tailscale intégré)
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:

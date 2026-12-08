@@ -51,6 +51,7 @@
 #import "../Utility/BureauAssociation.h"
 #import "../Utility/BureauCanal.h"
 #import "accio_code.h"
+#import "accio_punktfunk.h"
 #import <AVFoundation/AVFoundation.h>
 #include <arpa/inet.h>
 #import "HttpResponse.h"
@@ -5059,7 +5060,7 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     return [Utils addressAndPortToAddressPortString:self.address port:self.port];
 }
 
-// ACCIO:1:<token>:<fingerprint>:<code>:<address>[:<port>] (companion, src/association.rs):
+// ACCIO:<version>:<token>:<fingerprint>:<code>:<address>[:<port>] (v1 legacy, v2 native):
 // fingerprint = the first 128 bits of the SHA-256 of the engine certificate in base 32, address =
 // the IPv4 in 8 hexadecimal digits, port only when it is not 48989
 + (instancetype)associationFromQRCode:(NSString *)text newer:(BOOL *)newer {
@@ -5070,8 +5071,8 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     if (parts.count < 2 || ![parts[0] isEqualToString:@"ACCIO"]) {
         return nil;
     }
-    if (![parts[1] isEqualToString:@"1"]) {
-        if (newer != NULL && BureauAllCharacters(parts[1], @"0123456789") && parts[1].integerValue > 1) {
+    if (![parts[1] isEqualToString:@"1"] && ![parts[1] isEqualToString:@"2"]) {
+        if (newer != NULL && BureauAllCharacters(parts[1], @"0123456789") && parts[1].integerValue > 2) {
             *newer = YES;
         }
         return nil;
@@ -5106,18 +5107,22 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     association.pin = pin;
     association.address = [NSString stringWithFormat:@"%u.%u.%u.%u", (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF];
     association.port = (unsigned short)port;
+    association.native = [parts[1] isEqualToString:@"2"];
+    if (association.native && (port < 4 || port > 65526)) return nil;
     return association;
 }
 
 // What the PC's box holds after the manual code: {"jeton", "empreinte" (64 hexadecimal digits),
 // "code", "port", "nom"} (companion, docs/collage.md)
 + (instancetype)associationFromBox:(NSData *)box address:(NSString *)address {
-    NSDictionary *content = [NSJSONSerialization JSONObjectWithData:box options:0 error:nil];
+    NSDictionary *content = [NSJSONSerialization JSONObjectWithData:box options:0 error:NULL];
     if (![content isKindOfClass:[NSDictionary class]]) {
         return nil;
     }
     NSString *token = content[@"jeton"], *hex = content[@"empreinte"], *pin = content[@"code"], *name = content[@"nom"];
     NSNumber *port = content[@"port"];
+    id engine = content[@"moteur"];
+    if (engine && ![engine isEqual:@"natif"] && ![engine isEqual:@"historique"]) return nil;
     if (![token isKindOfClass:[NSString class]] || token.length != 16 || !BureauAllCharacters(token, BureauBase32Alphabet) ||
         ![hex isKindOfClass:[NSString class]] || hex.length != 64 || !BureauAllCharacters(hex.lowercaseString, @"0123456789abcdef") ||
         ![pin isKindOfClass:[NSString class]] || pin.length != 4 || !BureauAllCharacters(pin, @"0123456789") ||
@@ -5132,6 +5137,8 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     association.port = (unsigned short)port.integerValue;
     association.name = [name isKindOfClass:[NSString class]] ? name : nil;
     association.manual = YES;
+    association.native = [engine isEqual:@"natif"];
+    if (association.native && (port.integerValue < 4 || port.integerValue > 65526)) return nil;
     return association.fingerprint.length == 32 ? association : nil;
 }
 @end
@@ -6569,6 +6576,90 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 
 // QR code or manual code: the PC is added if needed, then paired with the token as device name;
 // the PC types the code itself, and its certificate must have the fingerprint
+// Finish only after the companion has authenticated this phone and announced the native transport.
+- (void)bureauFinishNativeAssociation:(TemporaryHost *)host generation:(NSUInteger)generation attempts:(NSUInteger)attempts {
+    if (_bureauAssociationGeneration != generation) return;
+    if ([[BureauCanal shared] activeAddress:host.uuid].length && host.nativeServerPin.length == 32 && host.nativePort) {
+        [[[DataManager alloc] init] updateHost:host];
+        [self pairSuccessful:host.serverCert];
+        return;
+    }
+    if (attempts == 0) {
+        [self bureauAssociationFailed:@"PC injoignable" message:@"Le compagnon ne répond pas." manual:_bureauAssociation.manual code:nil];
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [self bureauFinishNativeAssociation:host generation:generation attempts:attempts - 1];
+    });
+}
+
+- (void)bureauAssociateNative:(BureauAssociation *)association generation:(NSUInteger)generation {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        uint8_t observed[32], approved[32];
+        unsigned short port = association.port + 9;
+        PunktfunkStatus status = punktfunk_probe(association.address.UTF8String, port, 3000, observed);
+        BOOL pinned = status == PUNKTFUNK_STATUS_OK &&
+            (association.fingerprint.length == 16 || association.fingerprint.length == 32) &&
+            memcmp(observed, association.fingerprint.bytes, association.fingerprint.length) == 0;
+        __block BOOL current = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{ current = self->_bureauAssociationGeneration == generation; });
+        if (!current) return;
+        NSData *certificate = nil;
+        if (pinned) {
+            NSString *cert = [[NSString alloc] initWithData:[CryptoManager readCertFromFile] encoding:NSUTF8StringEncoding];
+            NSString *key = [[NSString alloc] initWithData:[CryptoManager readKeyFromFile] encoding:NSUTF8StringEncoding];
+            if (cert.length && key.length) {
+                status = punktfunk_request_access(association.address.UTF8String, port, cert.UTF8String, key.UTF8String,
+                    observed, association.token.UTF8String, approved, 15000);
+                if (status == PUNKTFUNK_STATUS_OK && memcmp(observed, approved, 32) == 0) {
+                    certificate = BureauNativeCertificate(association.address, association.port - 3,
+                        [NSData dataWithBytes:approved length:32]);
+                }
+            }
+        }
+        NSData *approvedPin = certificate.length ? [NSData dataWithBytes:approved length:32] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_bureauAssociationGeneration != generation) return;
+            if (!certificate.length) {
+                [self bureauAssociationFailed:(pinned ? @"Association impossible" : @"PC non reconnu")
+                    message:(pinned ? @"Relance l’association depuis le compagnon." : @"Le PC ne correspond pas au code scanné ou ne répond pas.")
+                    manual:association.manual code:nil];
+                return;
+            }
+            NSData *pin = approvedPin;
+            NSString *uuid = [@"accio-natif-" stringByAppendingString:[Utils bytesToHex:pin].lowercaseString];
+            TemporaryHost *host = nil;
+            @synchronized (hostList) {
+                for (TemporaryHost *candidate in hostList) {
+                    if ([candidate.uuid isEqual:uuid] || [candidate.nativeServerPin isEqual:pin] || [candidate.serverCert isEqual:certificate]) {
+                        host = candidate;
+                        break;
+                    }
+                }
+                if (!host) {
+                    host = [[TemporaryHost alloc] init];
+                    host.uuid = uuid;
+                    host.name = association.name.length ? association.name : @"PC";
+                    host.appList = [NSSet set];
+                    host.serverCert = certificate;
+                    [hostList addObject:host];
+                }
+                host.address = association.addressPort;
+                host.localAddress = association.addressPort;
+                host.pairState = PairStatePaired;
+                host.state = StateOffline;
+                [[NSUserDefaults standardUserDefaults] setObject:host.serverCert
+                    forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];
+            }
+            self->_selectedHost = host;
+            [[[DataManager alloc] init] updateHost:host];
+            [self updateHosts];
+            [self bureauWatchCompanions];
+            [self bureauFinishNativeAssociation:host generation:generation attempts:24];
+        });
+    });
+}
+
 - (void)bureauAssociate:(BureauAssociation *)association card:(BureauMessageCard *)shown {
     BureauMessageCard *card = shown ?: [self bureauAssociationCard];
     NSUInteger generation = _bureauAssociationGeneration;
@@ -6578,6 +6669,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         [[self activeViewController] presentViewController:card animated:YES completion:nil];
     }
     BureauDiagEvent(@"assoc", @{@"manual": @(association.manual)});
+    if (association.native) {
+        [self bureauAssociateNative:association generation:generation];
+        return;
+    }
     NSString *addressPort = association.addressPort;
     BOOL manual = association.manual;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -11423,6 +11518,8 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         }
     }
     [BureauCanal shared].onMessage = ^(NSString *key, NSDictionary *message) {
+        MainFrameViewController *owner = weakSelf;
+        if (!owner) return;
         if (![message[@"type"] isEqual:@"pc.etat"]) return;
         NSDictionary *transport = message[@"diffusion"];
         if (![transport isKindOfClass:NSDictionary.class] || ![transport[@"moteur"] isEqual:@"natif"]) return;
@@ -11437,6 +11534,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         @synchronized (hostList) {
             for (TemporaryHost *host in hostList) {
                 if ([host.uuid isEqual:key]) {
+                    NSString *name = message[@"nom"];
+                    if (owner->_bureauAssociation.native && owner->_selectedHost == host &&
+                        [name isKindOfClass:NSString.class] && name.length) host.name = name;
                     host.nativeServerPin = pin;
                     host.nativePort = port.unsignedShortValue;
                     // This is a transport hint tied to the existing TLS pin, never a new trust root.

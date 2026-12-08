@@ -461,6 +461,67 @@ static int BureauVerifyPeer(X509_STORE_CTX *store, void *context) {
     return ok;
 }
 
+// Select an identity without granting trust. Both handshakes still verify the pin.
+static int BureauSelectIdentity(SSL *tls, NSData *fingerprint) {
+    if (fingerprint.length != 32) return 0;
+    const unsigned char *bytes = fingerprint.bytes;
+    char name[72] = "accio.";
+    for (NSUInteger i = 0; i < 32; i++) {
+        if (i == 16) name[38] = '.';
+        snprintf(name + 6 + 2 * i + (i >= 16), 3, "%02x", bytes[i]);
+    }
+    return SSL_set_tlsext_host_name(tls, name);
+}
+
+static NSData *BureauCertificateHash(NSData *certificate) {
+    unsigned char hash[32];
+    unsigned int length = 0;
+    if (!certificate.length || EVP_Digest(certificate.bytes, certificate.length, hash, &length, EVP_sha256(), NULL) != 1 || length != 32) return nil;
+    return [NSData dataWithBytes:hash length:32];
+}
+
+static int BureauVerifyFingerprint(X509_STORE_CTX *store, void *context) {
+    NSData *expected = (__bridge NSData *)context;
+    unsigned char hash[32];
+    unsigned int length = 0;
+    X509 *peer = X509_STORE_CTX_get0_cert(store);
+    return peer && expected.length == 32 && X509_digest(peer, EVP_sha256(), hash, &length) == 1 &&
+        length == 32 && CRYPTO_memcmp(hash, expected.bytes, 32) == 0;
+}
+
+// Called only after QUIC approval. The complete certificate is accepted by the QR/manual pin.
+NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *fingerprint) {
+    if (fingerprint.length != 32) return nil;
+    NSData *cert = [CryptoManager readCertFromFile], *keyData = [CryptoManager readKeyFromFile];
+    if (!cert.length || !keyData.length) return nil;
+    int fd = BureauConnect(address, port, 3);
+    if (fd < 0) return nil;
+    BIO *certBio = BIO_new_mem_buf(cert.bytes, (int)cert.length);
+    BIO *keyBio = BIO_new_mem_buf(keyData.bytes, (int)keyData.length);
+    X509 *client = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *key = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *tls = NULL;
+    NSData *result = nil;
+    __attribute__((objc_precise_lifetime)) NSData *pin = fingerprint;
+    if (ctx && client && key && SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+        SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, key) && SSL_CTX_check_private_key(ctx)) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyFingerprint, (__bridge void *)pin);
+        tls = SSL_new(ctx);
+    }
+    if (tls && BureauSelectIdentity(tls, pin) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) {
+        X509 *peer = SSL_get1_peer_certificate(tls);
+        unsigned char *der = NULL;
+        int length = peer ? i2d_X509(peer, &der) : 0;
+        if (length > 0) result = [NSData dataWithBytes:der length:(NSUInteger)length];
+        OPENSSL_free(der); X509_free(peer);
+    }
+    SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(key);
+    BIO_free(certBio); BIO_free(keyBio); close(fd);
+    return result;
+}
+
 NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *serverCert, NSData *payload, BOOL textReply, double timeoutSeconds) {
     if (!serverCert.length || !payload.length || payload.length > 4 * 1024 * 1024 + 32) return nil;
     NSData *clientData = [CryptoManager readCertFromFile];
@@ -483,7 +544,7 @@ NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *ser
         SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
         tls = SSL_new(ctx);
     }
-    if (tls && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1 &&
+    if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1 &&
         SSL_write(tls, payload.bytes, (int)payload.length) == (int)payload.length) {
         char line[48];
         size_t used = 0;
@@ -767,7 +828,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
                     tls = SSL_new(ctx);
                 }
                 NSTimeInterval start = BureauCanalNow();
-                if (tls && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) {
+                if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) {
                     [_lock lock]; _connectedAddress = addressPort; [_lock unlock];
                     [self exchange:tls socket:fd];
                 }

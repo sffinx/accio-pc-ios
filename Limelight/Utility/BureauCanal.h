@@ -15,6 +15,8 @@
 
 // Parses the native fingerprint from authenticated pc.etat only. Parsing grants no trust.
 NSData *BureauNativePin(NSDictionary *transport);
+// Retrieves the full TLS certificate after native pairing, verifying the complete SHA-256 pin.
+NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *fingerprint);
 
 @interface BureauCanal : NSObject
 + (instancetype)shared;
