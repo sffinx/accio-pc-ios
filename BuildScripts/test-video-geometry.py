@@ -25,6 +25,6 @@ with tempfile.TemporaryDirectory(prefix="accio-video-geometry-") as temporary:
     executable = work / "test-video-geometry"
     subprocess.run(["clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
                     "-framework", "Foundation", "-framework", "CoreMedia", "-framework", "QuartzCore",
-                    "-framework", "AVFoundation", "-I", str(work),
+                    "-framework", "AVFoundation", "-framework", "CoreGraphics", "-I", str(work),
                     str(root / "BuildScripts/Tests/video-geometry.m"), "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True, timeout=15)
