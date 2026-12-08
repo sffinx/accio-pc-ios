@@ -14,6 +14,7 @@
 #import "DataManager.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauCanal.h"
+#import "../Stream/TailscaleBridge.h"
 #include <ifaddrs.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -83,6 +84,40 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     }
 }
 
+// This metadata never replaces a trust root. A certificate change invalidates it.
++ (void)bureauLearnNativeRouteForHost:(TemporaryHost *)host state:(NSDictionary *)state {
+#if !TARGET_OS_TV
+    unsigned short port = BureauNativePort(state[@"diffusion"]);
+    if (!host.uuid.length || !host.serverCert.length || host.pairState != PairStatePaired || port <= 12) return;
+    NSDictionary *access = state[@"acces"];
+    if (![access isKindOfClass:NSDictionary.class] || ![access[@"adresse"] isKindOfClass:NSString.class]) return;
+    NSString *ip = access[@"adresse"];
+    NSString *key = [@"AccioNativeRoute." stringByAppendingString:host.uuid];
+    if (!ip.length) {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+        return;
+    }
+    struct in_addr parsed;
+    if (inet_pton(AF_INET, ip.UTF8String, &parsed) != 1 ||
+        (ntohl(parsed.s_addr) & 0xffc00000) != 0x64400000) return;
+    NSDictionary *route = @{@"cert":host.serverCert, @"ip":ip, @"base":@(port-9)};
+    if (![route isEqual:[NSUserDefaults.standardUserDefaults dictionaryForKey:key]]) {
+        [NSUserDefaults.standardUserDefaults setObject:route forKey:key];
+    }
+#endif
+}
+
++ (NSDictionary *)bureauNativeRouteForHost:(TemporaryHost *)host {
+    NSDictionary *route = host.uuid.length ? [NSUserDefaults.standardUserDefaults
+        dictionaryForKey:[@"AccioNativeRoute." stringByAppendingString:host.uuid]] : nil;
+    NSNumber *base = route[@"base"];
+    if (![base isKindOfClass:NSNumber.class] || base.doubleValue != base.unsignedShortValue ||
+        base.unsignedShortValue < 4 || base.unsignedShortValue > 65526 ||
+        ![route[@"ip"] isKindOfClass:NSString.class]) return nil;
+    return host.pairState == PairStatePaired && host.serverCert.length &&
+        [route[@"cert"] isEqual:host.serverCert] ? route : nil;
+}
+
 // The addresses of a PC, in the order to try them (also used for closing a session and for the
 // diagnostic, so they reach the PC the same way)
 + (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host {
@@ -91,8 +126,21 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     }
     NSMutableArray *array = [[NSMutableArray alloc] initWithCapacity:3];
     BOOL native = [host usesNativeTransport];
+    NSDictionary *nativeRoute = native ? [self bureauNativeRouteForHost:host] : nil;
     unsigned short nativeBase = host.nativePort > 12 ? host.nativePort - 9 :
-        [Utils addressPortStringToPort:host.localAddress ?: host.address];
+        (nativeRoute ? [nativeRoute[@"base"] unsignedShortValue] :
+            [Utils addressPortStringToPort:host.localAddress ?: host.address]);
+    NSString *nativeRelay = nil;
+    BOOL relayUp = BureauRelayUp;
+#if !TARGET_OS_TV
+    if (nativeRoute && [nativeRoute[@"ip"] isKindOfClass:NSString.class]) {
+        int base = MBTailscaleNativeRoute(host.uuid.UTF8String, [nativeRoute[@"ip"] UTF8String], nativeBase);
+        if (base > 0) nativeRelay = [Utils addressAndPortToAddressPortString:@"127.0.0.1" port:base];
+        relayUp = MBTailscaleNativeReady(host.uuid.UTF8String) == 1;
+    } else if (host.uuid.length) {
+        MBTailscaleNativeForget(host.uuid.UTF8String);
+    }
+#endif
 
     if (host.localAddress != nil) {
         [array addObject:host.localAddress];
@@ -111,10 +159,10 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     if (native) {
         NSIndexSet *wrongRelays = [array indexesOfObjectsPassingTest:^BOOL(NSString *a, NSUInteger i, BOOL *stop) {
             (void)i; (void)stop;
-            return [a hasPrefix:@"127.0.0.1:"] &&
-                ([Utils addressPortStringToPort:a] != nativeBase || (nativeBase != 47989 && nativeBase != 48989));
+            return [a hasPrefix:@"127.0.0.1:"];
         }];
         [array removeObjectsAtIndexes:wrongRelays];
+        if (nativeRelay) [array addObject:nativeRelay];
     }
     
     // Preserve the first occurrence of each address.
@@ -156,7 +204,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         [([a hasPrefix:@"127.0.0.1:"] ? relay : rest) addObject:a];
     }
     NSMutableArray *ordered = [NSMutableArray array];
-    if (BureauRelayUp) {
+    if (relayUp) {
         [ordered addObjectsFromArray:relay];
         [ordered addObjectsFromArray:home];
     } else {

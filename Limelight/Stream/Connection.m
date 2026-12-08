@@ -10,6 +10,7 @@
 #import "StreamInput.h"
 #import "Utils.h"
 #import "../Utility/BureauDiag.h"
+#import "TailscaleBridge.h"
 
 #import <VideoToolbox/VideoToolbox.h>
 
@@ -759,6 +760,14 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     options.struct_size = sizeof(options);
     options.host = host.UTF8String;
     options.port = config.nativePort;
+    if ([host isEqual:@"127.0.0.1"]) {
+        options.port = MBTailscaleNativeMediaPort(config.nativeRelayKey.UTF8String,
+            [Utils addressPortStringToPort:config.host], config.nativePort);
+        if (!options.port) {
+            [_callbacks connectionTerminated:PUNKTFUNK_STATUS_INVALID_ARG];
+            return;
+        }
+    }
     options.pin_sha256 = config.nativeServerPin.bytes;
     options.client_cert_pem = config.nativeClientCertificate.UTF8String;
     options.client_key_pem = config.nativeClientKey.UTF8String;

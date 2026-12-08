@@ -38,3 +38,11 @@ void MBTailscaleSearch(void);
 // pause; "probe" holds the real state), then on=0 stops it again. Returns 1 when a probe started.
 // Blocks up to 10 s; call it off the main thread.
 int MBTailscaleProbe(int on);
+
+// Paired native PCs use distinct local bases, even when their remote ports match.
+// Metadata must come from the pinned Accio channel. No GameStream ports are opened.
+int MBTailscaleNativeRoute(const char *key, const char *ip, int remoteBase);
+int MBTailscaleNativeReady(const char *key);
+int MBTailscaleNativeMediaPort(const char *key, int localBase, int remotePort);
+void MBTailscaleNativeRetain(const char *keysJSON);
+void MBTailscaleNativeForget(const char *key);

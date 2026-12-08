@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 #include <assert.h>
+#include <arpa/inet.h>
+#include <string.h>
 
 // Only the surrounding platform and transport are substituted. The catalogue,
 // identity binding and response construction below come from production sources.
@@ -83,7 +85,15 @@ static NSUInteger historicalRequests;
 - (BOOL)discoverNativeHost;
 + (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
 + (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host;
++ (void)bureauLearnNativeRouteForHost:(TemporaryHost *)host state:(NSDictionary *)state;
 @end
+static BOOL nativeRelayReady;
+static int MBTailscaleNativeRoute(const char *key, const char *ip, int base) {
+    assert(key && *key && strcmp(ip, "100.64.0.10") == 0 && base == 52989);
+    return 55003;
+}
+static int MBTailscaleNativeReady(const char *key) { assert(key && *key); return nativeRelayReady; }
+static void MBTailscaleNativeForget(const char *key) { assert(key && *key); }
 static BOOL BureauRelayUp;
 static BOOL onLAN = YES;
 static BOOL BureauOnPhoneLAN(NSString *ip) { (void)ip; return onLAN; }
@@ -182,25 +192,46 @@ int main(void) {
             liveAddress = @"203.0.113.10:52989"; // A stale route cannot introduce a new candidate.
             assert(![[DiscoveryWorker bureauControlAddressesForHost:host] containsObject:liveAddress]);
             host.address = @"127.0.0.1:48989";
-            host.localAddress = @"192.0.2.10:48989";
+            host.localAddress = @"192.0.2.10:52989";
             host.externalAddress = nil;
             liveAddress = nil;
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.address]);
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
+            NSMutableDictionary *nativeTransport = [transport mutableCopy];
+            nativeTransport[@"port"] = @52998;
+            NSDictionary *routedState = @{@"diffusion":nativeTransport, @"acces":@{@"adresse":@"100.64.0.10"}};
+            [DiscoveryWorker bureauLearnNativeRouteForHost:host state:routedState];
+            nativeRelayReady = YES;
+            NSString *nativeRelay = @"127.0.0.1:55003";
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
             BureauRelayUp = NO;
+            // Readiness belongs to this PC, not the historical globally selected PC.
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            nativeRelayReady = NO;
             assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
             onLAN = NO;
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.address]);
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            for (id invalidIP in @[@YES, @"192.168.1.1", @"100.128.0.1", @"100.64.0.1:123"]) {
+                [DiscoveryWorker bureauLearnNativeRouteForHost:host state:
+                    @{@"diffusion":nativeTransport, @"acces":@{@"adresse":invalidIP}}];
+                assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            }
+            [DiscoveryWorker bureauLearnNativeRouteForHost:host state:
+                @{@"diffusion":nativeTransport, @"acces":@{@"adresse":@""}}];
+            assert(![[DiscoveryWorker bureauAddressesForHost:host] containsObject:nativeRelay]);
+            [DiscoveryWorker bureauLearnNativeRouteForHost:host state:routedState];
             assert([DiscoveryWorker bureauAddressesForHost:nil].count == 0);
             assert([DiscoveryWorker bureauControlAddressesForHost:nil].count == 0);
             assert([DiscoveryWorker bureauControlAddressesForHost:[TemporaryHost new]].count == 0);
             host.serverCert = [@"different-identity" dataUsingEncoding:NSUTF8StringEncoding];
             assert(![host usesNativeTransport]);
+            assert(![[DiscoveryWorker bureauAddressesForHost:host] containsObject:nativeRelay]);
             assert(![discovery discoverNativeHost]);
             assert([[ConnectionHelper getAppListForHost:host] isStatusOk]);
             assert(historicalRequests == 1);
             puts("Catalogue natif : identité, canal, cache et transport historique vérifiés.");
         } @finally {
             [defaults removeObjectForKey:key];
+            [defaults removeObjectForKey:[@"AccioNativeRoute." stringByAppendingString:host.uuid]];
             [defaults removeObjectForKey:@"MoonlightBureauLanIPs"];
         }
     }

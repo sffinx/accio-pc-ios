@@ -11,6 +11,7 @@
 #import "HttpManager.h"
 #import "PairManager.h"
 #import "DiscoveryManager.h"
+#import "DiscoveryWorker.h"
 #import "TemporaryApp.h"
 #import "../Utility/BureauCanal.h"
 
@@ -37,6 +38,7 @@
         host.nativeServerPin = pin;
         host.nativePort = port;
         host.activeAddress = address;
+        [DiscoveryWorker bureauLearnNativeRouteForHost:host state:state];
         TemporaryApp *desktop = nil;
         for (TemporaryApp *app in host.appList) {
             if ([app.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame ||

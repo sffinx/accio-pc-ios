@@ -187,6 +187,7 @@ func MBTailscaleLogout() {
 		os.Remove(filepath.Join(dir, "pause"))
 	}
 	addLog("déconnecté de Tailscale")
+	nativeRoutes.SetPeers(nil)
 }
 
 // MBTailscaleSearch looks for the PC again at once ("Chercher à nouveau"), instead of at the next
@@ -217,6 +218,7 @@ func MBTailscaleSuspend() {
 		os.WriteFile(filepath.Join(dir, "pause"), []byte("1"), 0o600)
 	}
 	addLog("accès partout suspendu")
+	nativeRoutes.SetPeers(nil)
 	if s != nil {
 		go setWantRunning(s, false)
 	}
@@ -272,6 +274,7 @@ func MBTailscaleProbe(on C.int) C.int {
 	}
 	mu.Unlock()
 	if stillPaused && s != nil {
+		nativeRoutes.SetPeers(nil)
 		setWantRunning(s, false)
 		addLog("diagnostic terminé : accès partout de nouveau en pause")
 	}
@@ -554,6 +557,7 @@ func run(dir string, hostname string, _ int, _ int) {
 		findNow = false
 		isPaused := paused && !probing
 		mu.Unlock()
+		updateNativePeers(st)
 
 		if st.BackendState == "Running" && !isPaused {
 			if current == "" && cached != "" {
@@ -720,7 +724,8 @@ func findTarget(s *tsnet.Server, st *ipnstate.Status) (string, string) {
 	for _, c := range append(first, rest...) {
 		// Native hosts expose no GameStream HTTP endpoint. Mutual TLS and the pinned
 		// certificate are checked by the app after this reachability probe.
-		for _, port := range []int{48986, 47986, 48989, 47989} {
+		ports := append(nativeRoutes.ControlPorts(c.ip), 48986, 47986, 48989, 47989)
+		for _, port := range ports {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			conn, err := s.Dial(ctx, "tcp", net.JoinHostPort(c.ip, strconv.Itoa(port)))
 			cancel()

@@ -6887,6 +6887,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 #if !TARGET_OS_TV
     if (app.host.nativePort) {
         _streamConfig.nativePort = app.host.nativePort;
+        _streamConfig.nativeRelayKey = app.host.uuid;
         _streamConfig.nativeServerPin = app.host.nativeServerPin;
         _streamConfig.nativeClientCertificate = [[NSString alloc] initWithData:[CryptoManager readCertFromFile] encoding:NSUTF8StringEncoding];
         _streamConfig.nativeClientKey = [[NSString alloc] initWithData:[CryptoManager readKeyFromFile] encoding:NSUTF8StringEncoding];
@@ -7656,12 +7657,8 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
             }
             NSString *port = nil;
             if ([host usesNativeTransport]) {
-                unsigned short base = host.nativePort > 12 ? host.nativePort - 9 :
-                    [Utils addressPortStringToPort:host.localAddress ?: host.address];
-                // The embedded relay currently listens on these two profiles only.
-                // A custom native port must keep its actual address.
-                if (base != 47989 && base != 48989) continue;
-                port = [NSString stringWithFormat:@"%u", base];
+                // Native routes are per-PC and ephemeral, never persisted as host.address.
+                continue;
             }
             for (NSString *a in @[host.activeAddress ?: @"", host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @""]) {
                 if (port != nil) break;
@@ -11615,6 +11612,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
                         [name isKindOfClass:NSString.class] && name.length) host.name = name;
                     host.nativeServerPin = pin;
                     host.nativePort = port;
+                    [DiscoveryWorker bureauLearnNativeRouteForHost:host state:message];
                     // This is a transport hint tied to the existing TLS pin, never a new trust root.
                     [[NSUserDefaults standardUserDefaults] setObject:host.serverCert
                         forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];
@@ -11641,6 +11639,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         [weakSelf updateHostShortcuts];
     };
     [[BureauCanal shared] watch:pcs];
+    NSData *keys = [NSJSONSerialization dataWithJSONObject:pcs.allKeys options:0 error:nil];
+    NSString *keysJSON = [[NSString alloc] initWithData:keys encoding:NSUTF8StringEncoding];
+    if (keysJSON) MBTailscaleNativeRetain(keysJSON.UTF8String);
 }
 #endif
 

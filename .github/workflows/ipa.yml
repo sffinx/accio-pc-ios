@@ -93,6 +93,10 @@ jobs:
           go-version: '1.27.4'
           cache: false
 
+      - name: Relais natif (routage, pause et concurrence)
+        working-directory: libs/tsbridge/src
+        run: go test -mod=readonly -race -tags ts_omit_logtail ./...
+
       - name: Build Tailscale bridge (libtsbridge.a, iOS arm64)
         # Tailscale (tsnet) compiled into the app: no Tailscale app, no iOS VPN.
         # ts_omit_logtail: no log upload to Tailscale's servers (tsnet ignores TS_NO_LOGS_NO_SUPPORT);

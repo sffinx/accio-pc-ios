@@ -36,6 +36,7 @@
 
 // Set together only after the authenticated companion selected the native transport.
 @property unsigned short nativePort;
+@property(copy) NSString *nativeRelayKey;
 @property NSData *nativeServerPin;
 @property NSString *nativeClientCertificate;
 @property NSString *nativeClientKey;

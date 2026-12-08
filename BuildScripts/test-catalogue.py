@@ -11,7 +11,7 @@ helper = helper[helper.index("@implementation ConnectionHelper"):]
 response = (root / "Limelight/Network/AppListResponse.m").read_text(encoding="utf-8")
 initializer = response[response.index("- (instancetype)initWithAppList:"):response.index("static const char* TAG_APP =")]
 discovery = (root / "Limelight/Network/DiscoveryWorker.m").read_text(encoding="utf-8")
-addresses = discovery[discovery.index('+ (NSArray<NSString *> *)bureauAddressesForHost:'):discovery.index('- (NSArray*) getHostAddressList')]
+addresses = discovery[discovery.index('+ (void)bureauLearnNativeRouteForHost:'):discovery.index('- (NSArray*) getHostAddressList')]
 discovery = discovery[discovery.index("- (BOOL)discoverNativeHost {"):discovery.index("- (ServerInfoResponse*) requestInfoAtAddress:")]
 utils = (root / "Limelight/Utility/Utils.m").read_text(encoding="utf-8")
 transport = utils[utils.index("NSData *BureauNativePin("):utils.index("static NSTimeInterval BureauCanalNow(")]
