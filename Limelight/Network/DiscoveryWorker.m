@@ -169,6 +169,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 
 + (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host {
     NSMutableArray *ordered = [[self bureauAddressesForHost:host] mutableCopy];
+    if (!host.uuid.length) return ordered;
     // Prefer the route that has already authenticated this PC, while it is live
     // and still belongs to the current network's candidates. Keep the discovery
     // definition stable so this preference never restarts its own live channel.

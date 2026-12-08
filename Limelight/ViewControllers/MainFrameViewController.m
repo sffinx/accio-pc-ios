@@ -8304,8 +8304,11 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     if (!address.length) return nil;
     unsigned short base = [Utils addressPortStringToPort:address];
     if (base <= 3) return nil;
+    NSTimeInterval started = [NSProcessInfo processInfo].systemUptime;
     NSString *reply = BureauHelperRequest([Utils addressPortStringToAddress:address],
         base - 3, host.serverCert, [@"MBQUIT1\n" dataUsingEncoding:NSUTF8StringEncoding], 8);
+    BureauDiagEvent(@"quit_native", @{@"ms": @(round(([NSProcessInfo processInfo].systemUptime - started) * 1000)),
+        @"port": @(base), @"answered": @(reply != nil), @"closed": @([reply isEqual:@"OK"])});
     if ([reply isEqual:@"HISTORIQUE"]) {
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:
             [@"AccioNativeIdentity." stringByAppendingString:host.uuid ?: @""]];

@@ -43,7 +43,7 @@ static NSString *liveAddress;
 @end
 @implementation BureauCanal
 + (instancetype)shared { static BureauCanal *channel; if (!channel) channel = [self new]; return channel; }
-- (NSString *)activeAddress:(NSString *)key { (void)key; return liveAddress; }
+- (NSString *)activeAddress:(NSString *)key { assert(key.length); return liveAddress; }
 @end
 static NSUInteger historicalRequests;
 @interface HttpManager : NSObject
@@ -160,6 +160,8 @@ int main(void) {
             onLAN = NO;
             assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.address]);
             assert([DiscoveryWorker bureauAddressesForHost:nil].count == 0);
+            assert([DiscoveryWorker bureauControlAddressesForHost:nil].count == 0);
+            assert([DiscoveryWorker bureauControlAddressesForHost:[TemporaryHost new]].count == 0);
             host.serverCert = [@"different-identity" dataUsingEncoding:NSUTF8StringEncoding];
             assert(![host usesNativeTransport]);
             assert(![discovery discoverNativeHost]);
