@@ -111,6 +111,7 @@ static void scenario(int kind, int protocol) {
                 @"{\"type\":\"bonjour\",\"protocole\":1,\"capacites\":[\"etat\"]}\n";
             CHECK(BureauCanalWrite(tls, [hello dataUsingEncoding:NSUTF8StringEncoding]));
             if (kind == 0) {
+                [NSThread sleepForTimeInterval:0.15]; // Catalogue requested before the first state.
                 NSData *state = BureauCanalJSON(@{@"type":@"pc.etat", @"diffusion":@{
                     @"moteur":@"natif", @"protocole":@1, @"port":@48998, @"empreinte":nativePin}});
                 CHECK(BureauCanalWrite(tls, [state subdataWithRange:NSMakeRange(0, 7)]));
@@ -152,6 +153,11 @@ static void scenario(int kind, int protocol) {
     };
     [channel watch:@{@"pc":@{@"addresses":@[[NSString stringWithFormat:@"local.%u", port + 3]], @"cert":der(kind == 1 ? @"client" : @"pc")}}];
     if (kind == 0) {
+        CHECK([channel waitForState:@"pc" certificate:der(@"client") timeout:1] == nil);
+        NSDictionary *state = [channel waitForState:@"pc" certificate:der(@"pc") timeout:3];
+        CHECK([state[@"type"] isEqual:@"pc.etat"]);
+        CHECK(BureauNativePort(state[@"diffusion"]) == 48998);
+        CHECK(!gotState); // Readiness must not depend on the main-queue UI callback.
         CHECK(until(^BOOL{ return gotState; }, 5));
         CHECK([channel isLive:@"pc"]);
         CHECK(([[channel activeAddress:@"pc"] isEqual:[NSString stringWithFormat:@"local.%u", port + 3]]));
@@ -164,12 +170,24 @@ static void scenario(int kind, int protocol) {
     [channel stopAll];
     CHECK(![channel isLive:@"pc"]);
     CHECK([channel activeAddress:@"pc"] == nil);
+    CHECK([channel waitForState:@"pc" certificate:der(@"pc") timeout:1] == nil);
     CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
     CHECK(accepted == (kind != 1)); CHECK(!mutation);
 }
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc == 2); fixture = [NSString stringWithUTF8String:argv[1]];
+        BureauCanalWorker *silent = [[BureauCanalWorker alloc] initWithDefinition:@{}];
+        NSTimeInterval started = BureauCanalNow();
+        CHECK([silent waitForState:0.05] == nil);
+        CHECK(BureauCanalNow() - started < 1);
+        dispatch_group_t waiting = dispatch_group_create();
+        dispatch_group_async(waiting, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            CHECK([silent waitForState:5] == nil);
+        });
+        [NSThread sleepForTimeInterval:0.05];
+        [silent stop];
+        CHECK(dispatch_group_wait(waiting, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0);
         NSData *pin = BureauNativePin(@{@"empreinte":nativePin});
         CHECK(pin.length == 32);
         for (NSUInteger i = 0; i < 32; i++) CHECK(((const uint8_t *)pin.bytes)[i] == (i % 16) * 17);

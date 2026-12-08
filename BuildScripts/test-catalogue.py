@@ -13,13 +13,15 @@ initializer = response[response.index("- (instancetype)initWithAppList:"):respon
 discovery = (root / "Limelight/Network/DiscoveryWorker.m").read_text(encoding="utf-8")
 addresses = discovery[discovery.index('+ (NSArray<NSString *> *)bureauAddressesForHost:'):discovery.index('- (NSArray*) getHostAddressList')]
 discovery = discovery[discovery.index("- (BOOL)discoverNativeHost {"):discovery.index("- (ServerInfoResponse*) requestInfoAtAddress:")]
+utils = (root / "Limelight/Utility/Utils.m").read_text(encoding="utf-8")
+transport = utils[utils.index("NSData *BureauNativePin("):utils.index("static NSTimeInterval BureauCanalNow(")]
 with tempfile.TemporaryDirectory(prefix="accio-catalogue-") as temporary:
     work = Path(temporary)
     (work / "catalogue-under-test.inc").write_text(
         "@implementation TemporaryHost\n" + hint + "@end\n"
         "@implementation AppListResponse { NSMutableSet *_appList; }\n" + initializer +
         "- (NSSet *)getAppList { return _appList; }\n"
-        "- (BOOL)isStatusOk { return self.statusCode == 200; }\n@end\n" + helper +
+        "- (BOOL)isStatusOk { return self.statusCode == 200; }\n@end\n" + transport + helper +
         "\n@implementation DiscoveryWorker\n" + addresses + discovery + "@end\n",
         encoding="utf-8")
     executable = work / "test-catalogue"

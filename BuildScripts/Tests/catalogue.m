@@ -37,13 +37,20 @@ enum { StateOffline, StateOnline };
 - (BOOL)isStatusOk;
 @end
 static NSString *liveAddress;
+static NSData *liveCertificate;
+static NSDictionary *liveState;
 @interface BureauCanal : NSObject
 + (instancetype)shared;
 - (NSString *)activeAddress:(NSString *)key;
+- (NSDictionary *)waitForState:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout;
 @end
 @implementation BureauCanal
 + (instancetype)shared { static BureauCanal *channel; if (!channel) channel = [self new]; return channel; }
 - (NSString *)activeAddress:(NSString *)key { assert(key.length); return liveAddress; }
+- (NSDictionary *)waitForState:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout {
+    assert(key.length && timeout > 0);
+    return liveAddress.length && [certificate isEqual:liveCertificate] ? liveState : nil;
+}
 @end
 static NSUInteger historicalRequests;
 @interface HttpManager : NSObject
@@ -111,6 +118,10 @@ int main(void) {
             assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
             assert(historicalRequests == 0);
             liveAddress = @"127.0.0.1:48989";
+            liveCertificate = host.serverCert;
+            NSDictionary *transport = @{@"moteur":@"natif", @"protocole":@1, @"port":@48998,
+                @"empreinte":@"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"};
+            liveState = @{@"type":@"pc.etat", @"diffusion":transport};
             AppListResponse *fresh = [ConnectionHelper getAppListForHost:host];
             assert(fresh.isStatusOk && fresh.getAppList.count == 1);
             TemporaryApp *desktop = fresh.getAppList.anyObject;
@@ -122,11 +133,31 @@ int main(void) {
             host.pairState = PairStateUnpaired;
             assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
             host.pairState = PairStatePaired;
-            host.nativeServerPin = [NSData data];
+            // A reloaded host has no native metadata until the new channel authenticates.
+            host.nativeServerPin = nil;
+            host.nativePort = 0;
+            assert([[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert(host.nativeServerPin.length == 32 && host.nativePort == 48998);
+            assert([host.activeAddress isEqual:liveAddress]);
+            for (NSDictionary *invalid in @[@{}, @{@"port":@0}, @{@"port":@YES},
+                    @{@"port":@65536}, @{@"port":@1.5}, @{@"protocole":@YES},
+                    @{@"protocole":@2}, @{@"moteur":@"autre"}, @{@"empreinte":@""}]) {
+                NSMutableDictionary *bad = [transport mutableCopy];
+                if (invalid.count) [bad addEntriesFromDictionary:invalid];
+                else [bad removeAllObjects];
+                liveState = @{@"type":@"pc.etat", @"diffusion":bad};
+                assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            }
+            liveState = nil;
             assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            liveState = @{@"type":@"pc.etat", @"diffusion":transport};
+            liveCertificate = [NSData data];
+            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            liveCertificate = host.serverCert;
             assert(historicalRequests == 0);
             DiscoveryWorker *discovery = [DiscoveryWorker new];
             discovery.host = host;
+            host.nativeServerPin = nil;
             assert([discovery discoverNativeHost] && host.state == StateOffline);
             host.nativeServerPin = [NSMutableData dataWithLength:32];
             assert([discovery discoverNativeHost] && host.state == StateOnline);

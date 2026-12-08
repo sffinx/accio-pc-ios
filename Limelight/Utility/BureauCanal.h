@@ -15,6 +15,7 @@
 
 // Parses the native fingerprint from authenticated pc.etat only. Parsing grants no trust.
 NSData *BureauNativePin(NSDictionary *transport);
+unsigned short BureauNativePort(NSDictionary *transport);
 // Retrieves the full TLS certificate after native pairing, verifying the complete SHA-256 pin.
 NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *fingerprint);
 // Mutual TLS reachability using only the persisted certificate, including after app restart.
@@ -41,4 +42,6 @@ BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *ce
 - (BOOL)isLive:(NSString *)key;
 // Address that completed mutual TLS and negotiation; nil once the channel is stale or closed.
 - (NSString *)activeAddress:(NSString *)key;
+// Background thread: wait for pc.etat from this exact pinned identity, never an old connection.
+- (NSDictionary *)waitForState:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout;
 @end

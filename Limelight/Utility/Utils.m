@@ -608,6 +608,16 @@ NSData *BureauNativePin(NSDictionary *transport) {
     return [NSData dataWithBytes:bytes length:sizeof(bytes)];
 }
 
+unsigned short BureauNativePort(NSDictionary *transport) {
+    if (![transport isKindOfClass:NSDictionary.class] || ![transport[@"moteur"] isEqual:@"natif"]) return 0;
+    NSNumber *version = transport[@"protocole"], *port = transport[@"port"];
+    if (![version isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)version) == CFBooleanGetTypeID() ||
+        ![version isEqual:@1]) return 0;
+    if (![port isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)port) == CFBooleanGetTypeID() ||
+        port.doubleValue != port.unsignedShortValue) return 0;
+    return port.unsignedShortValue;
+}
+
 static NSTimeInterval BureauCanalNow(void) { return NSProcessInfo.processInfo.systemUptime; }
 static const NSUInteger BureauCanalLimit = 64 * 1024;
 
@@ -639,6 +649,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
 - (void)stop;
 - (BOOL)isLive;
 - (NSString *)activeAddress;
+- (NSDictionary *)waitForState:(NSTimeInterval)timeout;
 - (BOOL)enqueue:(NSDictionary *)message;
 @end
 
@@ -650,6 +661,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     int _wake[2];
     NSTimeInterval _lastSeen;
     NSString *_connectedAddress;
+    NSDictionary *_state;
 }
 - (instancetype)initWithDefinition:(NSDictionary *)definition {
     if ((self = [super init])) {
@@ -672,6 +684,7 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     [_lock lock];
     _stopped = YES;
     _lastSeen = 0;
+    _state = nil;
     [_pending removeAllObjects];
     if (_fd >= 0) shutdown(_fd, SHUT_RDWR);
     [_lock broadcast];
@@ -703,6 +716,16 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
     }
     [_lock unlock];
     return accepted;
+}
+- (NSDictionary *)waitForState:(NSTimeInterval)timeout {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:MAX(0, timeout)];
+    [_lock lock];
+    while (!_stopped && (!_state || BureauCanalNow() - _lastSeen >= 12) && deadline.timeIntervalSinceNow > 0) {
+        [_lock waitUntilDate:deadline];
+    }
+    NSDictionary *state = !_stopped && _state && _lastSeen > 0 && BureauCanalNow() - _lastSeen < 12 ? _state : nil;
+    [_lock unlock];
+    return state;
 }
 - (BOOL)sendPending:(SSL *)tls capabilities:(NSArray *)capabilities {
     [_lock lock];
@@ -793,7 +816,11 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
             if ([type isEqual:@"pc.etat"] && ![capabilities containsObject:@"etat"]) return NO;
             if ([type isEqual:@"ecran.modes"] && ![capabilities containsObject:@"ecran_modes"]) return NO;
             seen = BureauCanalNow();
-            [_lock lock]; _lastSeen = seen; [_lock unlock];
+            [_lock lock];
+            _lastSeen = seen;
+            if ([type isEqual:@"pc.etat"]) _state = message;
+            [_lock broadcast];
+            [_lock unlock];
             if (![type isEqual:@"pong"]) self.receive(message);
             partialSince = buffer.length ? seen : 0;
         }
@@ -839,7 +866,8 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
                 SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(key);
                 BIO_free(certBio); BIO_free(keyBio);
                 [_lock lock];
-                _fd = -1; _lastSeen = 0; _connectedAddress = nil;
+                _fd = -1; _lastSeen = 0; _connectedAddress = nil; _state = nil;
+                [_lock broadcast];
                 close(fd);
                 [_lock unlock];
                 if (BureauCanalNow() - start > 12) backoff = 1;
@@ -897,6 +925,18 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
 - (void)stopAll { [self watch:@{}]; }
 - (BOOL)isLive:(NSString *)key { @synchronized (self) { return [_workers[key] isLive]; } }
 - (NSString *)activeAddress:(NSString *)key { @synchronized (self) { return [_workers[key] activeAddress]; } }
+- (NSDictionary *)waitForState:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout {
+    if (!key.length || !certificate.length) return nil;
+    BureauCanalWorker *worker;
+    @synchronized (self) {
+        worker = _workers[key];
+        if (![worker.definition[@"cert"] isEqual:certificate]) return nil;
+    }
+    NSDictionary *state = [worker waitForState:timeout];
+    @synchronized (self) {
+        return _workers[key] == worker ? state : nil;
+    }
+}
 - (NSInteger)send:(NSDictionary *)message to:(NSString *)key {
     @synchronized (self) {
         NSMutableDictionary *numbered = [message mutableCopy];

@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.13.3-alpha
+
+- Correction du message « Applis du PC indisponibles » à la réouverture de l’application.
+
 ## 0.13.2-alpha
 
 - Correction des adresses utilisées pour retrouver le PC et fermer une session native.

@@ -20,13 +20,23 @@
     if ([host usesNativeTransport]) {
         // The embedded native engine exposes one desktop. Only a live, pinned companion
         // channel authorizes this catalogue; a stored transport hint alone is insufficient.
-        if (host.pairState != PairStatePaired || host.nativeServerPin.length != 32 ||
-            !host.nativePort || ![[BureauCanal shared] activeAddress:host.uuid].length) {
+        NSDictionary *state = host.pairState == PairStatePaired ? [[BureauCanal shared]
+            waitForState:host.uuid certificate:host.serverCert timeout:3] : nil;
+        NSDictionary *transport = state[@"diffusion"];
+        NSData *pin = BureauNativePin(transport);
+        unsigned short port = BureauNativePort(transport);
+        NSString *address = [[BureauCanal shared] activeAddress:host.uuid];
+        if (!pin || !port || !address.length) {
             AppListResponse *response = [[AppListResponse alloc] init];
             response.statusCode = 503;
             response.statusMessage = @"Le PC est indisponible.";
             return response;
         }
+        // The channel may have reconnected before its UI callback, or this host may
+        // have just been reloaded from disk. Restore only authenticated live metadata.
+        host.nativeServerPin = pin;
+        host.nativePort = port;
+        host.activeAddress = address;
         TemporaryApp *desktop = nil;
         for (TemporaryApp *app in host.appList) {
             if ([app.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame ||

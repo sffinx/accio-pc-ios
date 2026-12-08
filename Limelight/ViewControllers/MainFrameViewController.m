@@ -5637,6 +5637,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     NSArray* _sortedAppList;
     NSCache* _boxArtCache;
     bool _background;
+    NSUInteger _catalogueGeneration;
     // Moonlight Bureau: launch the PC's app as soon as its list is known (shortcut, resume)
     NSDate* _bureauAutoLaunchUntil;
     NSArray<TemporaryHost*>* _bureauHostRows;   // PCs shown in the list, in order
@@ -5846,6 +5847,14 @@ static NSMutableSet* hostList;
 }
 
 - (void)alreadyPaired {
+    // Lifecycle and selection are owned by the main thread. A response started before
+    // backgrounding must not display an error over the next foreground connection.
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self alreadyPaired]; });
+        return;
+    }
+    if (_background) return;
+    NSUInteger generation = ++_catalogueGeneration;
     BOOL usingCachedAppList = false;
 #if !TARGET_OS_TV
     // Already paired with the PC of the QR code: nothing more to wait for
@@ -5865,6 +5874,7 @@ static NSMutableSet* hostList;
     if ([host.appList count] > 0) {
         usingCachedAppList = true;
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_background || generation != self->_catalogueGeneration) return;
             if (host != self->_selectedHost) {
                 [self hideLoadingFrame: nil];
                 return;
@@ -5886,6 +5896,7 @@ static NSMutableSet* hostList;
         if (![appListResp isStatusOk] || [appListResp getAppList] == nil) {
             Log(LOG_W, @"Failed to get applist: %@", appListResp.statusMessage);
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_background || generation != self->_catalogueGeneration) return;
                 if (host != self->_selectedHost) {
                     [self hideLoadingFrame: nil];
                     return;
@@ -5905,6 +5916,7 @@ static NSMutableSet* hostList;
             });
         } else {
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_background || generation != self->_catalogueGeneration) return;
                 [self updateApplist:[appListResp getAppList] forHost:host];
 
                 if (host != self->_selectedHost) {
@@ -11294,6 +11306,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 -(void)handleEnterBackground
 {
     _background = YES;
+    _catalogueGeneration++;
 #if !TARGET_OS_TV
     [[BureauCanal shared] stopAll];
 #endif
@@ -11573,15 +11586,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         if (!owner) return;
         if (![message[@"type"] isEqual:@"pc.etat"]) return;
         NSDictionary *transport = message[@"diffusion"];
-        if (![transport isKindOfClass:NSDictionary.class] || ![transport[@"moteur"] isEqual:@"natif"]) return;
-        NSNumber *version = transport[@"protocole"];
-        if (![version isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)version) == CFBooleanGetTypeID() ||
-            ![version isEqual:@1]) return;
-        NSNumber *port = transport[@"port"];
-        if (![port isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)port) == CFBooleanGetTypeID() ||
-            port.doubleValue != port.unsignedShortValue || port.unsignedShortValue == 0) return;
+        unsigned short port = BureauNativePort(transport);
         NSData *pin = BureauNativePin(transport);
-        if (!pin) return;
+        if (!pin || !port) return;
         @synchronized (hostList) {
             for (TemporaryHost *host in hostList) {
                 if ([host.uuid isEqual:key]) {
@@ -11589,7 +11596,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
                     if (owner->_bureauAssociation.native && owner->_selectedHost == host &&
                         [name isKindOfClass:NSString.class] && name.length) host.name = name;
                     host.nativeServerPin = pin;
-                    host.nativePort = port.unsignedShortValue;
+                    host.nativePort = port;
                     // This is a transport hint tied to the existing TLS pin, never a new trust root.
                     [[NSUserDefaults standardUserDefaults] setObject:host.serverCert
                         forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];
