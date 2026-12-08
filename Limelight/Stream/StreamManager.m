@@ -22,6 +22,7 @@
 #include <errno.h>
 
 // Accio PC: what failed, then the PC's code (its own text is English; it stays in the log)
+#if TARGET_OS_TV
 static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     if (resp.statusCode < 0 || resp.statusCode == EHOSTDOWN) {
         return [NSString stringWithFormat:@"Le PC ne répond pas. (code %ld)", (long)resp.statusCode];
@@ -31,6 +32,7 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     }
     return [NSString stringWithFormat:@"%@ (code %ld)", what, (long)resp.statusCode];
 }
+#endif
 
 @implementation StreamManager {
     StreamConfiguration* _config;
@@ -45,19 +47,22 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     _config = config;
     _renderView = view;
     _callbacks = callbacks;
+#if TARGET_OS_TV
     _config.riKey = [Utils randomBytes:16];
     _config.riKeyId = arc4random();
+#endif
     return self;
 }
 
 - (void)main {
     if (self.cancelled) return;
 #if !TARGET_OS_TV
-    if (_config.nativePort) {
-        [self startConnection];
+    if (!_config.nativePort) {
+        [_callbacks launchFailed:@"Mets à jour le compagnon sur ce PC pour ouvrir une session."];
         return;
     }
-#endif
+    [self startConnection];
+#else
     [CryptoManager generateKeyPairUsingSSL];
     
     HttpManager* hMan = [[HttpManager alloc] initWithAddress:_config.host httpsPort:_config.httpsPort
@@ -118,6 +123,7 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     // Populate RTSP session URL from launch/resume response
     _config.rtspSessionUrl = sessionUrl;
     [self startConnection];
+#endif
 }
 
 - (void)startConnection {
@@ -137,6 +143,7 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     [_connection terminate];
 }
 
+#if TARGET_OS_TV
 - (BOOL) launchApp:(HttpManager*)hMan receiveSessionUrl:(NSString**)sessionUrl {
     HttpResponse* launchResp = [[HttpResponse alloc] init];
     [hMan executeRequestSynchronously:[HttpRequest requestForResponse:launchResp withUrlRequest:[hMan newLaunchOrResumeRequest:@"launch" config:_config]]];
@@ -174,6 +181,7 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
 }
 
 // Moonlight Bureau diagnostic: figures of the last second (frame rate, received, lost, latency)
+#endif
 - (NSDictionary*) bureauDiagStats {
     video_stats_t stats;
     if (!_connection || ![_connection getVideoStats:&stats]) {

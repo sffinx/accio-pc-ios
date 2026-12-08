@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.13.7-alpha
+
+- Sessions iOS exclusivement Punktfunk, avec conservation des gestes et des réglages actuels.
+- Retrait des anciens tests réseau Moonlight à la fermeture d'une session Punktfunk.
+
 ## 0.13.6-alpha
 
 - Accès distant Punktfunk adapté aux ports du compagnon et aux configurations comportant plusieurs PC.

@@ -2670,8 +2670,15 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
         BureauDiagAnomaly(@"stream_cut", [NSString stringWithFormat:@"Connexion coupée par une erreur (code %d).", errorCode]);
     }
     
+#if TARGET_OS_TV
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+#else
+    // Native errors and ports have no GameStream equivalent. Do not probe a
+    // third-party Moonlight server or delay teardown to diagnose another protocol.
+    unsigned int portFlags = 0;
+    unsigned int portTestResults = ML_TEST_RESULT_INCONCLUSIVE;
+#endif
     
     dispatch_async(dispatch_get_main_queue(), ^{
         // Allow the display to go to sleep now
@@ -2805,7 +2812,12 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
     Log(LOG_I, @"Stage %s failed: %d", stageName, errorCode);
     BureauDiagAnomaly(@"stage_fail", [NSString stringWithFormat:@"Étape de connexion « %s » échouée (code %d, ports %d).", stageName, errorCode, portTestFlags]);
     
+#if TARGET_OS_TV
     unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portTestFlags);
+#else
+    unsigned int portTestResults = ML_TEST_RESULT_INCONCLUSIVE;
+    portTestFlags = 0;
+#endif
 
     dispatch_async(dispatch_get_main_queue(), ^{
         // Allow the display to go to sleep now

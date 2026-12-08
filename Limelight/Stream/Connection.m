@@ -68,7 +68,6 @@ static VideoDecoderRenderer* renderer;
 
 #if !TARGET_OS_TV
 static PunktfunkConnection *nativeInput;
-static BOOL nativeSelected;
 static AccioPunktfunkPads nativePads;
 static unsigned nativePointerReports;
 static int nativePointerStatus;
@@ -81,30 +80,24 @@ static NSLock *InputLock(void) {
 }
 
 // Detaching waits for the current input call before the session frees its handle.
-static void SelectInput(PunktfunkConnection *connection, BOOL native) {
+static void SelectInput(PunktfunkConnection *connection) {
     [InputLock() lock];
     nativeInput = connection;
-    nativeSelected = native;
     nativePointerReports = 0;
     nativePointerStatus = PUNKTFUNK_STATUS_OK;
     memset(&nativePads, 0, sizeof(nativePads));
     [InputLock() unlock];
 }
 
-static int RouteInput(int (^native)(PunktfunkConnection *), int (^legacy)(void)) {
+static int RouteInput(int (^native)(PunktfunkConnection *)) {
     [InputLock() lock];
-    if (!nativeSelected) {
-        [InputLock() unlock];
-        return legacy();
-    }
     int result = nativeInput ? native(nativeInput) : PUNKTFUNK_STATUS_CLOSED;
     [InputLock() unlock];
     return result;
 }
 
 int AccioSendMouseMoveEvent(short dx, short dy) {
-    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkMouseMove(c, dx, dy); },
-                      ^int { return LiSendMouseMoveEvent(dx, dy); });
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkMouseMove(c, dx, dy); });
 }
 int AccioSendMousePositionEvent(short x, short y, short width, short height) {
     return RouteInput(^int(PunktfunkConnection *c) {
@@ -117,46 +110,39 @@ int AccioSendMousePositionEvent(short x, short y, short width, short height) {
         }
         nativePointerStatus = status;
         return status;
-    },
-                      ^int { return LiSendMousePositionEvent(x, y, width, height); });
+    });
 }
 int AccioSendMouseButtonEvent(char action, int button) {
     return RouteInput(^int(PunktfunkConnection *c) {
         if (button < 1 || button > 5) return PUNKTFUNK_STATUS_INVALID_ARG;
         return AccioPunktfunkMouseButton(c, (uint8_t)action, (uint8_t)button);
-    }, ^int { return LiSendMouseButtonEvent(action, button); });
+    });
 }
 int AccioSendHighResScrollEvent(short amount) {
-    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, amount, false); },
-                      ^int { return LiSendHighResScrollEvent(amount); });
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, amount, false); });
 }
 int AccioSendHighResHScrollEvent(short amount) {
-    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, amount, true); },
-                      ^int { return LiSendHighResHScrollEvent(amount); });
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, amount, true); });
 }
 int AccioSendScrollEvent(signed char clicks) {
-    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), false); },
-                      ^int { return LiSendScrollEvent(clicks); });
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), false); });
 }
 int AccioSendHScrollEvent(signed char clicks) {
-    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), true); },
-                      ^int { return LiSendHScrollEvent(clicks); });
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), true); });
 }
 int AccioSendKeyboardEvent2(short key, char action, char modifiers, char flags) {
     return RouteInput(^int(PunktfunkConnection *c) {
         return AccioPunktfunkKeyboard(c, (uint16_t)key, (uint8_t)action, (uint8_t)modifiers, (uint8_t)flags);
-    }, ^int { return LiSendKeyboardEvent2(key, action, modifiers, flags); });
+    });
 }
 int AccioSendKeyboardEvent(short key, char action, char modifiers) {
     return AccioSendKeyboardEvent2(key, action, modifiers, 0);
 }
 int AccioSendUtf8TextEvent(const char *text, unsigned int length) {
-    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkText(c, text, length); },
-                      ^int { return LiSendUtf8TextEvent(text, length); });
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkText(c, text, length); });
 }
 void AccioRequestIdrFrame(void) {
-    RouteInput(^int(PunktfunkConnection *c) { return punktfunk_connection_request_keyframe(c); },
-               ^int { LiRequestIdrFrame(); return 0; });
+    RouteInput(^int(PunktfunkConnection *c) { return punktfunk_connection_request_keyframe(c); });
 }
 int AccioSendMultiControllerEvent(short number, short mask, int buttons,
     unsigned char lt, unsigned char rt, short lx, short ly, short rx, short ry) {
@@ -164,13 +150,13 @@ int AccioSendMultiControllerEvent(short number, short mask, int buttons,
         if (number < 0 || number >= 16) return PUNKTFUNK_STATUS_INVALID_ARG;
         return AccioPunktfunkPadState(c, &nativePads, (uint8_t)number, (uint16_t)mask,
             (uint32_t)buttons, lt, rt, lx, ly, rx, ry);
-    }, ^int { return LiSendMultiControllerEvent(number, mask, buttons, lt, rt, lx, ly, rx, ry); });
+    });
 }
 int AccioSendControllerArrivalEvent(uint8_t number, uint16_t mask, uint8_t type,
     uint32_t buttons, uint16_t capabilities) {
     return RouteInput(^int(PunktfunkConnection *c) {
         return AccioPunktfunkPadArrival(c, &nativePads, number, mask);
-    }, ^int { return LiSendControllerArrivalEvent(number, mask, type, buttons, capabilities); });
+    });
 }
 #endif
 
@@ -211,26 +197,25 @@ void DrStop(void)
 
 -(BOOL) getRttMillis:(double*)rtt variance:(double*)variance {
 #if !TARGET_OS_TV
-    if (_nativeConfig) {
-        [InputLock() lock];
-        BOOL available = nativeInput && AccioPunktfunkRttMillis(nativeInput, rtt);
-        [InputLock() unlock];
-        if (available) *variance = NAN;
-        return available;
-    }
-#endif
+    [InputLock() lock];
+    BOOL available = nativeInput && AccioPunktfunkRttMillis(nativeInput, rtt);
+    [InputLock() unlock];
+    if (available) *variance = NAN;
+    return available;
+#else
     uint32_t legacyRtt, legacyVariance;
     if (!LiGetEstimatedRttInfo(&legacyRtt, &legacyVariance)) return NO;
     *rtt = legacyRtt;
     *variance = legacyVariance;
     return YES;
+#endif
 }
 
 -(NSString*) getActiveCodecName
 {
     BOOL hdr;
 #if !TARGET_OS_TV
-    hdr = _nativeConfig ? [renderer nativeHdr] : LiGetCurrentHostDisplayHdrMode();
+    hdr = [renderer nativeHdr];
 #else
     hdr = LiGetCurrentHostDisplayHdrMode();
 #endif
@@ -583,11 +568,8 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
 -(void) terminate
 {
 #if !TARGET_OS_TV
-    if (_nativeConfig) {
-        atomic_store(&_nativeStop, true);
-        return;
-    }
-#endif
+    atomic_store(&_nativeStop, true);
+#else
     // Interrupt any action blocking LiStartConnection(). This is
     // thread-safe and done outside initLock on purpose, since we
     // won't be able to acquire it if LiStartConnection is in
@@ -602,6 +584,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
         LiStopConnection();
         [initLock unlock];
     });
+#endif
 }
 
 -(id) initWithConfig:(StreamConfiguration*)config renderer:(VideoDecoderRenderer*)myRenderer connectionCallbacks:(id<ConnectionCallbacks>)callbacks
@@ -619,14 +602,11 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     }
 
 #if !TARGET_OS_TV
-    if (config.nativePort) {
-        _nativeConfig = config;
-        atomic_init(&_nativeStop, false);
-        renderer = myRenderer;
-        _callbacks = callbacks;
-        return self;
-    }
-#endif
+    _nativeConfig = config;
+    atomic_init(&_nativeStop, false);
+    renderer = myRenderer;
+    _callbacks = callbacks;
+#else
     
     NSString *rawAddress = [Utils addressPortStringToAddress:config.host];
     strncpy(_hostString,
@@ -718,6 +698,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     _clCallbacks.rumbleTriggers = ClRumbleTriggers;
     _clCallbacks.setMotionEventState = ClSetMotionEventState;
     _clCallbacks.setControllerLED = ClSetControllerLED;
+#endif
 
     return self;
 }
@@ -726,13 +707,8 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
 {
     [initLock lock];
 #if !TARGET_OS_TV
-    if (_nativeConfig) {
-        [self runNativeConnection];
-        [initLock unlock];
-        return;
-    }
-    SelectInput(NULL, NO);
-#endif
+    [self runNativeConnection];
+#else
     LiStartConnection(&_serverInfo,
                       &_streamConfig,
                       &_clCallbacks,
@@ -740,13 +716,14 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
                       &_arCallbacks,
                       NULL, 0,
                       NULL, 0);
+#endif
     [initLock unlock];
 }
 
 #if !TARGET_OS_TV
 // This operation owns the transport until every media consumer has stopped.
 - (void)runNativeConnection {
-    SelectInput(NULL, YES);
+    SelectInput(NULL);
     PunktfunkStatus status = PUNKTFUNK_STATUS_INVALID_ARG;
     StreamConfiguration *config = _nativeConfig;
     NSString *host = [Utils addressPortStringToAddress:config.host];
@@ -844,7 +821,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
         DrStart();
     });
     videoStarted = YES;
-    SelectInput(connection, YES);
+    SelectInput(connection);
     [_callbacks connectionStarted];
     uint64_t frameBytes = MAX(1, (uint64_t)sampleRate * frameUs / 1000000) * channels * sizeof(float);
     while (!atomic_load(&_nativeStop)) {
@@ -886,7 +863,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
         }
     }
 cleanup:
-    SelectInput(NULL, YES);
+    SelectInput(NULL);
     if (videoStarted) for (uint16_t pad = 0; pad < 16; ++pad) {
         ClRumble(pad, 0, 0);
         ClRumbleTriggers(pad, 0, 0);
