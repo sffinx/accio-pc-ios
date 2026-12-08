@@ -14,4 +14,6 @@
 - (NSSet*) getAppList;
 - (BOOL) isStatusOk;
 
+- (instancetype)initWithAppList:(NSSet *)apps;
+
 @end

@@ -236,7 +236,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 
 // A native PC has no GameStream serverinfo. Reachability follows the pinned Accio channel.
 - (BOOL)discoverNativeHost {
-    if (!_host.nativePort) return NO;
+    if (![_host usesNativeTransport]) return NO;
     NSString *address = [[BureauCanal shared] activeAddress:_host.uuid];
     _host.state = address.length ? StateOnline : StateOffline;
     if (address.length) _host.activeAddress = address;

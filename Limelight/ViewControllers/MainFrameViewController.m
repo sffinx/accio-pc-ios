@@ -5907,7 +5907,7 @@ static NSMutableSet* hostList;
                 
                 [self updateAppsForHost:host];
                 [self->_appManager stopRetrieving];
-                [self->_appManager retrieveAssetsFromHost:host];
+                if (![host usesNativeTransport]) [self->_appManager retrieveAssetsFromHost:host];
                 [self hideLoadingFrame: ^{
                     [self bureauAutoLaunchIfPending:host];
                 }];
@@ -8178,9 +8178,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 }
 
 static BOOL BureauUsesNativeHost(TemporaryHost *host) {
-    NSString *key = [@"AccioNativeIdentity." stringByAppendingString:host.uuid ?: @""];
-    NSData *identity = [[NSUserDefaults standardUserDefaults] dataForKey:key];
-    return host.serverCert.length && [identity isEqualToData:host.serverCert];
+    return [host usesNativeTransport];
 }
 
 // Only an authenticated historical reply permits the old transport after a rollback.

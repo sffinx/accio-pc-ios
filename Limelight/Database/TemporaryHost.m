@@ -91,6 +91,13 @@
     return [self.name caseInsensitiveCompare:other.name];
 }
 
+- (BOOL)usesNativeTransport {
+    if (!self.uuid.length || !self.serverCert.length) return NO;
+    NSData *identity = [[NSUserDefaults standardUserDefaults]
+        dataForKey:[@"AccioNativeIdentity." stringByAppendingString:self.uuid]];
+    return [identity isEqualToData:self.serverCert];
+}
+
 - (NSUInteger)hash {
     return [self.uuid hash];
 }

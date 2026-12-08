@@ -1,0 +1,109 @@
+#import <Foundation/Foundation.h>
+#include <assert.h>
+
+// Only the surrounding platform and transport are substituted. The catalogue,
+// identity binding and response construction below come from production sources.
+#define Log(...) ((void)0)
+enum { PairStateUnpaired, PairStatePaired };
+@interface TemporaryHost : NSObject
+@property(copy) NSString *uuid;
+@property(copy) NSData *serverCert;
+@property(copy) NSData *nativeServerPin;
+@property(copy) NSSet *appList;
+@property unsigned short nativePort;
+@property int pairState;
+- (BOOL)usesNativeTransport;
+@end
+@interface TemporaryApp : NSObject
+@property(copy) NSString *id;
+@property(copy) NSString *name;
+@property(strong) TemporaryHost *host;
+@end
+@implementation TemporaryApp
+@end
+@interface AppListResponse : NSObject
+@property NSInteger statusCode;
+@property(copy) NSString *statusMessage;
+- (instancetype)initWithAppList:(NSSet *)apps;
+- (NSSet *)getAppList;
+- (BOOL)isStatusOk;
+@end
+static NSString *liveAddress;
+@interface BureauCanal : NSObject
++ (instancetype)shared;
+- (NSString *)activeAddress:(NSString *)key;
+@end
+@implementation BureauCanal
++ (instancetype)shared { static BureauCanal *channel; if (!channel) channel = [self new]; return channel; }
+- (NSString *)activeAddress:(NSString *)key { (void)key; return liveAddress; }
+@end
+static NSUInteger historicalRequests;
+@interface HttpManager : NSObject
+- (instancetype)initWithHost:(TemporaryHost *)host;
+- (id)newAppListRequest;
+- (void)executeRequestSynchronously:(AppListResponse *)response;
+@end
+@implementation HttpManager
+- (instancetype)initWithHost:(TemporaryHost *)host { (void)host; return [super init]; }
+- (id)newAppListRequest { return nil; }
+- (void)executeRequestSynchronously:(AppListResponse *)response {
+    historicalRequests++;
+    response.statusCode = 200;
+}
+@end
+@interface HttpRequest : NSObject
++ (AppListResponse *)requestForResponse:(AppListResponse *)response withUrlRequest:(id)request;
+@end
+@implementation HttpRequest
++ (AppListResponse *)requestForResponse:(AppListResponse *)response withUrlRequest:(id)request {
+    (void)request;
+    return [response initWithAppList:[NSSet set]];
+}
+@end
+@interface ConnectionHelper : NSObject
++ (AppListResponse *)getAppListForHost:(TemporaryHost *)host;
+@end
+#include "catalogue-under-test.inc"
+
+int main(void) {
+    @autoreleasepool {
+        TemporaryHost *host = [TemporaryHost new];
+        host.uuid = NSUUID.UUID.UUIDString;
+        host.serverCert = [@"pinned-test-identity" dataUsingEncoding:NSUTF8StringEncoding];
+        host.nativeServerPin = [NSMutableData dataWithLength:32];
+        host.nativePort = 48998;
+        host.pairState = PairStatePaired;
+        host.appList = [NSSet set];
+        NSString *key = [@"AccioNativeIdentity." stringByAppendingString:host.uuid];
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        @try {
+            [defaults setObject:host.serverCert forKey:key];
+            assert([host usesNativeTransport]);
+            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert(historicalRequests == 0);
+            liveAddress = @"127.0.0.1:48989";
+            AppListResponse *fresh = [ConnectionHelper getAppListForHost:host];
+            assert(fresh.isStatusOk && fresh.getAppList.count == 1);
+            TemporaryApp *desktop = fresh.getAppList.anyObject;
+            assert([desktop.name isEqual:@"Bureau"] && [desktop.id isEqual:@"1"]);
+            desktop.id = @"custom-existing-id";
+            desktop.name = @"Desktop";
+            host.appList = [NSSet setWithObject:desktop];
+            assert([ConnectionHelper getAppListForHost:host].getAppList.anyObject == desktop);
+            host.pairState = PairStateUnpaired;
+            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            host.pairState = PairStatePaired;
+            host.nativeServerPin = [NSData data];
+            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert(historicalRequests == 0);
+            host.serverCert = [@"different-identity" dataUsingEncoding:NSUTF8StringEncoding];
+            assert(![host usesNativeTransport]);
+            assert([[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert(historicalRequests == 1);
+            puts("Catalogue natif : identité, canal, cache et transport historique vérifiés.");
+        } @finally {
+            [defaults removeObjectForKey:key];
+        }
+    }
+    return 0;
+}

@@ -16,6 +16,15 @@
 }
 @synthesize data, statusCode, statusMessage;
 
+- (instancetype)initWithAppList:(NSSet *)apps {
+    self = [super init];
+    if (self) {
+        _appList = [apps mutableCopy];
+        self.statusCode = 200;
+    }
+    return self;
+}
+
 static const char* TAG_APP = "App";
 static const char* TAG_APP_TITLE = "AppTitle";
 static const char* TAG_APP_ID = "ID";

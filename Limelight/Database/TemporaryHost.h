@@ -41,6 +41,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSComparisonResult)compareName:(TemporaryHost *)other;
 
+// Persisted transport hint bound to this PC's pinned certificate, never an authorization.
+- (BOOL)usesNativeTransport;
+
 - (void) propagateChangesToParent:(Host*)host;
 
 NS_ASSUME_NONNULL_END
