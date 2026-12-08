@@ -16,6 +16,10 @@ enum { StateOffline, StateOnline };
 @property int state;
 @property NSTimeInterval bureauCheckedAt;
 @property(copy) NSString *activeAddress;
+@property(copy) NSString *address;
+@property(copy) NSString *localAddress;
+@property(copy) NSString *externalAddress;
+@property(copy) NSString *ipv6Address;
 - (BOOL)usesNativeTransport;
 @end
 @interface TemporaryApp : NSObject
@@ -70,6 +74,22 @@ static NSUInteger historicalRequests;
 @interface DiscoveryWorker : NSObject
 @property(strong) TemporaryHost *host;
 - (BOOL)discoverNativeHost;
++ (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
+@end
+static BOOL BureauRelayUp;
+static BOOL onLAN = YES;
+static BOOL BureauOnPhoneLAN(NSString *ip) { (void)ip; return onLAN; }
+@interface Utils : NSObject
++ (unsigned short)addressPortStringToPort:(NSString *)address;
++ (NSString *)addressAndPortToAddressPortString:(NSString *)address port:(unsigned short)port;
+@end
+@implementation Utils
++ (unsigned short)addressPortStringToPort:(NSString *)address {
+    return (unsigned short)[address componentsSeparatedByString:@":"].lastObject.intValue;
+}
++ (NSString *)addressAndPortToAddressPortString:(NSString *)address port:(unsigned short)port {
+    return [NSString stringWithFormat:@"%@:%u", address, port];
+}
 @end
 #include "catalogue-under-test.inc"
 
@@ -111,6 +131,33 @@ int main(void) {
             assert([discovery discoverNativeHost] && host.state == StateOnline);
             liveAddress = nil;
             assert([discovery discoverNativeHost] && host.state == StateOffline);
+            // Reproduce a native PC saved with the old, unrelated historical relay.
+            host.address = @"127.0.0.1:47989";
+            host.localAddress = @"192.0.2.10:52989";
+            host.nativePort = 52998;
+            [defaults setObject:@{host.uuid:@[@"192.0.2.10"]} forKey:@"MoonlightBureauLanIPs"];
+            for (int relay = 0; relay < 2; relay++) {
+                BureauRelayUp = relay;
+                NSArray *routes = [DiscoveryWorker bureauAddressesForHost:host];
+                assert(([routes isEqual:@[@"192.0.2.10:52989"]]));
+            }
+            host.nativePort = 0; // Reloaded from Core Data, without live metadata.
+            assert(([[DiscoveryWorker bureauAddressesForHost:host] isEqual:@[@"192.0.2.10:52989"]]));
+            host.externalAddress = @"198.51.100.10:52989";
+            liveAddress = host.externalAddress;
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:liveAddress]);
+            liveAddress = @"203.0.113.10:52989"; // A stale route cannot introduce a new candidate.
+            assert(![[DiscoveryWorker bureauAddressesForHost:host] containsObject:liveAddress]);
+            host.address = @"127.0.0.1:48989";
+            host.localAddress = @"192.0.2.10:48989";
+            host.externalAddress = nil;
+            liveAddress = nil;
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.address]);
+            BureauRelayUp = NO;
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
+            onLAN = NO;
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.address]);
+            assert([DiscoveryWorker bureauAddressesForHost:nil].count == 0);
             host.serverCert = [@"different-identity" dataUsingEncoding:NSUTF8StringEncoding];
             assert(![host usesNativeTransport]);
             assert(![discovery discoverNativeHost]);
@@ -119,6 +166,7 @@ int main(void) {
             puts("Catalogue natif : identité, canal, cache et transport historique vérifiés.");
         } @finally {
             [defaults removeObjectForKey:key];
+            [defaults removeObjectForKey:@"MoonlightBureauLanIPs"];
         }
     }
     return 0;

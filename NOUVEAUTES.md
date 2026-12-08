@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.13.2-alpha
+
+- Correction des adresses utilisées pour retrouver le PC et fermer une session native.
+- Les diagnostics peuvent être envoyés même si le presse-papiers ne répond pas.
+
 ## 0.13.1-alpha
 
 - Le code d’association retrouve maintenant le compagnon Punktfunk sur le réseau local.

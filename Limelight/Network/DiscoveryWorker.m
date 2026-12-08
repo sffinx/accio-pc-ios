@@ -90,6 +90,9 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         return @[];
     }
     NSMutableArray *array = [[NSMutableArray alloc] initWithCapacity:3];
+    BOOL native = [host usesNativeTransport];
+    unsigned short nativeBase = host.nativePort > 12 ? host.nativePort - 9 :
+        [Utils addressPortStringToPort:host.localAddress ?: host.address];
 
     if (host.localAddress != nil) {
         [array addObject:host.localAddress];
@@ -102,6 +105,16 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     }
     if (host.ipv6Address != nil) {
         [array addObject:host.ipv6Address];
+    }
+    // Older builds attached the historical relay to every paired PC, even when
+    // its native profile used a different port. Never route that PC to another profile.
+    if (native) {
+        NSIndexSet *wrongRelays = [array indexesOfObjectsPassingTest:^BOOL(NSString *a, NSUInteger i, BOOL *stop) {
+            (void)i; (void)stop;
+            return [a hasPrefix:@"127.0.0.1:"] &&
+                ([Utils addressPortStringToPort:a] != nativeBase || (nativeBase != 47989 && nativeBase != 48989));
+        }];
+        [array removeObjectsAtIndexes:wrongRelays];
     }
     
     // Remove duplicate addresses from the list.
@@ -134,8 +147,9 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     NSMutableArray *home = [NSMutableArray array];
     NSArray *known = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][host.uuid] : nil;
     if ([known isKindOfClass:[NSArray class]]) {
-        unsigned short port = 0;
+        unsigned short port = native ? nativeBase : 0;
         for (NSString *a in @[host.address ?: @"", host.localAddress ?: @""]) {
+            if (port != 0) break;
             if ([a containsString:@":"]) {
                 port = [Utils addressPortStringToPort:a];
                 break;
@@ -171,6 +185,13 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         [ordered addObjectsFromArray:relay];
     }
     [ordered addObjectsFromArray:rest];
+    // Prefer the route that has already authenticated this PC, while it is live
+    // and still belongs to the current network's candidates.
+    NSString *active = [[BureauCanal shared] activeAddress:host.uuid];
+    if (active.length && [ordered containsObject:active]) {
+        [ordered removeObject:active];
+        [ordered insertObject:active atIndex:0];
+    }
     return ordered;
 }
 

@@ -522,6 +522,10 @@ NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *
     return result;
 }
 
+BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *certificate) {
+    return certificate.length && [BureauNativeCertificate(address, port, BureauCertificateHash(certificate)) isEqual:certificate];
+}
+
 NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *serverCert, NSData *payload, BOOL textReply, double timeoutSeconds) {
     if (!serverCert.length || !payload.length || payload.length > 4 * 1024 * 1024 + 32) return nil;
     NSData *clientData = [CryptoManager readCertFromFile];

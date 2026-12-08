@@ -91,12 +91,20 @@ static void scenario(int kind, int protocol) {
             }
             const char *selected = SSL_get_servername(tls, TLSEXT_NAMETYPE_host_name);
             CHECK(selected && strcmp(selected, expectedName.UTF8String) == 0);
-            if (kind >= 4) {
+            if (kind == 4 || kind == 5) {
                 SSL_free(tls); SSL_CTX_free(ctx); close(fd);
                 return;
             }
             char request[4096] = {0};
             int n = SSL_read(tls, request, sizeof(request) - 1); CHECK(n > 0);
+            if (kind >= 6) {
+                const char *expected = kind == 6 ? "MBSEQ1\n" : kind == 7 ? "MBQUIT1\n" : "MBDIAG1 2\n{}";
+                CHECK(strcmp(request, expected) == 0);
+                NSData *reply = [(kind == 6 ? @"MBSEQ 42\n" : @"OK\n") dataUsingEncoding:NSUTF8StringEncoding];
+                CHECK(BureauCanalWrite(tls, reply));
+                SSL_free(tls); SSL_CTX_free(ctx); close(fd);
+                return;
+            }
             CHECK(strstr(request, "ACCIO1\n") == request);
             CHECK(strstr(request, "protocole_min") != NULL);
             NSString *hello = kind == 2 ? @"{\"type\":\"bonjour\",\"protocole\":1,\"capacites\":[\"inconnue\"]}\n" :
@@ -118,9 +126,16 @@ static void scenario(int kind, int protocol) {
         SSL_free(tls); SSL_CTX_free(ctx); close(fd);
     });
     if (kind >= 4) {
-        NSData *pin = BureauCertificateHash(der(kind == 5 ? @"client" : @"pc"));
-        NSData *certificate = BureauNativeCertificate(@"127.0.0.1", port, pin);
-        CHECK(kind == 4 ? [certificate isEqual:der(@"pc")] : certificate == nil);
+        if (kind < 6) {
+            // The probe works after database reload and rejects a different identity.
+            BOOL reachable = BureauCompanionReachable(@"127.0.0.1", port, der(kind == 5 ? @"client" : @"pc"));
+            CHECK(reachable == (kind == 4));
+        } else {
+            NSString *request = kind == 6 ? @"MBSEQ1\n" : kind == 7 ? @"MBQUIT1\n" : @"MBDIAG1 2\n{}";
+            NSString *reply = BureauHelperRequest(@"127.0.0.1", port, der(@"pc"),
+                [request dataUsingEncoding:NSUTF8StringEncoding], 3);
+            CHECK([reply isEqual:(kind == 6 ? @"MBSEQ 42" : @"OK")]);
+        }
         CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
         return;
     }
@@ -166,7 +181,7 @@ int main(int argc, const char **argv) {
             CHECK(BureauNativePin(@{@"empreinte":invalid}) == nil);
         }
         for (int protocol = 0; protocol < 3; protocol++) {
-            for (int kind = 0; kind < 6; kind++) scenario(kind, protocol);
+            for (int kind = 0; kind < 9; kind++) scenario(kind, protocol);
         }
         puts("Canal ACCIO1 : TLS 1.3 hybride ML-KEM, compatibilité TLS 1.2/1.3 classique, authentification et protocole validés.");
     }

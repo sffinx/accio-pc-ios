@@ -17,6 +17,8 @@
 NSData *BureauNativePin(NSDictionary *transport);
 // Retrieves the full TLS certificate after native pairing, verifying the complete SHA-256 pin.
 NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *fingerprint);
+// Mutual TLS reachability using only the persisted certificate, including after app restart.
+BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *certificate);
 
 @interface BureauCanal : NSObject
 + (instancetype)shared;

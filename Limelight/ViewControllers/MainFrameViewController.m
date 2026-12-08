@@ -7639,7 +7639,16 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
                 continue;
             }
             NSString *port = nil;
+            if ([host usesNativeTransport]) {
+                unsigned short base = host.nativePort > 12 ? host.nativePort - 9 :
+                    [Utils addressPortStringToPort:host.localAddress ?: host.address];
+                // The embedded relay currently listens on these two profiles only.
+                // A custom native port must keep its actual address.
+                if (base != 47989 && base != 48989) continue;
+                port = [NSString stringWithFormat:@"%u", base];
+            }
             for (NSString *a in @[host.activeAddress ?: @"", host.address ?: @"", host.localAddress ?: @"", host.externalAddress ?: @""]) {
+                if (port != nil) break;
                 if ([a hasSuffix:@":48989"]) {
                     port = @"48989";
                     break;
@@ -10940,13 +10949,11 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
                 NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
                 if ([host usesNativeTransport]) {
                     unsigned short base = [Utils addressPortStringToPort:address];
-                    uint8_t observed[32];
-                    __attribute__((objc_precise_lifetime)) NSData *pin = host.nativeServerPin;
-                    BOOL valid = pin.length == 32 && base > 0 && base <= 65526;
-                    PunktfunkStatus nativeStatus = valid ? punktfunk_probe(
-                        [Utils addressPortStringToAddress:address].UTF8String, base + 9, 3000, observed) : PUNKTFUNK_STATUS_INVALID_ARG;
-                    ok = nativeStatus == PUNKTFUNK_STATUS_OK &&
-                        memcmp(observed, pin.bytes, 32) == 0;
+                    // A host reloaded from the database has its pinned TLS certificate,
+                    // but not the live channel's native metadata. Test the authenticated
+                    // companion directly instead of reporting a false media-probe failure.
+                    ok = base > 3 && BureauCompanionReachable(
+                        [Utils addressPortStringToAddress:address], base - 3, host.serverCert);
                     double ms = round(([NSProcessInfo processInfo].systemUptime - start) * 1000);
                     [times addObject:@(ms)];
                     status = ok ? 200 : 503;
@@ -10982,13 +10989,22 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         }
 
         // PC helper (copy-paste, reports)
-        NSString *helperAddress = addresses.count > 0 ? [Utils addressPortStringToAddress:addresses.firstObject] : nil;
-        unsigned short helperPort = addresses.count > 0 ? (unsigned short)([Utils addressPortStringToPort:addresses.firstObject] - 3) : 0;
+        NSString *helperAddress = nil;
+        unsigned short helperPort = 0;
         NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
-        NSString *seq = BureauHelperRequest(helperAddress, helperPort, host.serverCert, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3);
+        NSString *seq = nil;
+        for (NSString *address in addresses) {
+            if (![siOk[address] boolValue]) continue;
+            unsigned short base = [Utils addressPortStringToPort:address];
+            if (base <= 3) continue;
+            helperAddress = [Utils addressPortStringToAddress:address];
+            helperPort = base - 3;
+            seq = BureauHelperRequest(helperAddress, helperPort, host.serverCert, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3);
+            if (seq != nil) break;
+        }
         tests[@"helper"] = @{@"ok": @(seq != nil), @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))};
         if (seq == nil) {
-            BureauAddIssue(issues, @"helper", @"w", @"Service copier-coller du PC injoignable : collage d'un coup, copie vers l'iPhone et envoi de ce rapport impossibles.");
+            BureauAddIssue(issues, @"helper", @"w", @"Presse-papiers du PC injoignable : copie et collage indisponibles.");
         }
 
         // Each way to the PC: its answer and the copy-paste service through it.
@@ -11066,8 +11082,15 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil] ?: [NSData data];
         NSMutableData *payload = [[[NSString stringWithFormat:@"MBDIAG1 %lu\n", (unsigned long)json.length] dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
         [payload appendData:json];
-        NSString *reply = seq != nil ? BureauHelperRequest(helperAddress, helperPort, host.serverCert, payload, 10) : nil;
-        BOOL sent = [reply isEqualToString:@"OK"];
+        // A clipboard failure is diagnostic data, not a reason to suppress the report.
+        BOOL sent = NO;
+        for (NSString *address in addresses) {
+            unsigned short base = [Utils addressPortStringToPort:address];
+            if (base <= 3) continue;
+            NSString *reply = BureauHelperRequest([Utils addressPortStringToAddress:address], base - 3,
+                host.serverCert, payload, 10);
+            if ([reply isEqualToString:@"OK"]) { sent = YES; break; }
+        }
 
         dispatch_async(dispatch_get_main_queue(), ^{
             BureauDiagEvent(@"report", @{@"why": reason ?: @"", @"sent": @(sent), @"issues": @(issues.count)});
