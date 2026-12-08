@@ -24,6 +24,7 @@
 + (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host;
 // Store only routing metadata received on this PC's authenticated companion channel.
 + (void)bureauLearnNativeRouteForHost:(TemporaryHost *)host state:(NSDictionary *)state;
++ (NSString *)bureauNativeTailnetAddressForHost:(TemporaryHost *)host;
 // Whether this IPv4 address is on the network of the iPhone's Wi-Fi (or Ethernet) right now
 + (BOOL)bureauIsOnPhoneNetwork:(NSString *)ip;
 

@@ -7622,7 +7622,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
                 [ips insertObject:ip atIndex:0];
             }
         }
-        NSString *tailnetIP = tailnet[h.uuid];
+        NSString *tailnetIP = [h usesNativeTransport] ? [DiscoveryWorker bureauNativeTailnetAddressForHost:h] : tailnet[h.uuid];
         if (target.length > 0 && [tailnetIP isEqual:target]) {
             for (NSString *ip in endpoints) {
                 if ([ip isKindOfClass:[NSString class]] && BureauIsPrivateIPv4(ip) && ![ips containsObject:ip]) {
@@ -9358,8 +9358,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 
 #pragma mark Moonlight Bureau: reachable everywhere or on the same network only
 
-// Is this PC the one the in-app Tailscale relay reaches? (it reaches one PC at a time)
+// Native PCs each own a relay; only historical profiles use the global destination.
 - (BOOL)bureauHostIsRelayTarget:(TemporaryHost *)host strict:(BOOL)strict {
+    if ([host usesNativeTransport]) return MBTailscaleNativeReady(host.uuid.UTF8String) == 1;
     NSString *target = [_bureauTailscale[@"target"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"target"] : @"";
     NSString *knownTailnet = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauTailnetIP"][host.uuid] : nil;
     if (target.length > 0 && [knownTailnet isEqual:target]) {
@@ -9450,6 +9451,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     }
     if (host.state != StateOnline) {
         return [self bureauStoredReach:key];   // answered moments ago: what it showed
+    }
+    if ([host usesNativeTransport] && MBTailscaleNativeReady(host.uuid.UTF8String) == 1) {
+        return BureauReachEverywhere;
     }
     if ([_bureauTailscale[@"forwarding"] boolValue]) {
         return [self bureauHostIsRelayTarget:host strict:NO] ? BureauReachEverywhere : BureauReachOtherPC;
@@ -10910,6 +10914,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     // app learnt (they explain how the PC is reached when "partout" is paused)
     NSArray *lanKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][host.uuid] : nil;
     NSString *tailnetKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauTailnetIP"][host.uuid] : nil;
+    if ([host usesNativeTransport]) tailnetKnown = [DiscoveryWorker bureauNativeTailnetAddressForHost:host];
     report[@"host"] = @{@"name": host.name ?: @"", @"paired": @(host.pairState == PairStatePaired), @"state": @(host.state),
                         @"addr": masked, @"apps": @(host.appList.count),
                         @"lan": [lanKnown isKindOfClass:[NSArray class]] ? lanKnown : @[],
@@ -10934,7 +10939,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             }
         }
     }
-    BOOL hasRelay = [addresses.firstObject hasPrefix:@"127.0.0.1:"];
+    BOOL hasRelay = relayAddress != nil;
     if (!hasRelay && [ts[@"forwarding"] boolValue]) {
         BureauAddIssue(issues, @"no_relay", @"w", @"Le PC n'a pas l'adresse du relais Tailscale : il ne sera pas joignable hors de chez toi.");
     }

@@ -118,6 +118,10 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         [route[@"cert"] isEqual:host.serverCert] ? route : nil;
 }
 
++ (NSString *)bureauNativeTailnetAddressForHost:(TemporaryHost *)host {
+    return [host usesNativeTransport] ? [self bureauNativeRouteForHost:host][@"ip"] : nil;
+}
+
 // The addresses of a PC, in the order to try them (also used for closing a session and for the
 // diagnostic, so they reach the PC the same way)
 + (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host {

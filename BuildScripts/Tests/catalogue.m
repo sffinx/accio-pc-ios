@@ -86,6 +86,7 @@ static NSUInteger historicalRequests;
 + (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
 + (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host;
 + (void)bureauLearnNativeRouteForHost:(TemporaryHost *)host state:(NSDictionary *)state;
++ (NSString *)bureauNativeTailnetAddressForHost:(TemporaryHost *)host;
 @end
 static BOOL nativeRelayReady;
 static int MBTailscaleNativeRoute(const char *key, const char *ip, int base) {
@@ -200,6 +201,7 @@ int main(void) {
             nativeTransport[@"port"] = @52998;
             NSDictionary *routedState = @{@"diffusion":nativeTransport, @"acces":@{@"adresse":@"100.64.0.10"}};
             [DiscoveryWorker bureauLearnNativeRouteForHost:host state:routedState];
+            assert([[DiscoveryWorker bureauNativeTailnetAddressForHost:host] isEqual:@"100.64.0.10"]);
             nativeRelayReady = YES;
             NSString *nativeRelay = @"127.0.0.1:55003";
             assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
@@ -224,6 +226,7 @@ int main(void) {
             assert([DiscoveryWorker bureauControlAddressesForHost:[TemporaryHost new]].count == 0);
             host.serverCert = [@"different-identity" dataUsingEncoding:NSUTF8StringEncoding];
             assert(![host usesNativeTransport]);
+            assert([DiscoveryWorker bureauNativeTailnetAddressForHost:host] == nil);
             assert(![[DiscoveryWorker bureauAddressesForHost:host] containsObject:nativeRelay]);
             assert(![discovery discoverNativeHost]);
             assert([[ConnectionHelper getAppListForHost:host] isStatusOk]);
