@@ -22,8 +22,9 @@
 - (void)setupWithVideoFormat:(int)videoFormat width:(int)videoWidth height:(int)videoHeight frameRate:(int)frameRate;
 - (void)start;
 - (void)stop;
+#if TARGET_OS_TV
 - (void)setHdrMode:(BOOL)enabled;
-#if !TARGET_OS_TV
+#else
 // Main thread only. The session owner detaches after stop, before closing the transport.
 - (void)setNativeConnection:(PunktfunkConnection *)connection;
 // Thread-safe media state; only the session owner reports terminal errors.

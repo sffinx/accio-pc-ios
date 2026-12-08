@@ -225,12 +225,14 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         }
         return YES;
     }
-#endif
+    return NO;
+#else
     VIDEO_FRAME_HANDLE handle;
     PDECODE_UNIT du;
     if (!LiPollNextVideoFrame(&handle, &du)) return NO;
     LiCompleteVideoFrame(handle, DrSubmitDecodeUnit(du));
     return YES;
+#endif
 }
 
 - (uint32_t)pendingVideoFrames {
@@ -240,8 +242,10 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         punktfunk_connection_pending_video_frames(_nativeConnection, &count);
         return count;
     }
-#endif
+    return 0;
+#else
     return (uint32_t)LiGetPendingVideoFrames();
+#endif
 }
 
 - (void)displayLinkCallback:(CADisplayLink *)sender
@@ -766,11 +770,8 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     return DR_OK;
 }
 
+#if TARGET_OS_TV
 - (void)setHdrMode:(BOOL)enabled {
-#if !TARGET_OS_TV
-    // Native metadata comes from its own authenticated control stream.
-    if (_nativeConnection) return;
-#endif
     SS_HDR_METADATA hdrMetadata;
     
     BOOL hasMetadata = enabled && LiGetHdrMetadata(&hdrMetadata);
@@ -838,4 +839,5 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     }
 }
 
+#endif
 @end

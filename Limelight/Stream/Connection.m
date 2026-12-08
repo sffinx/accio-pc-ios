@@ -18,7 +18,9 @@
 #import <SDL.h>
 
 #include "Limelight.h"
+#if TARGET_OS_TV
 #include "opus_multistream.h"
+#endif
 #include <stdatomic.h>
 #include <limits.h>
 #include <math.h>
@@ -35,6 +37,7 @@ unsigned long long BureauTakeReceivedBytes(void) {
 }
 
 @implementation Connection {
+#if TARGET_OS_TV
     SERVER_INFORMATION _serverInfo;
     STREAM_CONFIGURATION _streamConfig;
     CONNECTION_LISTENER_CALLBACKS _clCallbacks;
@@ -44,14 +47,16 @@ unsigned long long BureauTakeReceivedBytes(void) {
     char _appVersionString[32];
     char _gfeVersionString[32];
     char _rtspSessionUrl[128];
-#if !TARGET_OS_TV
+#else
     StreamConfiguration *_nativeConfig;
     atomic_bool _nativeStop;
 #endif
 }
 
 static NSLock* initLock;
+#if TARGET_OS_TV
 static OpusMSDecoder* opusDecoder;
+#endif
 static id<ConnectionCallbacks> _callbacks;
 static int lastFrameNumber;
 static int activeVideoFormat;
@@ -60,9 +65,11 @@ static video_stats_t lastVideoStats;
 static NSLock* videoStatsLock;
 
 static SDL_AudioDeviceID audioDevice;
+#if TARGET_OS_TV
 static OPUS_MULTISTREAM_CONFIGURATION audioConfig;
 static void* audioBuffer;
 static int audioFrameSize;
+#endif
 
 static VideoDecoderRenderer* renderer;
 
@@ -395,6 +402,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
 }
 #endif
 
+#if TARGET_OS_TV
 int ArInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int flags)
 {
     int err;
@@ -534,11 +542,13 @@ void ClLogMessage(const char* format, ...)
     va_end(va);
 }
 
+#endif
 void ClRumble(unsigned short controllerNumber, unsigned short lowFreqMotor, unsigned short highFreqMotor)
 {
     [_callbacks rumble:controllerNumber lowFreqMotor:lowFreqMotor highFreqMotor:highFreqMotor];
 }
 
+#if TARGET_OS_TV
 void ClConnectionStatusUpdate(int status)
 {
     [_callbacks connectionStatusUpdate:status];
@@ -550,6 +560,7 @@ void ClSetHdrMode(bool enabled)
     [_callbacks setHdrMode:enabled];
 }
 
+#endif
 void ClRumbleTriggers(uint16_t controllerNumber, uint16_t leftTriggerMotor, uint16_t rightTriggerMotor)
 {
     [_callbacks rumbleTriggers:controllerNumber leftTrigger:leftTriggerMotor rightTrigger:rightTriggerMotor];
