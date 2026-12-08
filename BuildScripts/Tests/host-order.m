@@ -10,6 +10,11 @@ enum { BureauCardButtonConnect, BureauCardButtonPair };
 @end
 @implementation TemporaryHost
 @end
+@interface TemporaryApp : NSObject
+@property(strong) TemporaryHost *host;
+@end
+@implementation TemporaryApp
+@end
 @interface BureauCardModel : NSObject
 @property(strong) TemporaryHost *host;
 @property int flame;
@@ -21,7 +26,11 @@ enum { BureauCardButtonConnect, BureauCardButtonPair };
 @end
 static NSString *BureauHostKey(TemporaryHost *host) { return host.uuid; }
 static BOOL BureauHostIsPaired(TemporaryHost *host) { return host.paired; }
-@interface MainFrameViewController : NSObject
+@interface MainFrameViewController : NSObject {
+@public
+    NSString *_bureauSessionHeroKey;
+}
+- (void)prepareToStreamApp:(TemporaryApp *)app;
 - (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<TemporaryHost *> *)hosts;
 @end
 #include "host-order-under-test.inc"
@@ -71,7 +80,48 @@ int main(void) {
             relay.statusOn = NO;
             assert([[list bureauChooseHero:models hosts:hosts] isEqual:native.uuid]);
             assert([list bureauChooseHero:@{} hosts:@[]] == nil);
-            puts("Ordre des PC : fermeture native, réseau local, relais, épinglage et indisponibilité vérifiés.");
+            // Opening a session is an explicit choice. Closing, rediscovery, an old
+            // pin or an open session elsewhere must not replace that choice.
+            TemporaryApp *app = [TemporaryApp new];
+            app.host = native;
+            [list prepareToStreamApp:app];
+            for (int pinned = 0; pinned < 2; pinned++) {
+                if (pinned) [defaults setObject:historical.uuid forKey:settings[2]];
+                else [defaults removeObjectForKey:settings[2]];
+                for (int otherSession = 0; otherSession < 2; otherSession++) {
+                    relay.flame = otherSession ? BureauFlameSession : BureauFlameOnline;
+                    for (int online = 0; online < 2; online++) {
+                        local.statusOn = online; relay.statusOn = YES;
+                        local.flame = BureauFlameSession;
+                        assert([[list bureauChooseHero:models hosts:hosts] isEqual:native.uuid]);
+                        local.flame = BureauFlameOnline;
+                        // Repeated discovery after closing, not just the first frame back.
+                        for (int refresh = 0; refresh < 4; refresh++) {
+                            assert([[list bureauChooseHero:models hosts:hosts] isEqual:native.uuid]);
+                        }
+                    }
+                }
+            }
+            // Choosing another session replaces the selection, with no native-only rule.
+            app.host = historical;
+            [list prepareToStreamApp:app];
+            assert([[list bureauChooseHero:models hosts:hosts] isEqual:historical.uuid]);
+            app.host = native;
+            [list prepareToStreamApp:app];
+            assert([[list bureauChooseHero:models hosts:hosts] isEqual:native.uuid]);
+            // An explicit pin action releases the session choice; the saved pin survives.
+            list->_bureauSessionHeroKey = nil;
+            relay.flame = BureauFlameOnline;
+            assert([[list bureauChooseHero:models hosts:hosts] isEqual:historical.uuid]);
+            [list prepareToStreamApp:app];
+            native.paired = NO;
+            assert([[list bureauChooseHero:models hosts:hosts] isEqual:historical.uuid]);
+            assert(list->_bureauSessionHeroKey == nil);
+            native.paired = YES;
+            [list prepareToStreamApp:app];
+            assert([[list bureauChooseHero:@{historical.uuid:relay} hosts:@[historical]] isEqual:historical.uuid]);
+            assert(list->_bureauSessionHeroKey == nil);
+            puts("Ordre des PC : choix de session conservé après fermeture, épinglage, autre session, redécouverte et retrait vérifiés.");
         } @finally {
             for (NSString *key in settings) {
                 if (saved[key]) [defaults setObject:saved[key] forKey:key];

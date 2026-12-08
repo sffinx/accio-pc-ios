@@ -5688,6 +5688,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     UITapGestureRecognizer *_bureauTipTap;
     BOOL _bureauTipScheduled;
     NSString *_bureauHeroKey;                  // PC in the lead of "Mes PC" (0.11.0-alpha)
+    NSString *_bureauSessionHeroKey;           // explicit session choice, retained when it closes
     CGFloat _bureauHeroHeight;                 // its cell: all the free height, at least its natural one
     CGFloat _bureauHeroNatural;
     BOOL _bureauFittingHero;
@@ -6867,6 +6868,9 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 }
 
 - (void) prepareToStreamApp:(TemporaryApp *)app {
+#if !TARGET_OS_TV
+    _bureauSessionHeroKey = BureauHostKey(app.host);
+#endif
     if (app.host.uuid != nil) {
         [[NSUserDefaults standardUserDefaults] setObject:app.host.uuid forKey:@"MoonlightBureauLastHost"];
 #if !TARGET_OS_TV
@@ -8718,11 +8722,18 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     _bureauFittingHero = NO;
 }
 
-// Who takes the lead, in this order: an open session (the most recent if two); the PC kept in the
+// Keep the explicitly opened PC in front through closing and rediscovery. A different session
+// choice or a manual pin change replaces this choice; a deleted/unpaired PC cannot retain it.
+// Otherwise: an open session (the most recent if two); the PC kept in the
 // lead (⋯ › Garder en tête); the last used PC if it answers, else another paired PC that answers
 // (whether reached locally or through "Accès partout"); the last used, even off; with no paired PC,
 // the first one found, to pair it
 - (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<TemporaryHost *> *)hosts {
+    BureauCardModel *selected = _bureauSessionHeroKey ? models[_bureauSessionHeroKey] : nil;
+    if (selected && BureauHostIsPaired(selected.host)) {
+        return _bureauSessionHeroKey;
+    }
+    _bureauSessionHeroKey = nil;
     if (models.count == 0) {
         return nil;
     }
@@ -9624,7 +9635,10 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
             self.navigationController.topViewController == self && !UIAccessibilityIsReduceMotionEnabled()) {
             glideFrom = [row.bureauHearth convertRect:row.bureauHearth.bounds toView:list];
         }
-        BureauDiagEvent(@"hero", @{@"pc": models[hero].host.name ?: @"", @"glide": @(!CGRectIsNull(glideFrom))});
+        BureauDiagEvent(@"hero", @{@"pc": models[hero].host.name ?: @"", @"glide": @(!CGRectIsNull(glideFrom)),
+            @"session_choice": @([hero isEqualToString:_bureauSessionHeroKey]),
+            @"pinned": @([hero isEqualToString:[defaults stringForKey:@"MoonlightBureauPinned"]]),
+            @"session": @(models[hero].flame == BureauFlameSession)});
         [defaults setObject:hero forKey:@"MoonlightBureauHero"];
     }
     _bureauHeroKey = hero;
@@ -10224,13 +10238,15 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     }
     NSMutableArray *general = [NSMutableArray array];
     if (paired) {
-        // Garder en tête (0.11.0-alpha): this PC stays in the lead of "Mes PC" (a session open on
-        // another PC still goes first); off, the lead follows the last used PC
+        // A manual pin change deliberately releases the current session's retained position.
         [general addObject:@{@"t": @"Garder en tête", @"i": @"pin",
                              @"on": BureauCopy(^BOOL {
                                  return [[[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauPinned"] isEqualToString:key];
                              }),
                              @"set": BureauCopy(^(BOOL on) {
+                                 MainFrameViewController *owner = weakSelf;
+                                 if (!owner) return;
+                                 owner->_bureauSessionHeroKey = nil;
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
                                  if (on) {
                                      [defaults setObject:key forKey:@"MoonlightBureauPinned"];
@@ -10238,7 +10254,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
                                      [defaults removeObjectForKey:@"MoonlightBureauPinned"];
                                  }
                                  BureauDiagEvent(@"pin", @{@"pc": host.name ?: @"", @"on": @(on)});
-                                 [weakSelf bureauReloadList];
+                                 [owner bureauReloadList];
                              })}];
     }
     [sections addObject:[general arrayByAddingObjectsFromArray:@[
