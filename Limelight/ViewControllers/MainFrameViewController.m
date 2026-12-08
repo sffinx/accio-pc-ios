@@ -8720,7 +8720,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
 
 // Who takes the lead, in this order: an open session (the most recent if two); the PC kept in the
 // lead (⋯ › Garder en tête); the last used PC if it answers, else another paired PC that answers
-// (away from home: the one "Accès partout" reaches); the last used, even off; with no paired PC,
+// (whether reached locally or through "Accès partout"); the last used, even off; with no paired PC,
 // the first one found, to pair it
 - (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<TemporaryHost *> *)hosts {
     if (models.count == 0) {
@@ -8756,7 +8756,9 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     }
     for (NSString *key in byUse) {
         BureauCardModel *m = models[key];
-        if (BureauHostIsPaired(m.host) && m.statusOn && m.reach != BureauReachOtherPC) {
+        // The relay serving another PC does not make this reachable LAN host unavailable.
+        // In particular, closing its session must not demote the last-used native profile.
+        if (BureauHostIsPaired(m.host) && m.statusOn) {
             return key;
         }
     }

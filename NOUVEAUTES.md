@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.13.4-alpha
+
+- Le dernier PC utilisé reste en tête après déconnexion lorsqu’il répond sur le réseau local, même si Tailscale dessert un autre PC.
+
 ## 0.13.3-alpha
 
 - Correction du message « Applis du PC indisponibles » à la réouverture de l’application.
