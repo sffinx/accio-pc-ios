@@ -19,7 +19,8 @@ int main(void) {
             CHECK([a.token isEqual:@"ABCDEFGHIJKLMNOP"] && [a.pin isEqual:@"1234"]);
         }
         for (NSString *port in @[@"0", @"3", @"65527", @"65536", @"-1", @"abc"]) {
-            CHECK(![BureauAssociation associationFromQRCode:[NSString stringWithFormat:@"ACCIO:2:%@:%@", body, port] newer:NULL]);
+            NSString *qr = [NSString stringWithFormat:@"ACCIO:2:%@:%@", body, port];
+            CHECK(![BureauAssociation associationFromQRCode:qr newer:NULL]);
         }
         NSMutableDictionary *box = [@{@"jeton":@"ABCDEFGHIJKLMNOP", @"empreinte":[@"ab" stringByPaddingToLength:64 withString:@"ab" startingAtIndex:0],
             @"code":@"1234", @"port":@51989, @"nom":@"Bureau"} mutableCopy];
