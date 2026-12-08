@@ -52,6 +52,8 @@ static BOOL BureauOnPhoneLAN(NSString *ip) {
 @implementation DiscoveryWorker {
     TemporaryHost* _host;
     NSString* _uniqueId;
+    NSTimeInterval _nativeRouteSearchAt;
+    NSUInteger _nativeRoutePeerOffset;
 }
 
 static const float POLL_RATE = 2.0f; // Poll every 2 seconds
@@ -293,10 +295,55 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     }
 }
 
+// Runs on the discovery worker, never on the UI thread. A cold installation or
+// a PC joining Tailscale after the phone left home must not require another LAN visit.
+- (void)discoverNativeRoute {
+#if !TARGET_OS_TV
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (self.cancelled || (_nativeRouteSearchAt && now - _nativeRouteSearchAt < 10) ||
+        _host.pairState != PairStatePaired || ![_host usesNativeTransport]) return;
+    NSDictionary *known = [DiscoveryWorker bureauNativeRouteForHost:_host];
+    if (known && MBTailscaleNativeReady(_host.uuid.UTF8String) == 1) return;
+    unsigned short base = _host.nativePort > 12 ? _host.nativePort - 9 :
+        (known ? [known[@"base"] unsignedShortValue] :
+            [Utils addressPortStringToPort:_host.localAddress ?: _host.address]);
+    if (base < 4 || base > 65526) return;
+    char *json = MBTailscaleNativeCandidates();
+    if (!json) return;
+    NSData *data = [NSData dataWithBytes:json length:strlen(json)];
+    free(json);
+    NSArray *peers = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![peers isKindOfClass:NSArray.class] || !peers.count) return;
+    _nativeRouteSearchAt = now;
+    NSString *key = [_host.uuid copy];
+    NSData *certificate = [_host.serverCert copy];
+    for (NSUInteger i = 0; i < MIN(peers.count, 4u) && !self.cancelled; ++i) {
+        NSString *ip = peers[_nativeRoutePeerOffset++ % peers.count];
+        if (![ip isKindOfClass:NSString.class]) continue;
+        int trial = MBTailscaleNativeProbeRoute(key.UTF8String, ip.UTF8String, base);
+        if (trial <= 3) continue;
+        BOOL authenticated = BureauCompanionReachable(@"127.0.0.1", trial - 3, certificate);
+        BOOL current = !self.cancelled && [_host usesNativeTransport] &&
+            _host.pairState == PairStatePaired && [_host.serverCert isEqual:certificate] &&
+            ![[BureauCanal shared] activeAddress:key].length;
+        BOOL adopted = MBTailscaleNativeFinishProbe(key.UTF8String, trial, authenticated && current) == 1;
+        if (!adopted) continue;
+        [NSUserDefaults.standardUserDefaults setObject:@{@"cert":certificate, @"ip":ip, @"base":@(base)}
+            forKey:[@"AccioNativeRoute." stringByAppendingString:key]];
+        BureauDiagEvent(@"native_route_found", @{});
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:@"AccioNativeRouteChanged" object:nil];
+        });
+        break;
+    }
+#endif
+}
+
 // A native PC has no GameStream serverinfo. Reachability follows the pinned Accio channel.
 - (BOOL)discoverNativeHost {
     if (![_host usesNativeTransport]) return NO;
     NSString *address = [[BureauCanal shared] activeAddress:_host.uuid];
+    if (!address.length) [self discoverNativeRoute];
     BOOL ready = address.length && _host.nativePort && _host.nativeServerPin.length == 32;
     _host.state = ready ? StateOnline : StateOffline;
     if (ready) _host.activeAddress = address;

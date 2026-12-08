@@ -11442,6 +11442,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     }
     
 #if !TARGET_OS_TV
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"AccioNativeRouteChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauWatchCompanions)
+                                                 name:@"AccioNativeRouteChanged" object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSessionClosed" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(beginForegroundRefresh)
                                                  name:@"MoonlightBureauSessionClosed" object:nil];

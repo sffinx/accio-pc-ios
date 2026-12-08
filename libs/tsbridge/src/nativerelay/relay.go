@@ -25,6 +25,7 @@ type Manager struct {
 
 type route struct {
 	manager               *Manager
+	owner                 string
 	ip                    string
 	remoteBase, localBase int
 	tcp                   net.Listener
@@ -44,8 +45,12 @@ func New(dial DialFunc) *Manager {
 // Ensure is idempotent and does no network discovery. The caller supplies only
 // metadata received from an authenticated companion and bound to its saved pin.
 func (m *Manager) Ensure(key, ip string, base int) (int, error) {
+	return m.ensure(key, key, ip, base)
+}
+
+func (m *Manager) ensure(key, owner, ip string, base int) (int, error) {
 	a, err := netip.ParseAddr(ip)
-	if key == "" || len(key) > 256 || err != nil || !netip.MustParsePrefix("100.64.0.0/10").Contains(a) || base < 4 || base > 65526 {
+	if key == "" || owner == "" || len(key) > 256 || err != nil || !netip.MustParsePrefix("100.64.0.0/10").Contains(a) || base < 4 || base > 65526 {
 		return 0, errors.New("route native invalide")
 	}
 	m.mu.Lock()
@@ -78,7 +83,7 @@ func (m *Manager) Ensure(key, ip string, base int) (int, error) {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		r := &route{manager: m, ip: ip, remoteBase: base, localBase: control + 3,
+		r := &route{manager: m, owner: owner, ip: ip, remoteBase: base, localBase: control + 3,
 			tcp: tcp, udp: udp, ctx: ctx, cancel: cancel, connections: make(map[net.Conn]bool)}
 		m.routes[key] = r
 		go r.serveTCP()
@@ -127,7 +132,7 @@ func (m *Manager) Retain(keys map[string]bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for key, r := range m.routes {
-		if !keys[key] {
+		if !keys[r.owner] {
 			r.closeLocked()
 			delete(m.routes, key)
 		}

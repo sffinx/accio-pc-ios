@@ -46,3 +46,8 @@ int MBTailscaleNativeReady(const char *key);
 int MBTailscaleNativeMediaPort(const char *key, int localBase, int remotePort);
 void MBTailscaleNativeRetain(const char *keysJSON);
 void MBTailscaleNativeForget(const char *key);
+// Cold remote discovery. Candidates are online tailnet IPs, not trusted identities.
+// Free the JSON list. Adopt a trial only after pinned mutual TLS succeeds.
+char *MBTailscaleNativeCandidates(void);
+int MBTailscaleNativeProbeRoute(const char *key, const char *ip, int remoteBase);
+int MBTailscaleNativeFinishProbe(const char *key, int localBase, int authenticated);

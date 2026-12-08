@@ -64,6 +64,29 @@ func MBTailscaleNativeRetain(keys *C.char) {
 //export MBTailscaleNativeForget
 func MBTailscaleNativeForget(key *C.char) { nativeRoutes.Forget(C.GoString(key)) }
 
+//export MBTailscaleNativeCandidates
+func MBTailscaleNativeCandidates() *C.char {
+	data, _ := json.Marshal(nativeRoutes.OnlinePeers())
+	return C.CString(string(data))
+}
+
+//export MBTailscaleNativeProbeRoute
+func MBTailscaleNativeProbeRoute(key, ip *C.char, base C.int) C.int {
+	port, err := nativeRoutes.ProbeRoute(C.GoString(key), C.GoString(ip), int(base))
+	if err != nil {
+		return 0
+	}
+	return C.int(port)
+}
+
+//export MBTailscaleNativeFinishProbe
+func MBTailscaleNativeFinishProbe(key *C.char, base, authenticated C.int) C.int {
+	if nativeRoutes.FinishProbe(C.GoString(key), int(base), authenticated == 1) {
+		return 1
+	}
+	return 0
+}
+
 func updateNativePeers(st *ipnstate.Status) {
 	mu.Lock()
 	active := st.BackendState == "Running" && !(paused && !probing) && !loggedOut

@@ -6,6 +6,7 @@
 // Only the surrounding platform and transport are substituted. The catalogue,
 // identity binding and response construction below come from production sources.
 #define Log(...) ((void)0)
+#define BureauDiagEvent(...) ((void)0)
 enum { PairStateUnpaired, PairStatePaired };
 enum { StateOffline, StateOnline };
 @interface TemporaryHost : NSObject
@@ -80,8 +81,12 @@ static NSUInteger historicalRequests;
 @interface ConnectionHelper : NSObject
 + (AppListResponse *)getAppListForHost:(TemporaryHost *)host;
 @end
-@interface DiscoveryWorker : NSObject
+@interface DiscoveryWorker : NSOperation {
+    NSTimeInterval _nativeRouteSearchAt;
+    NSUInteger _nativeRoutePeerOffset;
+}
 @property(strong) TemporaryHost *host;
+- (void)discoverNativeRoute;
 - (BOOL)discoverNativeHost;
 + (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
 + (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host;
@@ -95,6 +100,29 @@ static int MBTailscaleNativeRoute(const char *key, const char *ip, int base) {
 }
 static int MBTailscaleNativeReady(const char *key) { assert(key && *key); return nativeRelayReady; }
 static void MBTailscaleNativeForget(const char *key) { assert(key && *key); }
+static NSArray *candidatePeers;
+static NSUInteger probeCalls, rejectedProbes, adoptedProbes;
+static BOOL allowProbeAdoption = YES;
+static BOOL validProbeCertificate = YES;
+static char *MBTailscaleNativeCandidates(void) {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:candidatePeers ?: @[] options:0 error:nil];
+    return strdup([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
+}
+static int MBTailscaleNativeProbeRoute(const char *key, const char *ip, int base) {
+    assert(key && *key && base == 52989);
+    probeCalls++;
+    return strcmp(ip, "100.64.0.10") == 0 ? 55003 : 55013;
+}
+static BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *certificate) {
+    assert([address isEqual:@"127.0.0.1"] && [certificate isEqual:liveCertificate]);
+    return port == 55000 && validProbeCertificate;
+}
+static int MBTailscaleNativeFinishProbe(const char *key, int base, int authenticated) {
+    assert(key && *key && base > 3);
+    if (!authenticated || !allowProbeAdoption) { rejectedProbes++; return 0; }
+    adoptedProbes++;
+    return 1;
+}
 static BOOL BureauRelayUp;
 static BOOL onLAN = YES;
 static BOOL BureauOnPhoneLAN(NSString *ip) { (void)ip; return onLAN; }
@@ -224,6 +252,50 @@ int main(void) {
             assert([DiscoveryWorker bureauAddressesForHost:nil].count == 0);
             assert([DiscoveryWorker bureauControlAddressesForHost:nil].count == 0);
             assert([DiscoveryWorker bureauControlAddressesForHost:[TemporaryHost new]].count == 0);
+            // First remote connection with no route learned on LAN. Only the
+            // peer authenticated with the paired certificate may become a route.
+            NSString *routeKey = [@"AccioNativeRoute." stringByAppendingString:host.uuid];
+            [defaults removeObjectForKey:routeKey];
+            liveAddress = nil;
+            host.nativePort = 0;
+            host.nativeServerPin = nil;
+            nativeRelayReady = NO;
+            candidatePeers = @[@"100.64.0.9", @"100.64.0.10"];
+            DiscoveryWorker *cold = [DiscoveryWorker new];
+            cold.host = host;
+            assert([cold discoverNativeHost]);
+            assert(probeCalls == 2 && rejectedProbes == 1 && adoptedProbes == 1);
+            assert(host.state == StateOffline); // Route discovery is not pc.etat.
+            assert([[defaults dictionaryForKey:routeKey][@"ip"] isEqual:@"100.64.0.10"]);
+            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            [cold discoverNativeRoute];
+            assert(probeCalls == 2); // No repeated scan within the backoff.
+            [defaults removeObjectForKey:routeKey];
+            DiscoveryWorker *cancelled = [DiscoveryWorker new];
+            cancelled.host = host;
+            [cancelled cancel];
+            [cancelled discoverNativeRoute];
+            assert(probeCalls == 2);
+            host.pairState = PairStateUnpaired;
+            DiscoveryWorker *unpaired = [DiscoveryWorker new];
+            unpaired.host = host;
+            [unpaired discoverNativeRoute];
+            assert(probeCalls == 2);
+            host.pairState = PairStatePaired;
+            validProbeCertificate = NO;
+            DiscoveryWorker *wrongCertificate = [DiscoveryWorker new];
+            wrongCertificate.host = host;
+            [wrongCertificate discoverNativeRoute];
+            assert(probeCalls == 4 && adoptedProbes == 1 && ![defaults objectForKey:routeKey]);
+            validProbeCertificate = YES;
+            allowProbeAdoption = NO;
+            DiscoveryWorker *paused = [DiscoveryWorker new];
+            paused.host = host;
+            [paused discoverNativeRoute];
+            assert(probeCalls == 6 && adoptedProbes == 1 && ![defaults objectForKey:routeKey]);
+            candidatePeers = nil;
+            allowProbeAdoption = YES;
+            [DiscoveryWorker bureauLearnNativeRouteForHost:host state:routedState];
             host.serverCert = [@"different-identity" dataUsingEncoding:NSUTF8StringEncoding];
             assert(![host usesNativeTransport]);
             assert([DiscoveryWorker bureauNativeTailnetAddressForHost:host] == nil);
