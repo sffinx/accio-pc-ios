@@ -6484,6 +6484,14 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     NSMutableArray<NSArray *> *first = [NSMutableArray array];
     NSMutableArray<NSArray *> *then = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (NSArray *candidate in [_discMan bureauNativeCodeCandidates]) {
+        NSString *ip = candidate[0];
+        if (![DiscoveryWorker bureauIsOnPhoneNetwork:ip]) continue;
+        NSString *key = [NSString stringWithFormat:@"%@:%@", ip, candidate[1]];
+        if ([seen containsObject:key]) continue;
+        [seen addObject:key];
+        [first addObject:candidate];
+    }
     @synchronized (hostList) {
         for (TemporaryHost *host in hostList) {
             NSMutableArray *addresses = [[DiscoveryWorker bureauAddressesForHost:host] mutableCopy];

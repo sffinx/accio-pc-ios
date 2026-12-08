@@ -57,6 +57,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nvstream._tcp</string>
+		<string>_punktfunk._udp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Pour lire le QR code du PC.</string>

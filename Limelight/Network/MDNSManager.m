@@ -8,6 +8,7 @@
 
 #import "MDNSManager.h"
 #import "TemporaryHost.h"
+#import "BureauNativeDiscovery.h"
 
 #include <arpa/inet.h>
 
@@ -15,12 +16,15 @@
 
 @implementation MDNSManager {
     NSNetServiceBrowser* mDNSBrowser;
+    NSNetServiceBrowser* nativeBrowser;
+    NSMutableDictionary<NSString *, NSArray<NSArray *> *> *nativeCandidates;
     NSMutableArray* services;
     BOOL scanActive;
     BOOL timerPending;
 }
 
 static NSString* NV_SERVICE_TYPE = @"_nvstream._tcp";
+static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
 
 - (id) initWithCallback:(id<MDNSCallback>)callback {
     self = [super init];
@@ -31,6 +35,9 @@ static NSString* NV_SERVICE_TYPE = @"_nvstream._tcp";
     
     mDNSBrowser = [[NSNetServiceBrowser alloc] init];
     [mDNSBrowser setDelegate:self];
+    nativeBrowser = [[NSNetServiceBrowser alloc] init];
+    nativeBrowser.delegate = self;
+    nativeCandidates = [NSMutableDictionary dictionary];
     
     services = [[NSMutableArray alloc] init];
     
@@ -61,10 +68,20 @@ static NSString* NV_SERVICE_TYPE = @"_nvstream._tcp";
     Log(LOG_I, @"Stopping mDNS discovery");
     scanActive = FALSE;
     [mDNSBrowser stop];
+    [nativeBrowser stop];
 }
 
 - (void) forgetHosts {
     [services removeAllObjects];
+    @synchronized (nativeCandidates) { [nativeCandidates removeAllObjects]; }
+}
+
+- (NSArray<NSArray *> *)bureauNativeCodeCandidates {
+    NSMutableArray *result = [NSMutableArray array];
+    @synchronized (nativeCandidates) {
+        for (NSArray *addresses in nativeCandidates.allValues) [result addObjectsFromArray:addresses];
+    }
+    return result;
 }
 
 + (NSString*)sockAddrToString:(NSData*)addrData {
@@ -173,6 +190,15 @@ static NSString* NV_SERVICE_TYPE = @"_nvstream._tcp";
 }
 
 - (void)netServiceDidResolveAddress:(NSNetService *)service {
+    if ([service.type isEqualToString:NATIVE_SERVICE_TYPE] ||
+        [service.type isEqualToString:[NATIVE_SERVICE_TYPE stringByAppendingString:@"."]]) {
+        NSData *record = service.TXTRecordData;
+        NSDictionary *txt = record.length ? [NSNetService dictionaryFromTXTRecordData:record] : @{};
+        NSArray *candidates = BureauNativeCodeCandidates(service.addresses, service.port, txt[@"proto"]);
+        NSString *key = [service.domain stringByAppendingString:service.name];
+        @synchronized (nativeCandidates) { nativeCandidates[key] = candidates; }
+        return;
+    }
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         NSArray<NSData*>* addresses = [service addresses];
         
@@ -252,12 +278,19 @@ static NSString* NV_SERVICE_TYPE = @"_nvstream._tcp";
         [aNetService setDelegate:self];
         [aNetService resolveWithTimeout:5];
         [services addObject:aNetService];
+    } else if (aNetServiceBrowser == nativeBrowser) {
+        [aNetService setDelegate:self];
+        [aNetService resolveWithTimeout:5];
     }
 }
 
 - (void)netServiceBrowser:(NSNetServiceBrowser *)aNetServiceBrowser didRemoveService:(NSNetService *)aNetService moreComing:(BOOL)moreComing {
     Log(LOG_I, @"Removing service: %@", aNetService);
     [services removeObject:aNetService];
+    if (aNetServiceBrowser == nativeBrowser) {
+        NSString *key = [aNetService.domain stringByAppendingString:aNetService.name];
+        @synchronized (nativeCandidates) { [nativeCandidates removeObjectForKey:key]; }
+    }
 }
 
 - (void)netServiceBrowser:(NSNetServiceBrowser *)aNetServiceBrowser didNotSearch:(NSDictionary *)errorDict {
@@ -276,6 +309,8 @@ static NSString* NV_SERVICE_TYPE = @"_nvstream._tcp";
     Log(LOG_D, @"Restarting mDNS search");
     [mDNSBrowser stop];
     [mDNSBrowser searchForServicesOfType:NV_SERVICE_TYPE inDomain:@""];
+    [nativeBrowser stop];
+    [nativeBrowser searchForServicesOfType:NATIVE_SERVICE_TYPE inDomain:@""];
     
     // Search again in 5 seconds. We need to do this because
     // we want more aggressive querying than Bonjour will normally

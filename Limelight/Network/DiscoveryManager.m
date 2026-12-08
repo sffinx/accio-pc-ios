@@ -31,6 +31,10 @@
     BOOL shouldDiscover;
 }
 
+- (NSArray<NSArray *> *)bureauNativeCodeCandidates {
+    return [_mdnsMan bureauNativeCodeCandidates];
+}
+
 - (id)initWithHosts:(NSArray *)hosts andCallback:(id<DiscoveryCallback>)callback {
     self = [super init];
     

@@ -22,6 +22,7 @@
 - (void) searchForHosts;
 - (void) stopSearching;
 - (void) forgetHosts;
+- (NSArray<NSArray *> *)bureauNativeCodeCandidates;
 
 @end
 

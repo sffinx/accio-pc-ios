@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "../../Limelight/Network/BureauNativeDiscovery.h"
 #define CHECK(v) do { if (!(v)) { fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #v); exit(1); } } while (0)
 @interface Utils : NSObject
 + (NSData *)hexToBytes:(NSString *)hex;
@@ -8,6 +9,24 @@
 
 int main(void) {
     @autoreleasepool {
+        NSData *proto = [@"punktfunk/2" dataUsingEncoding:NSUTF8StringEncoding];
+        struct sockaddr_in address = {.sin_family=AF_INET};
+        CHECK(inet_pton(AF_INET, "192.0.2.10", &address.sin_addr) == 1);
+        NSData *record = [NSData dataWithBytes:&address length:sizeof(address)];
+        NSArray *candidates = BureauNativeCodeCandidates(@[record, record], 52998, proto);
+        CHECK(candidates.count == 1);
+        CHECK(([candidates[0] isEqual:@[@"192.0.2.10", @52989]]));
+        CHECK([candidates[0][1] unsignedShortValue] - 3 == 52986);
+        CHECK(BureauNativeCodeCandidates(@[record], 12, proto).count == 0);
+        CHECK(BureauNativeCodeCandidates(@[record], 65536, proto).count == 0);
+        CHECK(BureauNativeCodeCandidates(@[record], 52998, nil).count == 0);
+        CHECK(BureauNativeCodeCandidates(@[record], 52998, [@"punktfunk/1" dataUsingEncoding:NSUTF8StringEncoding]).count == 0);
+        CHECK(BureauNativeCodeCandidates(@[[NSMutableData dataWithLength:1]], 52998, proto).count == 0);
+        for (NSString *invalid in @[@"0.0.0.0", @"127.0.0.1", @"224.0.0.251", @"255.255.255.255"]) {
+            CHECK(inet_pton(AF_INET, invalid.UTF8String, &address.sin_addr) == 1);
+            NSData *bad = [NSData dataWithBytes:&address length:sizeof(address)];
+            CHECK(BureauNativeCodeCandidates(@[bad], 52998, proto).count == 0);
+        }
         NSString *body = @"ABCDEFGHIJKLMNOP:AAAAAAAAAAAAAAAAAAAAAAAAAA:1234:7F000001";
         for (int version = 1; version <= 3; version++) {
             BOOL newer = NO;
@@ -32,6 +51,6 @@ int main(void) {
             if ([engine isEqual:@"autre"] || [engine isEqual:@42]) CHECK(!a);
             else CHECK(a && a.manual && a.fingerprint.length == 32 && a.native == [engine isEqual:@"natif"]);
         }
-        puts("Association : QR historique et natif, code manuel, ports et moteur inconnus vérifiés.");
+        puts("Association : découverte native indépendante des PC connus, ports, QR, code et refus des annonces invalides vérifiés.");
     }
 }
