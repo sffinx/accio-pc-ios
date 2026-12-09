@@ -4,7 +4,7 @@ name: IPA Accio PC
 on:
   push:
     branches:
-      - bureau
+      - main
   workflow_dispatch:
     inputs:
       macos_runner:
@@ -67,7 +67,7 @@ jobs:
                   published = json.loads(r.stdout)["apps"][0]["versions"][0]["version"]
               except (ValueError, KeyError, IndexError):
                   published = None
-          if published == version and os.environ.get("GITHUB_REF") == "refs/heads/bureau":
+          if published == version and os.environ.get("GITHUB_REF") == "refs/heads/main":
               sys.exit(f"La version {version} est déjà publiée : ajoute une nouvelle section en tête de NOUVEAUTES.md.")
           # SideStore affiche du texte brut : puces rondes
           plain = "\n".join(("• " + l[2:]) if l.startswith("- ") else l for l in body.splitlines())
@@ -226,7 +226,7 @@ jobs:
           retention-days: 30
 
   publish:
-    if: github.ref == 'refs/heads/bureau'
+    if: github.ref == 'refs/heads/main'
     needs: ipa
     runs-on: macos-latest
     permissions:
@@ -255,7 +255,7 @@ jobs:
           notes = open("nouveautes.txt", encoding="utf-8").read().strip()
           # Une adresse par build : une adresse fixe laisse SideStore réutiliser une IPA ou une source en cache
           url = f"https://github.com/{repo}/releases/download/latest/AccioPC-{build}.ipa"
-          icon = f"https://raw.githubusercontent.com/{repo}/bureau/AccioPC/Images.xcassets/AppIcon.appiconset/AppIcon.png"
+          icon = f"https://raw.githubusercontent.com/{repo}/main/AccioPC/Images.xcassets/AppIcon.appiconset/AppIcon.png"
           desc = ("Le bureau du PC Windows sur l'iPhone, partout : Tailscale intégré, presse-papiers partagé, "
                   "mode données, souris façon trackpad.")
           source = {

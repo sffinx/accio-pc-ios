@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.14.0-alpha
+
+- Nettoyage des anciens composants de connexion et des noms affichés, avec conservation des réglages et des PC associés.
+- Ajout par adresse raccordé à l’association sécurisée par code Accio PC.
+- Test du réseau effectué auprès du compagnon sélectionné.
+
 ## 0.13.9-alpha
 
 - Correction de l’image étirée lorsque l’écran du PC n’a pas les mêmes proportions que l’iPhone, avec conservation du placement de la souris et du zoom.

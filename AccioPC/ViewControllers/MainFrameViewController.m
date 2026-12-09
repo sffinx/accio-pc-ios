@@ -21,7 +21,7 @@
 #import "WakeOnLanManager.h"
 #import "AppListResponse.h"
 #import "DiscoveryWorker.h"
-#import "BureauNativeDiscovery.h"
+#import "../Network/BureauNativeDiscovery.h"
 #import "StreamFrameViewController.h"
 #import "LoadingFrameViewController.h"
 #import "ComputerScrollView.h"
