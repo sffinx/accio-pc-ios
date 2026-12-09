@@ -5644,14 +5644,12 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     NSString* _uniqueId;
     NSData* _clientCert;
     AccioDecouverte* _discMan;
-    AppAssetManager* _appManager;
     StreamConfiguration* _streamConfig;
     UIViewController* _pairAlert;
     LoadingFrameViewController* _loadingFrame;
     UIScrollView* hostScrollView;
     FrontViewPosition currentPosition;
     NSArray* _sortedAppList;
-    NSCache* _boxArtCache;
     bool _background;
     NSUInteger _catalogueGeneration;
     // Accio PC: launch the PC's app as soon as its list is known (shortcut, resume)
@@ -5920,8 +5918,6 @@ static NSMutableSet* hostList;
                 }
                 
                 [self updateAppsForHost:host];
-                [self->_appManager stopRetrieving];
-                if (![host usesNativeTransport]) [self->_appManager retrieveAssetsFromHost:host];
                 [self hideLoadingFrame: ^{
                     [self bureauAutoLaunchIfPending:host];
                 }];
@@ -6014,7 +6010,6 @@ static NSMutableSet* hostList;
         [cover hideAfter:0];
     }
     
-    [_appManager stopRetrieving];
     _showHiddenApps = NO;
     _selectedHost = nil;
     _sortedAppList = nil;
@@ -6023,16 +6018,6 @@ static NSMutableSet* hostList;
     [self disableUpButton];
 
     [self bureauReloadList];
-}
-
-- (void) receivedAssetForApp:(AccioApp*)app {
-    // Update the box art cache now so we don't have to do it
-    // on the main thread
-    [self updateBoxArtCacheForApp:app];
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self bureauReloadList];
-    });
 }
 
 - (void)displayDnsFailedDialog {
@@ -6641,7 +6626,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 - (void)appLongClicked:(AccioApp *)app view:(UIView *)view {
     AccioTrace(AccioDebug, @"Long clicked app: %@", app.name);
     
-    [_appManager stopRetrieving];
     
     if (currentPosition != FrontViewPositionLeft) {
         // This must not be animated because we need the position
@@ -6691,16 +6675,15 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                                         AccioTrace(AccioInfo, @"Quitting application: %@", currentApp.name);
                                         [self showLoadingFrame: ^{
                                             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                                                HttpResponse* quitResponse = [[HttpResponse alloc] init];
                                                 [self->_discMan suspendre:app.host];
                                                 NSString *reply = BureauUsesNativeHost(app.host)
                                                     ? BureauQuitNativeHost(app.host, app.host.activeAddress) : nil;
-                                                quitResponse.statusCode = [reply isEqual:@"OK"] ? 200 : 503;
-                                                if (quitResponse.statusCode == 200) app.host.currentGame = @"0";
+                                                BOOL quit = [reply isEqual:@"OK"];
+                                                if (quit) app.host.currentGame = @"0";
                                                 [self->_discMan reprendre:app.host];
 
                                                 // If it fails, display an error and stop the current operation
-                                                if (quitResponse.statusCode != 200) {
+                                                if (!quit) {
                                                     dispatch_async(dispatch_get_main_queue(), ^{
                                                         // The card is made on the main thread, like all UIKit
                                                         BureauMessageCard* alert = [BureauMessageCard cardWithTitle:@"Impossible de quitter l'appli"
@@ -6759,7 +6742,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 - (void) appClicked:(AccioApp *)app view:(UIView *)view {
     AccioTrace(AccioDebug, @"Clicked app: %@", app.name);
     
-    [_appManager stopRetrieving];
     
     if (currentPosition != FrontViewPositionLeft) {
         // This must not be animated because we need the position
@@ -6896,7 +6878,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _uniqueId = AccioStore.shared.settings.uniqueId;
     _clientCert = [AccioIdentite certificat];
 
-    _appManager = [[AppAssetManager alloc] initWithCallback:self];
     _opQueue = [[NSOperationQueue alloc] init];
     
     // Only initialize the host picker list once
@@ -6904,7 +6885,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         hostList = [[NSMutableSet alloc] init];
     }
     
-    _boxArtCache = [[NSCache alloc] init];
         
     hostScrollView = [[ComputerScrollView alloc] init];
     hostScrollView.frame = CGRectMake(0, self.navigationController.navigationBar.frame.origin.y + self.navigationController.navigationBar.frame.size.height, self.view.frame.size.width, self.view.frame.size.height / 2);
@@ -9651,7 +9631,6 @@ static BOOL BureauHostCanWake(AccioHost *host) {
     }
     BureauDiagEvent(@"open", @{@"pc": host.name ?: @"", @"app": app.name ?: @"", @"known": @(host.appList.count)});
     if (app != nil) {
-        [_appManager stopRetrieving];
         _selectedHost = host;
         _bureauAutoLaunchUntil = nil;
         _bureauPendingFetch = NO;
@@ -10947,8 +10926,6 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     // you cannot restart an NSOperation when it is finished
     [_discMan arreter];
     
-    // Purge the box art cache
-    [_boxArtCache removeAllObjects];
     
     // Remove our lifetime observers to avoid triggering them
     // while streaming
@@ -11124,13 +11101,6 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
             compView.center = CGPointMake([self getCompViewX:compView addComp:addComp prevEdge:prevEdge], hostScrollView.frame.size.height / 2);
             prevEdge = compView.frame.origin.x + compView.frame.size.width;
             [hostScrollView addSubview:compView];
-            
-            // Start jobs to decode the box art in advance
-            for (AccioApp* app in comp.appList) {
-                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-                    [self updateBoxArtCacheForApp:app];
-                });
-            }
         }
     }
     
@@ -11233,53 +11203,6 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     }
 }
 
-// This function forces immediate decoding of the UIImage, rather
-// than the default lazy decoding that results in janky scrolling.
-+ (UIImage*) loadBoxArtForCaching:(AccioApp*)app {
-    UIImage* boxArt;
-    
-    NSData* imageData = [NSData dataWithContentsOfFile:[AppAssetManager boxArtPathForApp:app]];
-    if (imageData == nil) {
-        // No box art on disk
-        return nil;
-    }
-    
-    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)imageData, NULL);
-    CGImageRef cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil);
-    
-    size_t width = CGImageGetWidth(cgImage);
-    size_t height = CGImageGetHeight(cgImage);
-    
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef imageContext =  CGBitmapContextCreate(NULL, width, height, 8, width * 4, colorSpace,
-                                                       (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-    CGColorSpaceRelease(colorSpace);
-
-    CGContextDrawImage(imageContext, CGRectMake(0, 0, width, height), cgImage);
-    
-    CGImageRef outputImage = CGBitmapContextCreateImage(imageContext);
-
-    boxArt = [UIImage imageWithCGImage:outputImage];
-    
-    CGImageRelease(outputImage);
-    CGContextRelease(imageContext);
-    
-    CGImageRelease(cgImage);
-    CFRelease(source);
-    
-    return boxArt;
-}
-
-- (void) updateBoxArtCacheForApp:(AccioApp*)app {
-    if ([_boxArtCache objectForKey:app] == nil) {
-        UIImage* image = [MainFrameViewController loadBoxArtForCaching:app];
-        if (image != nil) {
-            // Add the image to our cache if it was present
-            [_boxArtCache setObject:image forKey:app];
-        }
-    }
-}
-
 - (void) updateAppsForHost:(AccioHost*)host {
     if (host != _selectedHost) {
         AccioTrace(AccioAlerte, @"Mismatched host during app update");
@@ -11302,14 +11225,6 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     [self bureauReloadList];
 }
 
-
-- (void)didReceiveMemoryWarning
-{
-    [super didReceiveMemoryWarning];
-    
-    // Purge the box art cache on low memory
-    [_boxArtCache removeAllObjects];
-}
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
     [self.view endEditing:YES];
