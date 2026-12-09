@@ -27,7 +27,7 @@ enum { BureauCardButtonConnect, BureauCardButtonPair };
 @end
 static NSString *BureauHostKey(AccioHost *host) { return host.uuid; }
 static BOOL BureauHostIsPaired(AccioHost *host) { return host.paired; }
-@interface MainFrameViewController : NSObject {
+@interface AccioAccueil : NSObject {
 @public
     NSString *_bureauSessionHeroKey;
 }
@@ -55,7 +55,7 @@ int main(void) {
             relay.host = historical; relay.statusOn = YES; relay.reach = BureauReachEverywhere;
             NSDictionary *models = @{native.uuid:local, historical.uuid:relay};
             NSArray *hosts = @[historical, native]; // Names can put the old profile first.
-            MainFrameViewController *list = [MainFrameViewController new];
+            AccioAccueil *list = [AccioAccueil new];
             [defaults setObject:@{historical.uuid:@10, native.uuid:@20} forKey:settings[0]];
             [defaults setObject:native.uuid forKey:settings[1]];
             // Same two reachable PCs before and after the native session closes.

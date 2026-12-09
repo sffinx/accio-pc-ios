@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-source = (root / "AccioPC/ViewControllers/MainFrameViewController.m").read_text(encoding="utf-8")
+source = (root / "AccioPC/Ecrans/AccioAccueil.m").read_text(encoding="utf-8")
 parser = source[source.index('static NSString *const BureauBase32Alphabet'):source.index('#pragma mark Scanner')]
 header = (root / "AccioPC/Utility/BureauAssociation.h").read_text(encoding="utf-8")
 header = header[header.index('@interface BureauAssociation'):header.index('// Full-screen camera')]

@@ -10,7 +10,7 @@
 //  same way back: the screen shrinks into the dark of the icon, which flies back into the row. For
 //  those who know Floo powder: you go through the green flame. Nothing is written, all is motion.
 //  Interfaces and small drawing helpers here; the classes are implemented once, in
-//  StreamFrameViewController.m. Header only otherwise: import it by relative path.
+//  AccioEcranSession.m. Header only otherwise: import it by relative path.
 //
 
 #import <UIKit/UIKit.h>
@@ -168,7 +168,7 @@ static inline UIImage *BureauClearImage(CGFloat side) {
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {}];
 }
 
-#pragma mark Live views (implemented in StreamFrameViewController.m)
+#pragma mark Live views (implemented in AccioEcranSession.m)
 
 @class BureauRowHearthView;
 

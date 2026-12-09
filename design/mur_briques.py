@@ -1,6 +1,6 @@
 """Mur de briques autour du foyer (PC accessible seulement sur le même réseau).
 
-Même géométrie que BureauWallBricks() dans MainFrameViewController.m : espace de l'icône
+Même géométrie que BureauWallBricks() dans AccioAccueil.m : espace de l'icône
 (1024), avant le décalage de 20 vers le haut. 11 voussoirs avec une clé au centre, 3 briques
 de chaque côté posées sur le sol élargi (M176 790 H848), joints de largeur constante.
 Les briques sont remplies et tracées de la couleur de la pierre, trait de 8 à joints ronds.

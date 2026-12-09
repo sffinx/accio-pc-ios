@@ -8,7 +8,7 @@
 //  the token as device name and types the pairing code itself; the app checks the PC's
 //  certificate against the fingerprint before any other step.
 //  Header only (not in the Xcode project): import it by relative path. Implemented once, in
-//  MainFrameViewController.m. The manual code exchange is the Rust library libs/acciocode.
+//  AccioAccueil.m. The manual code exchange is the Rust library libs/acciocode.
 //
 
 #import <UIKit/UIKit.h>

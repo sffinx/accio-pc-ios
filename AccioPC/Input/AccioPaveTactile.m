@@ -332,7 +332,7 @@ static BOOL AccioDeplacementNet(CGPoint a, CGPoint b) {
     }
     NSSet<UITouch *> *doigts = [event allTouches];
     if (doigts.count != 2) return;
-        // Accio PC (iOS): the wheel is sent by StreamFrameViewController (bureauWheel:),
+        // Accio PC (iOS): the wheel is sent by AccioEcranSession (bureauWheel:),
         // measured on screen so it does not depend on the zoom.
     if (AccioDeplacementNet([doigts.allObjects.firstObject locationInView:view], originalLocation)) {
         touchMoved = true;

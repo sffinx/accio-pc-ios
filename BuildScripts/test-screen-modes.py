@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-source = (root / "AccioPC/ViewControllers/MainFrameViewController.m").read_text(encoding="utf-8")
+source = (root / "AccioPC/Ecrans/AccioAccueil.m").read_text(encoding="utf-8")
 declarations = source[source.index("typedef NS_ENUM(NSInteger, BureauScreenMode)"):source.index("#if DEBUG", source.index("typedef NS_ENUM(NSInteger, BureauScreenMode)"))]
 # Le réglage de recadrage voisin ne fait pas partie de cette sélection.
 declarations = "\n".join(line for line in declarations.splitlines() if "BUREAU_SCREEN_FILL_KEY" not in line)
