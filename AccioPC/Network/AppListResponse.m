@@ -7,8 +7,8 @@
 //
 
 #import "AppListResponse.h"
-#import "TemporaryApp.h"
-#import "DataManager.h"
+#import "AccioApp.h"
+#import "AccioStore.h"
 
 @implementation AppListResponse {
     NSMutableSet* _appList;

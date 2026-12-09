@@ -12,7 +12,7 @@
 static const float REFRESH_CYCLE = 1.0f;
 
 @implementation UIAppView {
-    TemporaryApp* _app;
+    AccioApp* _app;
     UILabel* _appLabel;
     UIImageView* _appOverlay;
     UIImageView* _appImage;
@@ -22,7 +22,7 @@ static const float REFRESH_CYCLE = 1.0f;
 
 static UIImage* noImage;
 
-- (id) initWithApp:(TemporaryApp*)app cache:(NSCache*)cache andCallback:(id<AppCallback>)callback {
+- (id) initWithApp:(AccioApp*)app cache:(NSCache*)cache andCallback:(id<AppCallback>)callback {
     self = [super init];
     _app = app;
     _callback = callback;

@@ -8,7 +8,7 @@ source = (root / "AccioPC/ViewControllers/MainFrameViewController.m").read_text(
 parser = source[source.index('static NSString *const BureauBase32Alphabet'):source.index('#pragma mark Scanner')]
 header = (root / "AccioPC/Utility/BureauAssociation.h").read_text(encoding="utf-8")
 header = header[header.index('@interface BureauAssociation'):header.index('// Full-screen camera')]
-utils = (root / "AccioPC/Utility/Utils.m").read_text(encoding="utf-8")
+utils = (root / "AccioPC/Utility/BureauServices.m").read_text(encoding="utf-8")
 hex_parser = utils[utils.index('+ (NSData*) hexToBytes:'):utils.index('+ (NSString*) bytesToHex:')]
 with tempfile.TemporaryDirectory(prefix="accio-association-") as temporary:
     work = Path(temporary)

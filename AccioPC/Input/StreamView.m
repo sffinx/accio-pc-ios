@@ -11,7 +11,7 @@
 #import "StreamView.h"
 #import <AVFoundation/AVFoundation.h>
 #include "StreamTypes.h"
-#import "DataManager.h"
+#import "AccioStore.h"
 #import "ControllerSupport.h"
 #import "KeyboardSupport.h"
 #import "RelativeTouchHandler.h"
@@ -56,7 +56,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     self->streamAspectRatio = (float)streamConfig.width / (float)streamConfig.height;
     _bureauVideoSize = CGSizeMake(streamConfig.width, streamConfig.height);
     
-    TemporarySettings* settings = [[[DataManager alloc] init] getSettings];
+    AccioSettings* settings = [AccioStore.shared settings];
     
     keysDown = [[NSMutableSet alloc] init];
     keyInputField = [[KeyboardInputField alloc] initWithFrame:CGRectZero];
@@ -77,14 +77,14 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     onScreenControls = [[OnScreenControls alloc] initWithView:self controllerSup:controllerSupport streamConfig:streamConfig];
     OnScreenControlsLevel level = (OnScreenControlsLevel)[settings.onscreenControls integerValue];
     if (settings.absoluteTouchMode) {
-        Log(LOG_I, @"On-screen controls disabled in absolute touch mode");
+        AccioTrace(AccioInfo, @"On-screen controls disabled in absolute touch mode");
         [onScreenControls setLevel:OnScreenControlsLevelOff];
     }
     else if (level == OnScreenControlsLevelAuto) {
         [controllerSupport initAutoOnScreenControlMode:onScreenControls];
     }
     else {
-        Log(LOG_I, @"Setting manual on-screen controls level: %d", (int)level);
+        AccioTrace(AccioInfo, @"Setting manual on-screen controls level: %d", (int)level);
         [onScreenControls setLevel:level];
     }
     
@@ -354,7 +354,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         return;
     }
     
-    Log(LOG_D, @"Touch down");
+    AccioTrace(AccioDebug, @"Touch down");
     
     // Notify of user interaction and start expiration timer
     [self startInteractionTimer];
@@ -383,11 +383,11 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                 [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyToggleKeyboard object:nil];
             } else
             if (isInputingText) {
-                Log(LOG_D, @"Closing the keyboard");
+                AccioTrace(AccioDebug, @"Closing the keyboard");
                 [keyInputField resignFirstResponder];
                 isInputingText = false;
             } else {
-                Log(LOG_D, @"Opening the keyboard");
+                AccioTrace(AccioDebug, @"Opening the keyboard");
                 // Prepare the textbox used to capture keyboard events.
                 keyInputField.delegate = self;
                 keyInputField.text = @"0";
@@ -631,7 +631,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         return;
     }
     
-    Log(LOG_D, @"Touch up");
+    AccioTrace(AccioDebug, @"Touch up");
     
     hasUserInteracted = YES;
     

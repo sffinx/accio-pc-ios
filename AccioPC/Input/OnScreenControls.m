@@ -244,7 +244,7 @@ static float L3_Y;
             [self hideL3R3]; // Full controls don't need these they have the sticks
             break;
         default:
-            Log(LOG_W, @"Unknown on-screen controls level: %d", (int)_level);
+            AccioTrace(AccioAlerte, @"Unknown on-screen controls level: %d", (int)_level);
             break;
     }
 }

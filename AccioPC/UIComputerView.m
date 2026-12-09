@@ -9,7 +9,7 @@
 #import "UIComputerView.h"
 
 @implementation UIComputerView {
-    TemporaryHost* _host;
+    AccioHost* _host;
     UIImageView* _hostIcon;
     UILabel* _hostLabel;
     UIImageView* _hostOverlay;
@@ -184,7 +184,7 @@ static const int LABEL_DY = 20;
     return self;
 }
 
-- (id) initWithComputer:(TemporaryHost*)host andCallback:(id<HostCallback>)callback {
+- (id) initWithComputer:(AccioHost*)host andCallback:(id<HostCallback>)callback {
     self = [self init];
     _host = host;
     _callback = callback;
@@ -240,7 +240,7 @@ static const int LABEL_DY = 20;
     self.bounds = CGRectMake(x - ITEM_PADDING, y - ITEM_PADDING, width + 2 * ITEM_PADDING, height + 2 * ITEM_PADDING);
 }
 
-- (void) updateContentsForHost:(TemporaryHost*)host {
+- (void) updateContentsForHost:(AccioHost*)host {
     _hostLabel.text = _host.name;
     if (host.state == StateOnline) {
         [_hostSpinner stopAnimating];

@@ -13,9 +13,9 @@
 #import "VideoDecoderRenderer.h"
 #import "StreamManager.h"
 #import "ControllerSupport.h"
-#import "DataManager.h"
+#import "AccioStore.h"
 #import "Connection.h"
-#import "Utils.h"
+#import "AccioOutils.h"
 #import "DiscoveryWorker.h"
 #import "RelativeTouchHandler.h"
 #import "../Utility/BureauDiag.h"
@@ -1821,7 +1821,7 @@ static id BureauSheetBlock(id block) {
 @implementation StreamFrameViewController {
     ControllerSupport *_controllerSupport;
     StreamManager *_streamMan;
-    TemporarySettings *_settings;
+    AccioSettings *_settings;
     NSTimer *_inactivityTimer;
     NSTimer *_statsUpdateTimer;
     UITapGestureRecognizer *_menuTapGestureRecognizer;
@@ -1952,7 +1952,7 @@ static id BureauSheetBlock(id block) {
     
     [UIApplication sharedApplication].idleTimerDisabled = YES;
     
-    _settings = [[[DataManager alloc] init] getSettings];
+    _settings = [AccioStore.shared settings];
     _bureauStreamStart = [NSProcessInfo processInfo].systemUptime;
     BureauActiveStream = self;
     
@@ -2428,7 +2428,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         return;
     }
     // Terminate the stream if the app is inactive for 60 seconds
-    Log(LOG_I, @"Starting inactivity termination timer");
+    AccioTrace(AccioInfo, @"Starting inactivity termination timer");
     _inactivityTimer = [NSTimer scheduledTimerWithTimeInterval:60
                                                       target:self
                                                     selector:@selector(inactiveTimerExpired:)
@@ -2437,7 +2437,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void)inactiveTimerExpired:(NSTimer*)timer {
-    Log(LOG_I, @"Terminating stream after inactivity");
+    AccioTrace(AccioInfo, @"Terminating stream after inactivity");
 
     [self returnToMainFrame];
     
@@ -2445,7 +2445,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void)bureauBackgroundExpired {
-    Log(LOG_I, @"Accio PC: 30 minutes in the background, closing the session");
+    AccioTrace(AccioInfo, @"Accio PC: 30 minutes in the background, closing the session");
     _inactivityTimer = nil;
     [MainFrameViewController bureauRequestResume]; // coming back later still reconnects
     [self returnToMainFrame];
@@ -2465,7 +2465,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     }
     // Stop the background timer, since we're foregrounded again
     if (_inactivityTimer != nil) {
-        Log(LOG_I, @"Stopping inactivity timer after becoming active again");
+        AccioTrace(AccioInfo, @"Stopping inactivity timer after becoming active again");
         [_inactivityTimer invalidate];
         _inactivityTimer = nil;
     }
@@ -2479,7 +2479,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     // After 30 minutes in the background the session is closed to save data and battery;
     // coming back then reconnects automatically. If iOS stops the app anyway (call,
     // another app taking the audio), the reconnection also happens on return.
-    Log(LOG_I, @"Accio PC: staying connected in the background");
+    AccioTrace(AccioInfo, @"Accio PC: staying connected in the background");
     _bureauInBackground = YES;
     [MainFrameViewController bureauRequestResume];
     [_inactivityTimer invalidate];
@@ -2491,7 +2491,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     if ((YES)) {
         return;
     }
-    Log(LOG_I, @"Terminating stream immediately for backgrounding");
+    AccioTrace(AccioInfo, @"Terminating stream immediately for backgrounding");
 
     if (_inactivityTimer != nil) {
         [_inactivityTimer invalidate];
@@ -2504,13 +2504,13 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void)edgeSwiped {
-    Log(LOG_I, @"User swiped to end stream");
+    AccioTrace(AccioInfo, @"User swiped to end stream");
     
     [self returnToMainFrame];
 }
 
 - (void) connectionStarted {
-    Log(LOG_I, @"Connection started");
+    AccioTrace(AccioInfo, @"Connection started");
     BureauDiagEvent(@"connected", @{@"ms": @([self bureauSinceStart])});
     [MainFrameViewController bureauNoteLastHostAlive];
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -2550,7 +2550,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 
 - (void)connectionTerminated:(int)errorCode {
-    Log(LOG_I, @"Connection terminated: %d", errorCode);
+    AccioTrace(AccioInfo, @"Connection terminated: %d", errorCode);
     BureauDiagEvent(@"stream_end", @{@"err": @(errorCode)});
     if (errorCode != 0) {
         BureauDiagAnomaly(@"stream_cut", [NSString stringWithFormat:@"Connexion coupée par une erreur (code %d).", errorCode]);
@@ -2567,7 +2567,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
         BOOL justBack = self->_bureauForegroundAt != nil && -[self->_bureauForegroundAt timeIntervalSinceNow] < 20;
         if (errorCode != ML_ERROR_GRACEFUL_TERMINATION && (self->_bureauInBackground || justBack)) {
-            Log(LOG_I, @"Accio PC: connection lost while away, reconnecting");
+            AccioTrace(AccioInfo, @"Accio PC: connection lost while away, reconnecting");
             [MainFrameViewController bureauRequestResume];
             [self returnToMainFrame];
             return;
@@ -2660,7 +2660,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void) stageStarting:(const char*)stageName {
-    Log(LOG_I, @"Starting %s", stageName);
+    AccioTrace(AccioInfo, @"Starting %s", stageName);
     BureauDiagEvent(@"stage", @{@"n": [NSString stringWithUTF8String:stageName] ?: @"", @"ms": @([self bureauSinceStart])});
     dispatch_async(dispatch_get_main_queue(), ^{
     });
@@ -2675,7 +2675,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void) stageFailed:(const char*)stageName withError:(int)errorCode portTestFlags:(int)portTestFlags {
-    Log(LOG_I, @"Stage %s failed: %d", stageName, errorCode);
+    AccioTrace(AccioInfo, @"Stage %s failed: %d", stageName, errorCode);
     BureauDiagAnomaly(@"stage_fail", [NSString stringWithFormat:@"Étape de connexion « %s » échouée (code %d, ports %d).", stageName, errorCode, portTestFlags]);
     
     unsigned int portTestResults = ML_TEST_RESULT_INCONCLUSIVE;
@@ -2714,7 +2714,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void) launchFailed:(NSString*)message {
-    Log(LOG_I, @"Launch failed: %@", message);
+    AccioTrace(AccioInfo, @"Launch failed: %@", message);
     BureauDiagAnomaly(@"launch_fail", [NSString stringWithFormat:@"Lancement refusé : %@", message]);
 
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -2743,31 +2743,31 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void)rumble:(unsigned short)controllerNumber lowFreqMotor:(unsigned short)lowFreqMotor highFreqMotor:(unsigned short)highFreqMotor {
-    Log(LOG_I, @"Rumble on gamepad %d: %04x %04x", controllerNumber, lowFreqMotor, highFreqMotor);
+    AccioTrace(AccioInfo, @"Rumble on gamepad %d: %04x %04x", controllerNumber, lowFreqMotor, highFreqMotor);
     
     [_controllerSupport rumble:controllerNumber lowFreqMotor:lowFreqMotor highFreqMotor:highFreqMotor];
 }
 
 - (void) rumbleTriggers:(uint16_t)controllerNumber leftTrigger:(uint16_t)leftTrigger rightTrigger:(uint16_t)rightTrigger {
-    Log(LOG_I, @"Trigger rumble on gamepad %d: %04x %04x", controllerNumber, leftTrigger, rightTrigger);
+    AccioTrace(AccioInfo, @"Trigger rumble on gamepad %d: %04x %04x", controllerNumber, leftTrigger, rightTrigger);
     
     [_controllerSupport rumbleTriggers:controllerNumber leftTrigger:leftTrigger rightTrigger:rightTrigger];
 }
 
 - (void) setMotionEventState:(uint16_t)controllerNumber motionType:(uint8_t)motionType reportRateHz:(uint16_t)reportRateHz {
-    Log(LOG_I, @"Set motion state on gamepad %d: %02x %u Hz", controllerNumber, motionType, reportRateHz);
+    AccioTrace(AccioInfo, @"Set motion state on gamepad %d: %02x %u Hz", controllerNumber, motionType, reportRateHz);
     
     [_controllerSupport setMotionEventState:controllerNumber motionType:motionType reportRateHz:reportRateHz];
 }
 
 - (void) setControllerLed:(uint16_t)controllerNumber r:(uint8_t)r g:(uint8_t)g b:(uint8_t)b {
-    Log(LOG_I, @"Set controller LED on gamepad %d: l%02x%02x%02x", controllerNumber, r, g, b);
+    AccioTrace(AccioInfo, @"Set controller LED on gamepad %d: l%02x%02x%02x", controllerNumber, r, g, b);
     
     [_controllerSupport setControllerLed:controllerNumber r:r g:g b:b];
 }
 
 - (void)connectionStatusUpdate:(int)status {
-    Log(LOG_W, @"Connection status update: %d", status);
+    AccioTrace(AccioAlerte, @"Connection status update: %d", status);
     BureauDiagEvent(@"conn", @{@"s": @(status)});
     if (status == CONN_STATUS_POOR) {
         BureauDiagAnomaly(@"conn_poor", @"La connexion est de mauvaise qualité.");
@@ -2805,7 +2805,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void) setHdrMode:(bool)enabled {
-    Log(LOG_I, @"HDR is now: %s", enabled ? "active" : "inactive");
+    AccioTrace(AccioInfo, @"HDR is now: %s", enabled ? "active" : "inactive");
     dispatch_async(dispatch_get_main_queue(), ^{
         [self updatePreferredDisplayMode:YES];
     });
@@ -3010,7 +3010,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void) streamExitRequested {
-    Log(LOG_I, @"Gamepad combo requested stream exit");
+    AccioTrace(AccioInfo, @"Gamepad combo requested stream exit");
     
     [self returnToMainFrame];
 }
@@ -3182,7 +3182,7 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
 // clear of the Dynamic Island, the rounded corners and the home indicator, so every edge of
 // the PC is visible). The stream resolution has the same shape as this area.
 - (CGRect)bureauPictureArea {
-    CGSize full = [DataManager bureauFullScreenSize];
+    CGSize full = [AccioStore bureauFullScreenSize];
     if (self.streamConfig.width >= (int)full.width && self.streamConfig.height >= (int)full.height) {
         return self.view.bounds;
     }
@@ -3567,7 +3567,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
 - (void)bureauReadInterfaces:(unsigned long long *)cellular wifi:(unsigned long long *)wifi {
     struct ifaddrs *list = NULL;
     if (getifaddrs(&list) != 0) {
-        Log(LOG_W, @"Accio PC: getifaddrs failed (%d)", errno);
+        AccioTrace(AccioAlerte, @"Accio PC: getifaddrs failed (%d)", errno);
         return;
     }
     if (_bureauIfLast == nil) {
@@ -4098,9 +4098,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 })},
               @{@"t": @"Image", @"k": @"menu", @"close": @YES,
                 @"o": @[@[@"Bords visibles", @NO], @[@"Écran entier", @YES]],
-                @"v": @([DataManager bureauImageIsFullScreen]),
+                @"v": @([AccioStore bureauImageIsFullScreen]),
                 @"set": BureauSheetBlock(^(NSNumber *v) {
-                    if ([v boolValue] != [DataManager bureauImageIsFullScreen]) {
+                    if ([v boolValue] != [AccioStore bureauImageIsFullScreen]) {
                         [weakSelf bureauSwitchImageMode];
                     }
                 })},
@@ -4414,7 +4414,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        Log(LOG_I, @"Accio PC: disconnect, closing the PC session");
+        AccioTrace(AccioInfo, @"Accio PC: disconnect, closing the PC session");
         BureauDiagEvent(@"disconnect", nil);
         [MainFrameViewController bureauNoteLastHostAlive];
         [MainFrameViewController bureauCancelResume];
@@ -4481,8 +4481,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     NSMutableArray<NSArray *> *targets = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     void (^add)(NSString *) = ^(NSString *hostPort) {
-        NSString *address = [Utils addressPortStringToAddress:hostPort];
-        unsigned short port = (unsigned short)([Utils addressPortStringToPort:hostPort] - 3);
+        NSString *address = [AccioAdresse hote:hostPort];
+        unsigned short port = (unsigned short)([AccioAdresse port:hostPort] - 3);
         NSString *key = [NSString stringWithFormat:@"%@|%u", address, port];
         if (address.length == 0 || [seen containsObject:key]) {
             return;
@@ -4492,7 +4492,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     };
     add(self.streamConfig.host ?: @"");
     for (NSString *hostPort in self.streamConfig.bureauAddresses) {
-        if ([DiscoveryWorker bureauIsOnPhoneNetwork:[Utils addressPortStringToAddress:hostPort] ?: @""]) {
+        if ([DiscoveryWorker bureauIsOnPhoneNetwork:[AccioAdresse hote:hostPort] ?: @""]) {
             add(hostPort);
         }
     }
@@ -4532,7 +4532,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             });
             return;
         }
-        Log(LOG_W, @"Accio PC: PC clipboard helper unreachable (%lu ways)", (unsigned long)targets.count);
+        AccioTrace(AccioAlerte, @"Accio PC: PC clipboard helper unreachable (%lu ways)", (unsigned long)targets.count);
         BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de coller.");
         dispatch_async(dispatch_get_main_queue(), ^{
             pending = NO;
@@ -4830,8 +4830,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // session is closed and a new one starts by itself
 - (void)bureauSwitchImageMode {
     [BureauHearthCover showWithText:@"Changement d'image…" relight:YES];
-    BOOL toFull = ![DataManager bureauImageIsFullScreen];
-    [DataManager bureauSetImageFullScreen:toFull];
+    BOOL toFull = ![AccioStore bureauImageIsFullScreen];
+    [AccioStore bureauSetImageFullScreen:toFull];
     BureauDiagEvent(@"image", @{@"full": @(toFull)});
     [MainFrameViewController bureauNoteLastHostAlive];
     [MainFrameViewController bureauCancelResume];
@@ -4858,7 +4858,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [self bureauReconnect];
         return;
     }
-    TemporarySettings *settings = [[[DataManager alloc] init] getSettings];
+    AccioSettings *settings = [AccioStore.shared settings];
     int fps = MIN([settings.framerate intValue], (int)[UIScreen mainScreen].maximumFramesPerSecond);
     double mbps = [settings.bitrate intValue] / 1000.0;
     double dataMbps = [MainFrameViewController bureauDataModeBitrate] / 1000.0;

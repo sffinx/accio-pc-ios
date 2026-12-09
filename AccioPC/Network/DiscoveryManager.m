@@ -7,11 +7,10 @@
 //
 
 #import "DiscoveryManager.h"
-#import "CryptoManager.h"
-#import "Utils.h"
-#import "DataManager.h"
+#import "AccioIdentite.h"
+#import "AccioOutils.h"
+#import "AccioStore.h"
 #import "DiscoveryWorker.h"
-#import "IdManager.h"
 
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -41,7 +40,7 @@
     shouldDiscover = NO;
     _hostQueue = [NSMutableArray array];
     _pausedHosts = [NSMutableSet set];
-    for (TemporaryHost* host in hosts)
+    for (AccioHost* host in hosts)
     {
         [self addHostToDiscovery:host];
     }
@@ -49,9 +48,9 @@
     
     _opQueue = [[NSOperationQueue alloc] init];
     _mdnsMan = [[MDNSManager alloc] initWithCallback:self];
-    [CryptoManager generateKeyPairUsingSSL];
-    _uniqueId = [IdManager getUniqueId];
-    _cert = [CryptoManager readCertFromFile];
+    [AccioIdentite preparer];
+    _uniqueId = AccioStore.shared.settings.uniqueId;
+    _cert = [AccioIdentite certificat];
     return self;
 }
 
@@ -99,14 +98,14 @@
     hints.ai_family = AF_INET;
     err = getaddrinfo([address UTF8String], NULL, &hints, &result);
     if (err != 0 || result == NULL) {
-        Log(LOG_W, @"getaddrinfo(%@) failed: %d", address, err);
+        AccioTrace(AccioAlerte, @"getaddrinfo(%@) failed: %d", address, err);
         return NO;
     }
     
     if (result->ai_family != AF_INET) {
         // This should never happen due to our hints
         assert(result->ai_family == AF_INET);
-        Log(LOG_W, @"Unexpected address family: %d", result->ai_family);
+        AccioTrace(AccioAlerte, @"Unexpected address family: %d", result->ai_family);
         freeaddrinfo(result);
         return NO;
     }
@@ -122,7 +121,7 @@
 
 
 
-- (void) discoverHost:(NSString *)hostAddress withCallback:(void (^)(TemporaryHost *, NSString*))callback {
+- (void) discoverHost:(NSString *)hostAddress withCallback:(void (^)(AccioHost *, NSString*))callback {
     callback(nil, @"Associe le PC avec son code Accio PC.");
 }
 
@@ -136,12 +135,12 @@
         return;
     }
     
-    Log(LOG_I, @"Starting discovery");
+    AccioTrace(AccioInfo, @"Starting discovery");
     shouldDiscover = YES;
     [_mdnsMan searchForHosts];
     
     @synchronized (_hostQueue) {
-        for (TemporaryHost* host in _hostQueue) {
+        for (AccioHost* host in _hostQueue) {
             if (![_pausedHosts containsObject:host]) {
                 [_opQueue addOperation:[self createWorkerForHost:host]];
             }
@@ -154,14 +153,14 @@
         return;
     }
     
-    Log(LOG_I, @"Stopping discovery");
+    AccioTrace(AccioInfo, @"Stopping discovery");
     shouldDiscover = NO;
     [_mdnsMan stopSearching];
     [_opQueue cancelAllOperations];
 }
 
 - (void) stopDiscoveryBlocking {
-    Log(LOG_I, @"Stopping discovery and waiting for workers to stop");
+    AccioTrace(AccioInfo, @"Stopping discovery and waiting for workers to stop");
     
     if (shouldDiscover) {
         shouldDiscover = NO;
@@ -174,18 +173,18 @@
     // left operations in progress.
     [_opQueue waitUntilAllOperationsAreFinished];
     
-    Log(LOG_I, @"All discovery workers stopped");
+    AccioTrace(AccioInfo, @"All discovery workers stopped");
 }
 
-- (BOOL) addHostToDiscovery:(TemporaryHost *)host {
+- (BOOL) addHostToDiscovery:(AccioHost *)host {
     if (host.uuid.length == 0) {
         return NO;
     }
     
-    TemporaryHost *existingHost = [self getHostInDiscovery:host.uuid];
+    AccioHost *existingHost = [self getHostInDiscovery:host.uuid];
     if (existingHost != nil) {
         // NB: Our logic here depends on the fact that we never propagate
-        // the entire TemporaryHost to existingHost. In particular, when mDNS
+        // the entire AccioHost to existingHost. In particular, when mDNS
         // discovers a PC and we poll it, we will do so over HTTP which will
         // not have accurate pair state. The fields explicitly copied below
         // are accurate though.
@@ -218,7 +217,7 @@
     }
 }
 
-- (void) removeHostFromDiscovery:(TemporaryHost *)host {
+- (void) removeHostFromDiscovery:(AccioHost *)host {
     @synchronized (_hostQueue) {
         for (DiscoveryWorker* worker in [_opQueue operations]) {
             if ([worker getHost] == host) {
@@ -231,7 +230,7 @@
     }
 }
 
-- (void) pauseDiscoveryForHost:(TemporaryHost *)host {
+- (void) pauseDiscoveryForHost:(AccioHost *)host {
     @synchronized (_hostQueue) {
         // Stop any worker for the host
         for (DiscoveryWorker* worker in [_opQueue operations]) {
@@ -245,7 +244,7 @@
     }
 }
 
-- (void) resumeDiscoveryForHost:(TemporaryHost *)host {
+- (void) resumeDiscoveryForHost:(AccioHost *)host {
     @synchronized (_hostQueue) {
         // Remove it from the paused hosts list
         [_pausedHosts removeObject:host];
@@ -258,25 +257,25 @@
 }
 
 // Override from MDNSCallback - called in a worker thread
-- (void)updateHost:(TemporaryHost*)host {
+- (void)updateHost:(AccioHost*)host {
     // Discover the hosts before adding to eliminate duplicates
-    Log(LOG_D, @"Found host through MDNS: %@:", host.name);
+    AccioTrace(AccioDebug, @"Found host through MDNS: %@:", host.name);
     // Since this is on a background thread, we do not need to use the opQueue
     DiscoveryWorker* worker = (DiscoveryWorker*)[self createWorkerForHost:host];
     [worker discoverHost];
     if ([self addHostToDiscovery:host]) {
-        Log(LOG_I, @"Found new host through MDNS: %@:", host.name);
+        AccioTrace(AccioInfo, @"Found new host through MDNS: %@:", host.name);
         @synchronized (_hostQueue) {
             [_callback updateAllHosts:_hostQueue];
         }
     } else {
-        Log(LOG_D, @"Found existing host through MDNS: %@", host.name);
+        AccioTrace(AccioDebug, @"Found existing host through MDNS: %@", host.name);
     }
 }
 
-- (TemporaryHost*) getHostInDiscovery:(NSString*)uuidString {
+- (AccioHost*) getHostInDiscovery:(NSString*)uuidString {
     @synchronized (_hostQueue) {
-        for (TemporaryHost* discoveredHost in _hostQueue) {
+        for (AccioHost* discoveredHost in _hostQueue) {
             if (discoveredHost.uuid.length > 0 && [discoveredHost.uuid isEqualToString:uuidString]) {
                 return discoveredHost;
             }
@@ -285,7 +284,7 @@
     return nil;
 }
 
-- (NSOperation*) createWorkerForHost:(TemporaryHost*)host {
+- (NSOperation*) createWorkerForHost:(AccioHost*)host {
     DiscoveryWorker* worker = [[DiscoveryWorker alloc] initWithHost:host uniqueId:_uniqueId];
     return worker;
 }

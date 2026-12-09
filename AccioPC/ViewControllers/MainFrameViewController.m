@@ -10,14 +10,14 @@
 
 #import "MainFrameViewController.h"
 #import "../Stream/TailscaleBridge.h"
-#import "CryptoManager.h"
+#import "AccioIdentite.h"
 #import "Connection.h"
 #import "StreamManager.h"
-#import "Utils.h"
+#import "AccioOutils.h"
 #import "UIComputerView.h"
 #import "UIAppView.h"
-#import "DataManager.h"
-#import "TemporarySettings.h"
+#import "AccioStore.h"
+#import "AccioSettings.h"
 #import "WakeOnLanManager.h"
 #import "AppListResponse.h"
 #import "DiscoveryWorker.h"
@@ -25,8 +25,7 @@
 #import "StreamFrameViewController.h"
 #import "LoadingFrameViewController.h"
 #import "ComputerScrollView.h"
-#import "TemporaryApp.h"
-#import "IdManager.h"
+#import "AccioApp.h"
 #import "ConnectionHelper.h"
 
 #import "SettingsViewController.h"
@@ -51,8 +50,8 @@
 
 static __weak MainFrameViewController *BureauMainFrame;
 static NSString *BureauClosingHostUUID; // PC whose session is being closed: its row says so
-static BOOL BureauUsesNativeHost(TemporaryHost *host);
-static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address);
+static BOOL BureauUsesNativeHost(AccioHost *host);
+static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address);
 
 // When each PC last answered (CACurrentMediaTime), by key. A search that fails just after (the PC
 // busy closing its session, the app back from the background, a path that changes) does not show it
@@ -66,7 +65,7 @@ static void BureauNoteAlive(NSString *key) {
     if (key.length == 0) {
         return;
     }
-    @synchronized ([TemporaryHost class]) {
+    @synchronized ([AccioHost class]) {
         if (BureauAliveAt == nil) {
             BureauAliveAt = [NSMutableDictionary dictionary];
         }
@@ -90,7 +89,7 @@ static BOOL BureauRecentlyAlive(NSString *key) {
     if (key.length == 0) {
         return NO;
     }
-    @synchronized ([TemporaryHost class]) {
+    @synchronized ([AccioHost class]) {
         NSNumber *at = BureauAliveAt[key];
         return at != nil && CACurrentMediaTime() - at.doubleValue < BureauAliveGrace;
     }
@@ -957,8 +956,8 @@ static NSString *BureauRemoteWord(void) {
 // only "Éteint" is offered: the virtual screen alone, which is what the phone profile does today.
 // The identifiers are those of the messages planned with the PC (ecran.modes, ecran.choix).
 
-static NSString *BureauHostKey(TemporaryHost *host);
-static NSString *BureauDisplayName(TemporaryHost *host);
+static NSString *BureauHostKey(AccioHost *host);
+static NSString *BureauDisplayName(AccioHost *host);
 
 typedef NS_ENUM(NSInteger, BureauScreenMode) {
     BureauScreenModeOff = 0,  // "Éteint": the virtual screen alone, the PC's screen back on at the end
@@ -972,7 +971,7 @@ static NSString *const BUREAU_SCREEN_FILL_KEY = AccioKeyScreenFill;     // PC ke
 static NSString *const BUREAU_SCREEN_MODES_KEY = AccioKeyScreenModes;   // PC key → what it can do
 #if DEBUG
 // Sample PCs of a simulator screenshot run (bureauCaptureIfAsked): Debug builds only
-static NSArray<TemporaryHost *> *BureauCaptureHosts;
+static NSArray<AccioHost *> *BureauCaptureHosts;
 #endif
 
 static NSString *BureauScreenModeId(BureauScreenMode mode) {
@@ -1127,7 +1126,7 @@ static CGFloat BureauScreenFillCut(NSString *key) {
     double width = [abilities[@"largeur"] respondsToSelector:@selector(doubleValue)] ? [abilities[@"largeur"] doubleValue] : 0;
     double height = [abilities[@"hauteur"] respondsToSelector:@selector(doubleValue)] ? [abilities[@"hauteur"] doubleValue] : 0;
     double pc = (width > 0 && height > 0) ? MAX(width, height) / MIN(width, height) : 16.0 / 9.0;
-    TemporarySettings *settings = [[[DataManager alloc] init] getSettings];
+    AccioSettings *settings = [AccioStore.shared settings];
     double a = [settings.width doubleValue];
     double b = [settings.height doubleValue];
     if (a <= 0 || b <= 0) {
@@ -1688,11 +1687,11 @@ static const CGFloat BureauGridGap = 12;
 @end
 
 @interface BureauScreenViewController : UITableViewController
-- (instancetype)initWithHost:(TemporaryHost *)host showName:(BOOL)showName;
+- (instancetype)initWithHost:(AccioHost *)host showName:(BOOL)showName;
 @end
 
 @implementation BureauScreenViewController {
-    TemporaryHost *_host;
+    AccioHost *_host;
     NSString *_key;
     BOOL _showName;
     BureauScreenGridCell *_gridCell;   // kept: the tiles keep their state and their animations
@@ -1701,7 +1700,7 @@ static const CGFloat BureauGridGap = 12;
     CGFloat _laidWidth;
 }
 
-- (instancetype)initWithHost:(TemporaryHost *)host showName:(BOOL)showName {
+- (instancetype)initWithHost:(AccioHost *)host showName:(BOOL)showName {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
         _host = host;
@@ -1886,7 +1885,7 @@ static const CGFloat BureauGridGap = 12;
 @end
 
 @implementation BureauSettingsViewController {
-    TemporarySettings *_s;
+    AccioSettings *_s;
     NSArray<NSDictionary *> *_sections;
     id _remoteObserver;
 }
@@ -1902,7 +1901,7 @@ static const CGFloat BureauGridGap = 12;
     self.title = @"Réglages";
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"OK" style:UIBarButtonItemStyleDone
                                                                              target:self action:@selector(bureauClose)];
-    _s = [[[DataManager alloc] init] getSettings];
+    _s = [AccioStore.shared settings];
     [self bureauBuild];
     __weak typeof(self) weakSelf = self;
     _remoteObserver = [[NSNotificationCenter defaultCenter] addObserverForName:AccioKeyRemoteChanged object:nil
@@ -1936,7 +1935,7 @@ static const CGFloat BureauGridGap = 12;
     [self.navigationController pushViewController:page animated:YES];
 }
 
-- (void)bureauOpenScreenPageFor:(TemporaryHost *)host showName:(BOOL)showName {
+- (void)bureauOpenScreenPageFor:(AccioHost *)host showName:(BOOL)showName {
     BureauScreenViewController *page = [[BureauScreenViewController alloc] initWithHost:host showName:showName];
     [self.navigationController pushViewController:page animated:YES];
 }
@@ -1948,7 +1947,7 @@ static const CGFloat BureauGridGap = 12;
 }
 
 - (void)bureauSave {
-    [[[DataManager alloc] init] saveSettingsWithBitrate:[_s.bitrate integerValue]
+    [AccioStore.shared saveSettingsWithBitrate:[_s.bitrate integerValue]
                                               framerate:[_s.framerate integerValue]
                                                  height:[_s.height integerValue]
                                                   width:[_s.width integerValue]
@@ -1970,9 +1969,9 @@ static const CGFloat BureauGridGap = 12;
 // set: block(value), run: block(), val: text on the right, red: destructive}
 - (void)bureauBuild {
     __weak typeof(self) weakSelf = self;
-    TemporarySettings *s = _s;
-    CGSize full = [DataManager bureauFullScreenSize];
-    CGSize safe = [DataManager bureauSafeAreaSize];
+    AccioSettings *s = _s;
+    CGSize full = [AccioStore bureauFullScreenSize];
+    CGSize safe = [AccioStore bureauSafeAreaSize];
     BOOL isFull = [s.width intValue] == (int)full.width && [s.height intValue] == (int)full.height;
     BOOL isSafe = [s.width intValue] == (int)safe.width && [s.height intValue] == (int)safe.height;
     NSMutableArray *display = [NSMutableArray arrayWithArray:@[@[@"Bords visibles", @0], @[@"Écran entier", @1]]];
@@ -2027,7 +2026,7 @@ static const CGFloat BureauGridGap = 12;
               @{@"t": @"Qualité maximale", @"k": @"menu", @"o": rateOptions, @"v": rate,
                 @"set": BureauCopy(^(NSNumber *v) { s.bitrate = @([v intValue] * 1000); })},
               @{@"t": @"Format vidéo", @"k": @"menu",
-                @"o": @[@[@"HEVC (recommandé)", @(CODEC_PREF_HEVC)], @[@"H.264", @(CODEC_PREF_H264)], @[@"Automatique", @(CODEC_PREF_AUTO)]],
+                @"o": @[@[@"HEVC (recommandé)", @(AccioCodecHEVC)], @[@"H.264", @(AccioCodecH264)], @[@"Automatique", @(AccioCodecAuto)]],
                 @"v": @((int)s.preferredCodec),
                 @"set": BureauCopy(^(NSNumber *v) { s.preferredCodec = [v intValue]; })},
               @{@"t": @"Image régulière", @"k": @"switch", @"v": @(s.useFramePacing),
@@ -2070,11 +2069,11 @@ static const CGFloat BureauGridGap = 12;
           ]},
     ];
     // Écran du PC (0.12.0-alpha), after "Image": one row per paired PC, its name and its mode in a word
-    NSArray<TemporaryHost *> *pcs = [MainFrameViewController bureauPairedHosts];
+    NSArray<AccioHost *> *pcs = [MainFrameViewController bureauPairedHosts];
     if (pcs.count > 0) {
         NSMutableArray *screenRows = [NSMutableArray array];
         BOOL several = pcs.count > 1;
-        for (TemporaryHost *host in pcs) {
+        for (AccioHost *host in pcs) {
             [screenRows addObject:@{@"t": BureauDisplayName(host), @"k": @"value",
                                     @"val": BureauScreenModeName(BureauScreenChoice(BureauHostKey(host))),
                                     @"run": BureauCopy(^{ [weakSelf bureauOpenScreenPageFor:host showName:several]; })}];
@@ -2132,8 +2131,8 @@ static const CGFloat BureauGridGap = 12;
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Rétablir" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [[[DataManager alloc] init] applyBureauProfile];
-        self->_s = [[[DataManager alloc] init] getSettings];
+        [AccioStore.shared applyBureauProfile];
+        self->_s = [AccioStore.shared settings];
         [self bureauBuild];
         [self.tableView reloadData];
         BureauHaptic(BureauHapticSuccess);
@@ -3103,7 +3102,7 @@ typedef NS_ENUM(NSInteger, BureauCardButton) {
 };
 
 // Identity of a PC in the list (its row survives a rename or a new address)
-static NSString *BureauHostKey(TemporaryHost *host) {
+static NSString *BureauHostKey(AccioHost *host) {
     if (host.uuid.length > 0) {
         return host.uuid;
     }
@@ -3111,7 +3110,7 @@ static NSString *BureauHostKey(TemporaryHost *host) {
 }
 
 // Name given on this iPhone ("Renommer…"), else the PC's own name
-static NSString *BureauDisplayName(TemporaryHost *host) {
+static NSString *BureauDisplayName(AccioHost *host) {
     NSDictionary *names = [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyNames];
     id custom = host.uuid.length > 0 ? names[host.uuid] : nil;
     if ([custom isKindOfClass:[NSString class]] && [custom length] > 0) {
@@ -3120,7 +3119,7 @@ static NSString *BureauDisplayName(TemporaryHost *host) {
     return host.name.length > 0 ? host.name : @"PC";
 }
 
-static void BureauSetDisplayName(TemporaryHost *host, NSString *name) {
+static void BureauSetDisplayName(AccioHost *host, NSString *name) {
     if (host.uuid.length == 0) {
         return;
     }
@@ -3138,7 +3137,7 @@ static void BureauSetDisplayName(TemporaryHost *host, NSString *name) {
 // What a PC card shows; compared as a signature so only what changed is redrawn
 @interface BureauCardModel : NSObject
 @property (nonatomic, copy) NSString *key;
-@property (nonatomic, strong) TemporaryHost *host;
+@property (nonatomic, strong) AccioHost *host;
 @property (nonatomic, copy) NSString *section;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *status;
@@ -5093,7 +5092,7 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
 @implementation BureauAssociation
 
 - (NSString *)addressPort {
-    return [Utils addressAndPortToAddressPortString:self.address port:self.port];
+    return [AccioAdresse avecHote:self.address port:self.port];
 }
 
 // ACCIO:<version>:<token>:<fingerprint>:<code>:<address>[:<port>] (v1 legacy, v2 native):
@@ -5167,7 +5166,7 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     }
     BureauAssociation *association = [[BureauAssociation alloc] init];
     association.token = token;
-    association.fingerprint = [Utils hexToBytes:hex];
+    association.fingerprint = [AccioOctets depuisHex:hex];
     association.pin = pin;
     association.address = address;
     association.port = (unsigned short)port.integerValue;
@@ -5658,7 +5657,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
 
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
-    TemporaryHost* _selectedHost;
+    AccioHost* _selectedHost;
     BOOL _showHiddenApps;
     NSString* _uniqueId;
     NSData* _clientCert;
@@ -5675,7 +5674,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     NSUInteger _catalogueGeneration;
     // Accio PC: launch the PC's app as soon as its list is known (shortcut, resume)
     NSDate* _bureauAutoLaunchUntil;
-    NSArray<TemporaryHost*>* _bureauHostRows;   // PCs shown in the list, in order
+    NSArray<AccioHost*>* _bureauHostRows;   // PCs shown in the list, in order
     NSString* _bureauListSignature;             // what the rows showed at the last refresh
     NSTimer* _bureauTailscaleTimer;
     UIBarButtonItem* _bureauTailscaleItem;
@@ -5774,7 +5773,7 @@ static NSMutableSet* hostList;
 - (void)displayPairingFailureDialog:(NSString *)message {
     BureauMessageCard* failedDialog = [BureauMessageCard cardWithTitle:@"Appairage échoué" message:message];
     failedDialog.hearth = BureauFlameUnpaired;
-    TemporaryHost *pairedHost = _selectedHost;
+    AccioHost *pairedHost = _selectedHost;
     if (pairedHost != nil) {
         [failedDialog addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
             [self bureauOpenHost:pairedHost view:nil];
@@ -5879,7 +5878,7 @@ static NSMutableSet* hostList;
     
     // Capture the host here because it can change once we
     // leave the main thread
-    TemporaryHost* host = _selectedHost;
+    AccioHost* host = _selectedHost;
     if (host == nil) {
         [self hideLoadingFrame: nil];
         return;
@@ -5898,7 +5897,7 @@ static NSMutableSet* hostList;
             [self hideLoadingFrame: nil];
         });
     }
-    Log(LOG_I, @"Using cached app list: %d", usingCachedAppList);
+    AccioTrace(AccioInfo, @"Using cached app list: %d", usingCachedAppList);
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         // Exempt this host from discovery while handling the applist query
         [self->_discMan pauseDiscoveryForHost:host];
@@ -5908,7 +5907,7 @@ static NSMutableSet* hostList;
         [self->_discMan resumeDiscoveryForHost:host];
 
         if (![appListResp isStatusOk] || [appListResp getAppList] == nil) {
-            Log(LOG_W, @"Failed to get applist: %@", appListResp.statusMessage);
+            AccioTrace(AccioAlerte, @"Failed to get applist: %@", appListResp.statusMessage);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (self->_background || generation != self->_catalogueGeneration) return;
                 if (host != self->_selectedHost) {
@@ -5949,11 +5948,11 @@ static NSMutableSet* hostList;
     });
 }
 
-- (void) updateAppEntry:(TemporaryApp*)app forHost:(TemporaryHost*)host {
-    DataManager* database = [[DataManager alloc] init];
+- (void) updateAppEntry:(AccioApp*)app forHost:(AccioHost*)host {
+    AccioStore* database = AccioStore.shared;
     NSMutableSet* newHostAppList = [NSMutableSet setWithSet:host.appList];
 
-    for (TemporaryApp* savedApp in newHostAppList) {
+    for (AccioApp* savedApp in newHostAppList) {
         if ([app.id isEqualToString:savedApp.id]) {
             savedApp.name = app.name;
             savedApp.hdrSupported = app.hdrSupported;
@@ -5961,19 +5960,19 @@ static NSMutableSet* hostList;
             
             host.appList = newHostAppList;
 
-            [database updateAppsForExistingHost:host];
+            [database saveAppsOfHost:host];
             return;
         }
     }
 }
     
-- (void) updateApplist:(NSSet*) newList forHost:(TemporaryHost*)host {
-    DataManager* database = [[DataManager alloc] init];
+- (void) updateApplist:(NSSet*) newList forHost:(AccioHost*)host {
+    AccioStore* database = AccioStore.shared;
     NSMutableSet* newHostAppList = [NSMutableSet setWithSet:host.appList];
     
-    for (TemporaryApp* app in newList) {
+    for (AccioApp* app in newList) {
         BOOL appAlreadyInList = NO;
-        for (TemporaryApp* savedApp in newHostAppList) {
+        for (AccioApp* savedApp in newHostAppList) {
             if ([app.id isEqualToString:savedApp.id]) {
                 savedApp.name = app.name;
                 savedApp.hdrSupported = app.hdrSupported;
@@ -5992,9 +5991,9 @@ static NSMutableSet* hostList;
     do {
         appWasRemoved = NO;
         
-        for (TemporaryApp* app in newHostAppList) {
+        for (AccioApp* app in newHostAppList) {
             appWasRemoved = YES;
-            for (TemporaryApp* mergedApp in newList) {
+            for (AccioApp* mergedApp in newList) {
                 if ([mergedApp.id isEqualToString:app.id]) {
                     appWasRemoved = NO;
                     break;
@@ -6009,7 +6008,7 @@ static NSMutableSet* hostList;
                 // It's important to remove the app record from the database
                 // since we'll have a constraint violation now that appList
                 // doesn't have this app in it.
-                [database removeApp:app];
+                [database deleteApp:app];
                 
                 break;
             }
@@ -6020,7 +6019,7 @@ static NSMutableSet* hostList;
     
     host.appList = newHostAppList;
 
-    [database updateAppsForExistingHost:host];
+    [database saveAppsOfHost:host];
     
     // This host may be eligible for a shortcut now that the app list
     // has been populated
@@ -6044,7 +6043,7 @@ static NSMutableSet* hostList;
     [self bureauReloadList];
 }
 
-- (void) receivedAssetForApp:(TemporaryApp*)app {
+- (void) receivedAssetForApp:(AccioApp*)app {
     // Update the box art cache now so we don't have to do it
     // on the main thread
     [self updateBoxArtCacheForApp:app];
@@ -6061,7 +6060,7 @@ static NSMutableSet* hostList;
     BureauPresentMessage([self activeViewController], alert, 0, BureauHapticError);
 }
 
-- (void) hostClicked:(TemporaryHost *)host view:(UIView *)view {
+- (void) hostClicked:(AccioHost *)host view:(UIView *)view {
     // Treat clicks on offline hosts to be long clicks
     // This shows the context menu with wake, delete, etc. rather
     // than just hanging for a while and failing as we would in this
@@ -6071,7 +6070,7 @@ static NSMutableSet* hostList;
         return;
     }
     
-    Log(LOG_D, @"Clicked host: %@", host.name);
+    AccioTrace(AccioDebug, @"Clicked host: %@", host.name);
     _selectedHost = host;
     [self updateTitle];
     [self enableUpButton];
@@ -6142,7 +6141,7 @@ static NSMutableSet* hostList;
     return topController;
 }
 
-- (void)hostLongClicked:(TemporaryHost *)host view:(UIView *)view {
+- (void)hostLongClicked:(AccioHost *)host view:(UIView *)view {
     [self bureauShowPanelForKey:BureauHostKey(host)];
 }
 
@@ -6301,14 +6300,14 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         [first addObject:candidate];
     }
     @synchronized (hostList) {
-        for (TemporaryHost *host in hostList) {
+        for (AccioHost *host in hostList) {
             NSMutableArray *addresses = [[DiscoveryWorker bureauAddressesForHost:host] mutableCopy];
             if (host.activeAddress != nil) {
                 [addresses insertObject:host.activeAddress atIndex:0];
             }
             for (NSString *hostPort in addresses) {
-                NSString *ip = [Utils addressPortStringToAddress:hostPort];
-                unsigned short port = [Utils addressPortStringToPort:hostPort];
+                NSString *ip = [AccioAdresse hote:hostPort];
+                unsigned short port = [AccioAdresse port:hostPort];
                 struct in_addr v4;
                 if (ip.length == 0 || port <= 3 || inet_pton(AF_INET, ip.UTF8String, &v4) != 1 || [ip hasPrefix:@"127."] ||
                     ![DiscoveryWorker bureauIsOnPhoneNetwork:ip]) {
@@ -6393,10 +6392,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 // QR code or manual code: the PC is added if needed, then paired with the token as device name;
 // the PC types the code itself, and its certificate must have the fingerprint
 // Finish only after the companion has authenticated this phone and announced the native transport.
-- (void)bureauFinishNativeAssociation:(TemporaryHost *)host generation:(NSUInteger)generation attempts:(NSUInteger)attempts {
+- (void)bureauFinishNativeAssociation:(AccioHost *)host generation:(NSUInteger)generation attempts:(NSUInteger)attempts {
     if (_bureauAssociationGeneration != generation) return;
     if ([[BureauCanal shared] activeAddress:host.uuid].length && host.nativeServerPin.length == 32 && host.nativePort) {
-        [[[DataManager alloc] init] updateHost:host];
+        [AccioStore.shared saveHost:host];
         [self pairSuccessful:host.serverCert];
         return;
     }
@@ -6422,8 +6421,8 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         if (!current) return;
         NSData *certificate = nil;
         if (pinned) {
-            NSString *cert = [[NSString alloc] initWithData:[CryptoManager readCertFromFile] encoding:NSUTF8StringEncoding];
-            NSString *key = [[NSString alloc] initWithData:[CryptoManager readKeyFromFile] encoding:NSUTF8StringEncoding];
+            NSString *cert = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
+            NSString *key = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
             if (cert.length && key.length) {
                 status = punktfunk_request_access(association.address.UTF8String, port, cert.UTF8String, key.UTF8String,
                     observed, association.token.UTF8String, approved, 15000);
@@ -6443,17 +6442,17 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                 return;
             }
             NSData *pin = approvedPin;
-            NSString *uuid = [@"accio-natif-" stringByAppendingString:[Utils bytesToHex:pin].lowercaseString];
-            TemporaryHost *host = nil;
+            NSString *uuid = [@"accio-natif-" stringByAppendingString:[AccioOctets hex:pin].lowercaseString];
+            AccioHost *host = nil;
             @synchronized (hostList) {
-                for (TemporaryHost *candidate in hostList) {
+                for (AccioHost *candidate in hostList) {
                     if ([candidate.uuid isEqual:uuid] || [candidate.nativeServerPin isEqual:pin] || [candidate.serverCert isEqual:certificate]) {
                         host = candidate;
                         break;
                     }
                 }
                 if (!host) {
-                    host = [[TemporaryHost alloc] init];
+                    host = [[AccioHost alloc] init];
                     host.uuid = uuid;
                     host.name = association.name.length ? association.name : @"PC";
                     host.appList = [NSSet set];
@@ -6468,7 +6467,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                     forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];
             }
             self->_selectedHost = host;
-            [[[DataManager alloc] init] updateHost:host];
+            [AccioStore.shared saveHost:host];
             [self updateHosts];
             [self bureauWatchCompanions];
             [self bureauFinishNativeAssociation:host generation:generation attempts:24];
@@ -6537,7 +6536,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     [[self activeViewController] presentViewController:alert animated:YES completion:nil];
 }
 
-- (void) prepareToStreamApp:(TemporaryApp *)app {
+- (void) prepareToStreamApp:(AccioApp *)app {
     _bureauSessionHeroKey = BureauHostKey(app.host);
     if (app.host.uuid != nil) {
         [[NSUserDefaults standardUserDefaults] setObject:app.host.uuid forKey:AccioKeyLastHost];
@@ -6554,22 +6553,22 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         _streamConfig.nativePort = app.host.nativePort;
         _streamConfig.nativeRelayKey = app.host.uuid;
         _streamConfig.nativeServerPin = app.host.nativeServerPin;
-        _streamConfig.nativeClientCertificate = [[NSString alloc] initWithData:[CryptoManager readCertFromFile] encoding:NSUTF8StringEncoding];
-        _streamConfig.nativeClientKey = [[NSString alloc] initWithData:[CryptoManager readKeyFromFile] encoding:NSUTF8StringEncoding];
+        _streamConfig.nativeClientCertificate = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
+        _streamConfig.nativeClientKey = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
         NSString *screenKey = BureauHostKey(app.host);
         _streamConfig.bureauScreenMode = BureauScreenModeId(BureauScreenChoice(screenKey));
         _streamConfig.bureauScreenVersion = BureauScreenNextVersion(screenKey);
     }
 
-    DataManager* dataMan = [[DataManager alloc] init];
-    TemporarySettings* streamSettings = [dataMan getSettings];
+    AccioStore* dataMan = AccioStore.shared;
+    AccioSettings* streamSettings = [dataMan settings];
     
     _streamConfig.frameRate = [streamSettings.framerate intValue];
     if (@available(iOS 10.3, *)) {
         // Don't stream more FPS than the display can show
         if (_streamConfig.frameRate > [UIScreen mainScreen].maximumFramesPerSecond) {
             _streamConfig.frameRate = (int)[UIScreen mainScreen].maximumFramesPerSecond;
-            Log(LOG_W, @"Clamping FPS to maximum refresh rate: %d", _streamConfig.frameRate);
+            AccioTrace(AccioAlerte, @"Clamping FPS to maximum refresh rate: %d", _streamConfig.frameRate);
         }
     }
     
@@ -6585,7 +6584,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     if (BureauSessionDataMode) {
         _streamConfig.frameRate = MIN(_streamConfig.frameRate, 60);
         _streamConfig.bitRate = MIN(_streamConfig.bitRate, [MainFrameViewController bureauDataModeBitrate]);
-        Log(LOG_I, @"Accio PC: data mode, %d FPS, %d kb/s", _streamConfig.frameRate, _streamConfig.bitRate);
+        AccioTrace(AccioInfo, @"Accio PC: data mode, %d FPS, %d kb/s", _streamConfig.frameRate, _streamConfig.bitRate);
     }
     [[NSUserDefaults standardUserDefaults] setObject:[NSString stringWithFormat:@"%@x%@@%@", streamSettings.width, streamSettings.height, streamSettings.framerate]
                                               forKey:AccioKeySessionSize];
@@ -6602,10 +6601,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     
     // Probe for supported channel configurations
     int physicalOutputChannels = (int)[AVAudioSession sharedInstance].maximumOutputNumberOfChannels;
-    Log(LOG_I, @"Audio device supports %d channels", physicalOutputChannels);
+    AccioTrace(AccioInfo, @"Audio device supports %d channels", physicalOutputChannels);
     
     int numberOfChannels = MIN([streamSettings.audioConfig intValue], physicalOutputChannels);
-    Log(LOG_I, @"Selected number of audio channels %d", numberOfChannels);
+    AccioTrace(AccioInfo, @"Selected number of audio channels %d", numberOfChannels);
     if (numberOfChannels >= 8) {
         _streamConfig.audioConfiguration = AUDIO_CONFIGURATION_71_SURROUND;
     }
@@ -6619,7 +6618,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _streamConfig.serverCodecModeSupport = app.host.serverCodecModeSupport;
     
     switch (streamSettings.preferredCodec) {
-        case CODEC_PREF_AV1:
+        case AccioCodecAV1:
 #if defined(__IPHONE_16_0) || defined(__TVOS_16_0)
             if (VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
                 _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN8;
@@ -6627,14 +6626,14 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 #endif
             // Fall-through
             
-        case CODEC_PREF_AUTO:
-        case CODEC_PREF_HEVC:
+        case AccioCodecAuto:
+        case AccioCodecHEVC:
             if (VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
                 _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H265;
             }
             // Fall-through
             
-        case CODEC_PREF_H264:
+        case AccioCodecH264:
             _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H264;
             break;
     }
@@ -6658,8 +6657,8 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 #endif
 }
 
-- (void)appLongClicked:(TemporaryApp *)app view:(UIView *)view {
-    Log(LOG_D, @"Long clicked app: %@", app.name);
+- (void)appLongClicked:(AccioApp *)app view:(UIView *)view {
+    AccioTrace(AccioDebug, @"Long clicked app: %@", app.name);
     
     [_appManager stopRetrieving];
     
@@ -6670,7 +6669,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         [[self revealViewController] revealToggleAnimated:NO];
     }
 
-    TemporaryApp* currentApp = [self findRunningApp:app.host];
+    AccioApp* currentApp = [self findRunningApp:app.host];
     
     NSString* message;
     
@@ -6694,11 +6693,11 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     [alertController addAction:[UIAlertAction
                                 actionWithTitle:currentApp == nil ? @"Lancer" : ([app.id isEqualToString:currentApp.id] ? @"Reprendre" : @"Reprendre l'appli en cours") style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
         if (currentApp != nil) {
-            Log(LOG_I, @"Resuming application: %@", currentApp.name);
+            AccioTrace(AccioInfo, @"Resuming application: %@", currentApp.name);
             [self prepareToStreamApp:currentApp];
         }
         else {
-            Log(LOG_I, @"Launching application: %@", app.name);
+            AccioTrace(AccioInfo, @"Launching application: %@", app.name);
             [self prepareToStreamApp:app];
         }
 
@@ -6708,7 +6707,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     if (currentApp != nil) {
         [alertController addAction:[UIAlertAction actionWithTitle:
                                     [app.id isEqualToString:currentApp.id] ? @"Quitter l'appli" : @"Quitter l'appli en cours et lancer" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action){
-                                        Log(LOG_I, @"Quitting application: %@", currentApp.name);
+                                        AccioTrace(AccioInfo, @"Quitting application: %@", currentApp.name);
                                         [self showLoadingFrame: ^{
                                             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                                                 HttpResponse* quitResponse = [[HttpResponse alloc] init];
@@ -6776,8 +6775,8 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     [[self activeViewController] presentViewController:alertController animated:YES completion:nil];
 }
 
-- (void) appClicked:(TemporaryApp *)app view:(UIView *)view {
-    Log(LOG_D, @"Clicked app: %@", app.name);
+- (void) appClicked:(AccioApp *)app view:(UIView *)view {
+    AccioTrace(AccioDebug, @"Clicked app: %@", app.name);
     
     [_appManager stopRetrieving];
     
@@ -6797,8 +6796,8 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     }
 }
 
-- (TemporaryApp*) findRunningApp:(TemporaryHost*)host {
-    for (TemporaryApp* app in host.appList) {
+- (AccioApp*) findRunningApp:(AccioHost*)host {
+    for (AccioApp* app in host.appList) {
         if ([app.id isEqualToString:host.currentGame]) {
             return app;
         }
@@ -6912,9 +6911,9 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     currentPosition = FrontViewPositionLeft;
     
     // Set up crypto
-    [CryptoManager generateKeyPairUsingSSL];
-    _uniqueId = [IdManager getUniqueId];
-    _clientCert = [CryptoManager readCertFromFile];
+    [AccioIdentite preparer];
+    _uniqueId = AccioStore.shared.settings.uniqueId;
+    _clientCert = [AccioIdentite certificat];
 
     _appManager = [[AppAssetManager alloc] initWithCallback:self];
     _opQueue = [[NSOperationQueue alloc] init];
@@ -6972,21 +6971,21 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     AppDelegate* delegate = (AppDelegate*)[UIApplication sharedApplication].delegate;
     if (delegate.pcUuidToLoad != nil) {
         // Find the host it corresponds to
-        TemporaryHost* matchingHost = nil;
+        AccioHost* matchingHost = nil;
         NSString* wanted = delegate.pcUuidToLoad;
         if ([wanted isEqualToString:@"*"]) {
             // "Bureau du PC": last PC streamed from, otherwise the first paired one
             wanted = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
         }
         @synchronized (hostList) {
-            for (TemporaryHost* host in hostList) {
+            for (AccioHost* host in hostList) {
                 if (wanted != nil && [host.uuid isEqualToString:wanted]) {
                     matchingHost = host;
                     break;
                 }
             }
             if (matchingHost == nil && [delegate.pcUuidToLoad isEqualToString:@"*"]) {
-                for (TemporaryHost* host in hostList) {
+                for (AccioHost* host in hostList) {
                     if (host.pairState == PairStatePaired || host.appList.count > 0) {
                         matchingHost = host;
                         break;
@@ -7090,7 +7089,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         if (!_bureauTailscaleWasForwarding) {
             // Relay just came up (login done, app restarted): look for the PCs again right
             // away, otherwise the phone PC stayed "Hors ligne" until the app was reopened
-            Log(LOG_I, @"Accio PC: Tailscale relay up, refreshing PCs");
+            AccioTrace(AccioInfo, @"Accio PC: Tailscale relay up, refreshing PCs");
             [_discMan stopDiscovery];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 if (!self->_background) {
@@ -7162,7 +7161,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     @synchronized (hostList) {
         hosts = [hostList allObjects];
     }
-    for (TemporaryHost *h in hosts) {
+    for (AccioHost *h in hosts) {
         if (h.uuid.length == 0 || !(h.pairState == PairStatePaired || h.serverCert != nil)) {
             continue;
         }
@@ -7172,7 +7171,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
             if (a.length == 0) {
                 continue;
             }
-            NSString *ip = [Utils addressPortStringToAddress:a];
+            NSString *ip = [AccioAdresse hote:a];
             if (BureauIsTailnetIPv4(ip)) {
                 if (![tailnet[h.uuid] isEqual:ip]) {
                     tailnet[h.uuid] = ip;
@@ -7210,7 +7209,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
 // other addresses stay, so the Tailscale app (VPN) or the home network still work as well.
 - (void)bureauUseRelayAddress {
     @synchronized (hostList) {
-        for (TemporaryHost *host in hostList) {
+        for (AccioHost *host in hostList) {
             // Only PCs already paired with this phone; port = the PC's Sunshine HTTP port
             // (pairing state is only known once the PC answers, which needs the relay: the
             // certificate saved at pairing says it instead)
@@ -7234,9 +7233,9 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
             if ([host.address isEqualToString:hostRelay]) {
                 continue;
             }
-            Log(LOG_I, @"Accio PC: %@ reachable through the in-app Tailscale relay", host.name);
+            AccioTrace(AccioInfo, @"Accio PC: %@ reachable through the in-app Tailscale relay", host.name);
             host.address = hostRelay;
-            [[[DataManager alloc] init] updateHost:host];
+            [AccioStore.shared saveHost:host];
         }
     }
 }
@@ -7303,7 +7302,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     if (![session start]) {
         // Never seen: then Safari, the way of the builds before 0.8.0 (said in the journal)
         _bureauAuthSession = nil;
-        Log(LOG_W, @"Accio PC: in-app Tailscale sign-in did not start, opening Safari");
+        AccioTrace(AccioAlerte, @"Accio PC: in-app Tailscale sign-in did not start, opening Safari");
         BureauDiagEvent(@"ts_login_safari", nil);
         if (_bureauRenewing) {
             [self bureauRenewEnded];
@@ -7534,7 +7533,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     [MainFrameViewController bureauHideBusy:_bureauRemoteBusy];
     _bureauRemoteBusy = nil;
     // The paths to the PCs change: none of them is shown off for a search that fails meanwhile
-    for (TemporaryHost *h in _bureauHostRows) {
+    for (AccioHost *h in _bureauHostRows) {
         if (h.state == StateOnline) {
             BureauNoteAlive(BureauHostKey(h));
         }
@@ -7582,13 +7581,13 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
         self.presentedViewController != nil || _bureauTip != nil) {
         return;
     }
-    NSMutableArray<TemporaryHost *> *hosts = [NSMutableArray array];
+    NSMutableArray<AccioHost *> *hosts = [NSMutableArray array];
     BureauCardModel *lead = _bureauHeroKey != nil ? _bureauModels[_bureauHeroKey] : nil;
     if (lead.host != nil) {
         [hosts addObject:lead.host];
     }
     [hosts addObjectsFromArray:_bureauHostRows];
-    for (TemporaryHost *h in hosts) {
+    for (AccioHost *h in hosts) {
         NSString *key = BureauHostKey(h);
         BureauCardModel *m = _bureauModels[key];
         if (!BureauHostIsPaired(h) || m == nil || m.reach == BureauReachUnknown || [self bureauCardForKey:key] == nil) {
@@ -7870,17 +7869,17 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     });
 }
 
-static BOOL BureauUsesNativeHost(TemporaryHost *host) {
+static BOOL BureauUsesNativeHost(AccioHost *host) {
     return [host usesNativeTransport];
 }
 
 // Only an authenticated historical reply permits the old transport after a rollback.
-static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
+static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
     if (!address.length) return nil;
-    unsigned short base = [Utils addressPortStringToPort:address];
+    unsigned short base = [AccioAdresse port:address];
     if (base <= 3) return nil;
     NSTimeInterval started = [NSProcessInfo processInfo].systemUptime;
-    NSString *reply = BureauHelperRequest([Utils addressPortStringToAddress:address],
+    NSString *reply = BureauHelperRequest([AccioAdresse hote:address],
         base - 3, host.serverCert, [@"MBQUIT1\n" dataUsingEncoding:NSUTF8StringEncoding], 8);
     BureauDiagEvent(@"quit_native", @{@"ms": @(round(([NSProcessInfo processInfo].systemUptime - started) * 1000)),
         @"port": @(base), @"answered": @(reply != nil), @"closed": @([reply isEqual:@"OK"])});
@@ -7896,8 +7895,8 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
 // addresses. Up to 25 s while Tailscale starts; 8 s per try instead of the usual 60.
 + (void)bureauSendQuitToLastPC:(void (^)(BOOL answered, BOOL closed))done {
     NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
-    TemporaryHost *host = nil;
-    for (TemporaryHost *h in [[[DataManager alloc] init] getHosts]) {
+    AccioHost *host = nil;
+    for (AccioHost *h in [AccioStore.shared hosts]) {
         if ((uuid != nil && [h.uuid isEqualToString:uuid]) || (uuid == nil && h.pairState == PairStatePaired)) {
             host = h;
             break;
@@ -7965,7 +7964,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
                 if (closed && uuid != nil) {
                     // The PC said so: the row shows it at once, the next search confirms it
                     @synchronized (hostList) {
-                        for (TemporaryHost *h in hostList) {
+                        for (AccioHost *h in hostList) {
                             if ([h.uuid isEqualToString:uuid]) {
                                 h.currentGame = @"0";
                             }
@@ -8269,7 +8268,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
 // lead (⋯ › Garder en tête); the last used PC if it answers, else another paired PC that answers
 // (whether reached locally or through "Accès partout"); the last used, even off; with no paired PC,
 // the first one found, to pair it
-- (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<TemporaryHost *> *)hosts {
+- (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<AccioHost *> *)hosts {
     BureauCardModel *selected = _bureauSessionHeroKey ? models[_bureauSessionHeroKey] : nil;
     if (selected && BureauHostIsPaired(selected.host)) {
         return _bureauSessionHeroKey;
@@ -8282,7 +8281,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     NSDictionary *usedAt = [defaults dictionaryForKey:AccioKeyUsedAt] ?: @{};
     NSString *last = [defaults stringForKey:AccioKeyLastHost];
     NSMutableArray<NSString *> *keys = [NSMutableArray array];
-    for (TemporaryHost *h in hosts) {
+    for (AccioHost *h in hosts) {
         NSString *key = BureauHostKey(h);
         if (key != nil && models[key] != nil && ![keys containsObject:key]) {
             [keys addObject:key];
@@ -8667,7 +8666,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
 - (void)bureauRefreshTick {
     NSTimeInterval elapsed = [NSProcessInfo processInfo].systemUptime - _bureauRefreshStart;
     BOOL all = YES;
-    for (TemporaryHost *h in _bureauHostRows) {
+    for (AccioHost *h in _bureauHostRows) {
         if (h.bureauCheckedAt < _bureauRefreshStart) {
             all = NO;
             break;
@@ -8757,9 +8756,9 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     done = YES;
     NSString *what = args[at + 1];
     NSArray<NSString *> *names = @[@"PC Bureau", @"PC Salon", @"Portable de Sofiane", @"Mini PC du grenier"];
-    NSMutableArray<TemporaryHost *> *hosts = [NSMutableArray array];
+    NSMutableArray<AccioHost *> *hosts = [NSMutableArray array];
     for (NSUInteger i = 0; i < names.count; i++) {
-        TemporaryHost *host = [[TemporaryHost alloc] init];
+        AccioHost *host = [[AccioHost alloc] init];
         host.name = names[i];
         host.uuid = [NSString stringWithFormat:@"capture-%lu", (unsigned long)i + 1];
         host.pairState = PairStatePaired;
@@ -8812,7 +8811,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
 // (build 74), which looked as if they were part of it: only the PC's own card reacts.
 - (void)bureauHoldOtherRowsExcept:(NSString *)uuid {
     NSMutableDictionary<NSString *, BureauCardModel *> *held = [NSMutableDictionary dictionary];
-    for (TemporaryHost *h in _bureauHostRows) {
+    for (AccioHost *h in _bureauHostRows) {
         NSString *key = BureauHostKey(h);
         if (uuid != nil && [key isEqualToString:uuid]) {
             continue;
@@ -8848,17 +8847,17 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     });
 }
 
-- (BOOL)bureauHostIsClosing:(TemporaryHost *)h {
+- (BOOL)bureauHostIsClosing:(AccioHost *)h {
     return BureauClosingHostUUID != nil && [h.uuid isEqualToString:BureauClosingHostUUID];
 }
 
-- (BOOL)bureauHostIsWaking:(TemporaryHost *)h {
+- (BOOL)bureauHostIsWaking:(AccioHost *)h {
     NSDate *until = h.uuid != nil ? _bureauWakeUntil[h.uuid] : nil;
     return until != nil && [until timeIntervalSinceNow] > 0;
 }
 
 // "Réveiller": the card says "Réveil…" and its ember is blown on until the PC answers (90 s at most)
-- (void)bureauStartWaking:(TemporaryHost *)host {
+- (void)bureauStartWaking:(AccioHost *)host {
     if (host.uuid == nil) {
         return;
     }
@@ -8873,7 +8872,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     });
 }
 
-- (void)bureauWakeHost:(TemporaryHost *)host {
+- (void)bureauWakeHost:(AccioHost *)host {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         [WakeOnLanManager wakeHost:host];
     });
@@ -8882,20 +8881,20 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     [self bureauStartWaking:host];
 }
 
-- (BOOL)bureauSessionOpen:(TemporaryHost *)host {
+- (BOOL)bureauSessionOpen:(AccioHost *)host {
     return host.currentGame.length > 0 && ![host.currentGame isEqualToString:@"0"];
 }
 
-static BOOL BureauHostIsPaired(TemporaryHost *host) {
+static BOOL BureauHostIsPaired(AccioHost *host) {
     return host.pairState == PairStatePaired || host.serverCert != nil;
 }
 
-static BOOL BureauHostCanWake(TemporaryHost *host) {
+static BOOL BureauHostCanWake(AccioHost *host) {
     return host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"];
 }
 
 // Waiting to connect to this PC (it has not answered yet, or its apps are being fetched)
-- (BOOL)bureauHostIsPending:(TemporaryHost *)host {
+- (BOOL)bureauHostIsPending:(AccioHost *)host {
     return host != nil && _selectedHost != nil && [BureauHostKey(host) isEqualToString:BureauHostKey(_selectedHost)]
         && _bureauAutoLaunchUntil != nil && [_bureauAutoLaunchUntil timeIntervalSinceNow] > 0;
 }
@@ -8903,7 +8902,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 #pragma mark Accio PC: reachable everywhere or on the same network only
 
 // Native PCs each own a relay; only historical profiles use the global destination.
-- (BOOL)bureauHostIsRelayTarget:(TemporaryHost *)host strict:(BOOL)strict {
+- (BOOL)bureauHostIsRelayTarget:(AccioHost *)host strict:(BOOL)strict {
     if ([host usesNativeTransport]) return MBTailscaleNativeReady(host.uuid.UTF8String) == 1;
     NSString *target = [_bureauTailscale[@"target"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"target"] : @"";
     NSString *knownTailnet = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyTailnetIP][host.uuid] : nil;
@@ -8927,7 +8926,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     }
     // A single paired PC: the relay can only be reaching it
     NSUInteger paired = 0;
-    for (TemporaryHost *h in _bureauHostRows) {
+    for (AccioHost *h in _bureauHostRows) {
         if (BureauHostIsPaired(h)) {
             paired++;
         }
@@ -8936,7 +8935,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 }
 
 - (NSString *)bureauRelayPCName {
-    for (TemporaryHost *h in _bureauHostRows) {
+    for (AccioHost *h in _bureauHostRows) {
         if (BureauHostIsPaired(h) && [self bureauHostIsRelayTarget:h strict:YES]) {
             return BureauDisplayName(h);
         }
@@ -8945,7 +8944,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     return name.length > 0 ? name : @"un autre PC";
 }
 
-+ (NSArray<TemporaryHost *> *)bureauPairedHosts {
++ (NSArray<AccioHost *> *)bureauPairedHosts {
 #if DEBUG
     if (BureauCaptureHosts != nil) {
         return BureauCaptureHosts;
@@ -8955,17 +8954,17 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     @synchronized (hostList) {
         all = [hostList allObjects] ?: @[];
     }
-    NSPredicate *paired = [NSPredicate predicateWithBlock:^BOOL(TemporaryHost *host, NSDictionary *bindings) {
+    NSPredicate *paired = [NSPredicate predicateWithBlock:^BOOL(AccioHost *host, NSDictionary *bindings) {
         return BureauHostIsPaired(host);
     }];
-    return [[all filteredArrayUsingPredicate:paired] sortedArrayUsingComparator:^NSComparisonResult(TemporaryHost *a, TemporaryHost *b) {
+    return [[all filteredArrayUsingPredicate:paired] sortedArrayUsingComparator:^NSComparisonResult(AccioHost *a, AccioHost *b) {
         return [BureauDisplayName(a) localizedStandardCompare:BureauDisplayName(b)];
     }];
 }
 
 - (NSUInteger)bureauPairedCount {
     NSUInteger count = 0;
-    for (TemporaryHost *h in _bureauHostRows) {
+    for (AccioHost *h in _bureauHostRows) {
         if (BureauHostIsPaired(h)) {
             count++;
         }
@@ -8978,7 +8977,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     return [value isKindOfClass:[NSNumber class]] ? (BureauReach)[value integerValue] : BureauReachUnknown;
 }
 
-- (BureauReach)bureauReachForHost:(TemporaryHost *)host {
+- (BureauReach)bureauReachForHost:(AccioHost *)host {
     if (!BureauHostIsPaired(host)) {
         return BureauReachUnknown;   // pairing is always done on the same network
     }
@@ -9019,18 +9018,18 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 #pragma mark Accio PC: cards
 
 // Shown online: it answers, or it answered moments ago and one search failed since
-- (BOOL)bureauHostShownOnline:(TemporaryHost *)host {
+- (BOOL)bureauHostShownOnline:(AccioHost *)host {
     return host.state == StateOnline || (host.state == StateOffline && BureauRecentlyAlive(BureauHostKey(host)));
 }
 
 // Shown off only once it has really stopped answering, and not while the search starts again
-- (BOOL)bureauHostShownOffline:(TemporaryHost *)host {
+- (BOOL)bureauHostShownOffline:(AccioHost *)host {
     return host.state == StateOffline && !BureauRecentlyAlive(BureauHostKey(host)) &&
         CACurrentMediaTime() - BureauFrontSince >= BureauFrontGrace;
 }
 
 // What the card of a PC shows (state, fire, button, wall)
-- (BureauCardModel *)bureauModelForHost:(TemporaryHost *)host {
+- (BureauCardModel *)bureauModelForHost:(AccioHost *)host {
     NSString *key = BureauHostKey(host);
     // Another PC's card while a session closes: what it showed
     BureauCardModel *held = _bureauHeldRows[key];
@@ -9097,7 +9096,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         _bureauAutoLaunchUntil = nil;
         _bureauPendingFetch = NO;
     }
-    TemporaryHost *host = _selectedHost;
+    AccioHost *host = _selectedHost;
     if (![self bureauHostIsPending:host] || ![self bureauHostShownOffline:host]) {
         return;
     }
@@ -9124,7 +9123,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     @synchronized (hostList) {
         all = [hostList allObjects];
     }
-    NSArray *hosts = [all sortedArrayUsingComparator:^NSComparisonResult(TemporaryHost *a, TemporaryHost *b) {
+    NSArray *hosts = [all sortedArrayUsingComparator:^NSComparisonResult(AccioHost *a, AccioHost *b) {
         return [BureauDisplayName(a) localizedStandardCompare:BureauDisplayName(b)];
     }];
     _bureauHostRows = hosts;
@@ -9140,7 +9139,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     NSMutableDictionary *sections = [[defaults dictionaryForKey:AccioKeySections] mutableCopy] ?: [NSMutableDictionary dictionary];
     NSMutableDictionary *reaches = [[defaults dictionaryForKey:AccioKeyReach] mutableCopy] ?: [NSMutableDictionary dictionary];
     BOOL sectionsChanged = NO, reachesChanged = NO;
-    for (TemporaryHost *host in hosts) {
+    for (AccioHost *host in hosts) {
         if (host.state == StateOnline) {
             BureauNoteAlive(BureauHostKey(host));
         }
@@ -9573,7 +9572,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     return [cell isKindOfClass:[BureauPCCardCell class]] ? (BureauPCCardCell *)cell : nil;
 }
 
-- (BureauPCCardCell *)bureauCellForHost:(TemporaryHost *)host {
+- (BureauPCCardCell *)bureauCellForHost:(AccioHost *)host {
     return [self bureauCardForKey:BureauHostKey(host)];
 }
 
@@ -9607,7 +9606,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 - (void)bureauCardMain:(NSString *)key {
     _bureauTouchedAt = CACurrentMediaTime();
     BureauCardModel *m = _bureauModels[key];
-    TemporaryHost *host = m.host;
+    AccioHost *host = m.host;
     if (host == nil) {
         return;
     }
@@ -9629,7 +9628,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 // One tap: straight into the PC (its open session, else "Desktop"). A PC not found yet, being
 // woken up, or whose apps are not known yet: the card says "Connexion…" until it answers, then
 // it connects by itself (✕ stops waiting).
-- (void)bureauOpenHost:(TemporaryHost *)host view:(UIView *)view {
+- (void)bureauOpenHost:(AccioHost *)host view:(UIView *)view {
     if (host.state == StateOnline && host.pairState != PairStatePaired) {
         // Pairing (only from a touch), then it connects by itself; the pairing fetches the apps
         BureauHaptic(BureauHapticTap);
@@ -9646,7 +9645,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [[self bureauCellForHost:host].bureauHearth flare];
     // A session opened with other picture settings: the PC keeps its old virtual screen on a
     // resume, so the session is closed and a new one starts with the current settings
-    TemporarySettings *now = [[[DataManager alloc] init] getSettings];
+    AccioSettings *now = [AccioStore.shared settings];
     NSString *wanted = [NSString stringWithFormat:@"%@x%@@%@", now.width, now.height, now.framerate];
     NSString *opened = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeySessionSize];
     if ([self bureauSessionOpen:host] && opened != nil && ![opened isEqualToString:wanted] && ![MainFrameViewController bureauSessionInDataMode]) {
@@ -9658,9 +9657,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         [MainFrameViewController bureauRestartSessionForNewResolution];
         return;
     }
-    TemporaryApp *app = [self findRunningApp:host];
+    AccioApp *app = [self findRunningApp:host];
     if (app == nil) {
-        for (TemporaryApp *candidate in host.appList) {
+        for (AccioApp *candidate in host.appList) {
             if ([candidate.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame) {
                 app = candidate;
             }
@@ -9683,7 +9682,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [self bureauWaitAndConnect:host];
 }
 
-- (void)bureauWaitAndConnect:(TemporaryHost *)host {
+- (void)bureauWaitAndConnect:(AccioHost *)host {
     BureauHaptic(BureauHapticTap);
     _selectedHost = host;
     _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:180];
@@ -9698,7 +9697,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 
 // Starts what the waiting card needs, once: the PC's answer (search), then its apps, then the session
 - (void)bureauLaunchPendingIfReady {
-    TemporaryHost *host = _selectedHost;
+    AccioHost *host = _selectedHost;
     if (![self bureauHostIsPending:host] || _bureauPendingFetch) {
         return;
     }
@@ -9727,7 +9726,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [self bureauReloadList];
 }
 
-- (void)bureauPanelOpenApp:(TemporaryApp *)app {
+- (void)bureauPanelOpenApp:(AccioApp *)app {
     [self appClicked:app view:nil];
 }
 
@@ -9736,7 +9735,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 - (void)bureauShowPanelForKey:(NSString *)key {
     _bureauTouchedAt = CACurrentMediaTime();
     BureauCardModel *m = _bureauModels[key];
-    TemporaryHost *host = m.host;
+    AccioHost *host = m.host;
     if (host == nil || self.presentedViewController != nil) {
         return;
     }
@@ -9748,7 +9747,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     BOOL online = [self bureauHostShownOnline:host];
     BOOL paired = host.pairState == PairStatePaired;
     NSMutableArray *visibleApps = [NSMutableArray array];
-    for (TemporaryApp *app in [[host.appList allObjects] sortedArrayUsingSelector:@selector(compareName:)]) {
+    for (AccioApp *app in [[host.appList allObjects] sortedArrayUsingSelector:@selector(comparerNom:)]) {
         if (!app.hidden) {
             [visibleApps addObject:app];
         }
@@ -9758,7 +9757,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     if (online && paired && visibleApps.count > 1) {
         [session addObject:@{@"t": @"Ouvrir une appli", @"i": @"square.grid.2x2", @"chevron": @YES, @"run": BureauCopy(^(BureauPanelPage *page) {
             NSMutableArray *rows = [NSMutableArray array];
-            for (TemporaryApp *app in visibleApps) {
+            for (AccioApp *app in visibleApps) {
                 [rows addObject:@{@"t": app.name ?: @"", @"run": BureauCopy(^(BureauPanelPage *p) {
                     dismissThen(p, ^{
                         [weakSelf bureauPanelOpenApp:app];
@@ -9914,7 +9913,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     return header;
 }
 
-- (void)bureauRenameHost:(TemporaryHost *)host {
+- (void)bureauRenameHost:(AccioHost *)host {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Renommer %@", BureauDisplayName(host)]
                                                                    message:@"Seulement sur cet iPhone."
                                                             preferredStyle:UIAlertControllerStyleAlert];
@@ -9939,7 +9938,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)bureauConfirmCloseSession:(TemporaryHost *)host {
+- (void)bureauConfirmCloseSession:(AccioHost *)host {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Déconnecter %@ ?", BureauDisplayName(host)]
                                                                    message:@"La session ouverte sur le PC se ferme."
                                                             preferredStyle:UIAlertControllerStyleAlert];
@@ -9953,7 +9952,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)bureauConfirmRemoveHost:(TemporaryHost *)host {
+- (void)bureauConfirmRemoveHost:(AccioHost *)host {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Retirer %@ ?", BureauDisplayName(host)]
                                                                    message:@"Il faudra l'appairer de nouveau pour s'y connecter."
                                                             preferredStyle:UIAlertControllerStyleAlert];
@@ -9972,7 +9971,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
                 }
             }
             [self->_discMan removeHostFromDiscovery:host];
-            [[[DataManager alloc] init] removeHost:host];
+            [AccioStore.shared deleteHost:host];
             @synchronized (hostList) {
                 [hostList removeObject:host];
             }
@@ -9994,7 +9993,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     if (same || m == nil || cell == nil || m.reach == BureauReachUnknown || self.presentedViewController != nil) {
         return;
     }
-    TemporaryHost *host = m.host;
+    AccioHost *host = m.host;
     __weak typeof(self) weakSelf = self;
     if (!automatic) {
         _bureauTouchedAt = CACurrentMediaTime();
@@ -10134,13 +10133,13 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 }
 
 // "Comment faire ?" (a PC out of reach of "Accès partout"): the page says what to do
-- (void)bureauExplainLink:(TemporaryHost *)host {
+- (void)bureauExplainLink:(AccioHost *)host {
     [self bureauShowTailscale];
 }
 
 // Test local à l’application, sur le canal authentifié du PC choisi.
 - (void)bureauNetworkTest {
-    TemporaryHost *host = _selectedHost ?: [MainFrameViewController bureauPairedHosts].firstObject;
+    AccioHost *host = _selectedHost ?: [MainFrameViewController bureauPairedHosts].firstObject;
     UIView *busy = [MainFrameViewController bureauShowBusy:@"Test du réseau…"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *state = host.serverCert.length && host.uuid.length ? [[BureauCanal shared]
@@ -10244,7 +10243,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
              @"hs": @[@(round(hs.origin.x)), @(round(hs.origin.y)), @(round(hs.size.width)), @(round(hs.size.height))],
              @"hs_on": @(hostScrollView.superview != nil), @"cards": cards,
              @"top": NSStringFromClass([top class]) ?: @"", @"loading": @([_loadingFrame isShown]),
-             @"full": @([DataManager bureauImageIsFullScreen])};
+             @"full": @([AccioStore bureauImageIsFullScreen])};
 }
 
 #pragma mark Accio PC: diagnostic report
@@ -10262,7 +10261,7 @@ static NSDictionary *BureauTailscaleStatusNow(void) {
 }
 
 static NSString *BureauMaskAddress(NSString *address) {
-    NSString *ip = [Utils addressPortStringToAddress:address] ?: address;
+    NSString *ip = [AccioAdresse hote:address] ?: address;
     if ([ip hasPrefix:@"127."] || [ip hasPrefix:@"100."] || [ip hasPrefix:@"192.168."] || [ip hasPrefix:@"10."] ||
         [ip hasPrefix:@"172."] || [ip containsString:@":"]) {
         return address;
@@ -10271,7 +10270,7 @@ static NSString *BureauMaskAddress(NSString *address) {
     if (parts.count != 4) {
         return @"masqué";
     }
-    return [NSString stringWithFormat:@"%@.%@.x.x:%u", parts[0], parts[1], [Utils addressPortStringToPort:address]];
+    return [NSString stringWithFormat:@"%@.%@.x.x:%u", parts[0], parts[1], [AccioAdresse port:address]];
 }
 
 static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *severity, NSString *detail) {
@@ -10281,7 +10280,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 // Long press on a PC > "Diagnostic complet", or the session menu (extra = live stream figures).
 // Runs active tests, adds automatic checks and the diagnostic journal, sends the compact JSON to
 // the PC (logs\diagnostic-tel\ through the clipboard helper) and offers to share it.
-+ (void)bureauRunDiagnosticForHost:(TemporaryHost *)chosen extra:(NSDictionary *)extra {
++ (void)bureauRunDiagnosticForHost:(AccioHost *)chosen extra:(NSDictionary *)extra {
     [self bureauRunDiagnosticForHost:chosen extra:extra silent:NO reason:@"manuel"];
 }
 
@@ -10306,11 +10305,11 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }];
 }
 
-+ (void)bureauRunDiagnosticForHost:(TemporaryHost *)chosen extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason {
-    TemporaryHost *host = chosen;
++ (void)bureauRunDiagnosticForHost:(AccioHost *)chosen extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason {
+    AccioHost *host = chosen;
     if (host == nil) {
         NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
-        for (TemporaryHost *h in [[[DataManager alloc] init] getHosts]) {
+        for (AccioHost *h in [AccioStore.shared hosts]) {
             if ((uuid != nil && [h.uuid isEqualToString:uuid]) || (uuid == nil && h.pairState == PairStatePaired)) {
                 host = h;
                 break;
@@ -10344,7 +10343,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     UIWindow *window = [UIApplication sharedApplication].delegate.window;
     UIEdgeInsets safe = window.safeAreaInsets;
     [UIDevice currentDevice].batteryMonitoringEnabled = YES;
-    CGSize full = [DataManager bureauFullScreenSize];
+    CGSize full = [AccioStore bureauFullScreenSize];
     report[@"dev"] = @{
         @"m": [NSString stringWithUTF8String:systemInfo.machine] ?: @"",
         @"ios": [UIDevice currentDevice].systemVersion ?: @"",
@@ -10361,13 +10360,13 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     report[@"net"] = @{@"mob": @([self bureauOnMobileData]), @"exp": @(BureauPathExpensive), @"con": @(BureauPathConstrained),
                        @"wifi": @(BureauPathWifi), @"cell": @(BureauPathCell)};
 
-    TemporarySettings *settings = [[[DataManager alloc] init] getSettings];
+    AccioSettings *settings = [AccioStore.shared settings];
     int fps = [settings.framerate intValue];
     report[@"set"] = @{@"w": settings.width ?: @0, @"h": settings.height ?: @0, @"fps": settings.framerate ?: @0,
                        @"kbps": settings.bitrate ?: @0, @"codec": @(settings.preferredCodec), @"pacing": @(settings.useFramePacing),
                        @"abs_touch": @(settings.absoluteTouchMode), @"data_choice": @([self bureauDataModeChoice]),
                        @"data_wanted": @([self bureauDataModeWanted])};
-    CGSize safeSize = [DataManager bureauSafeAreaSize];
+    CGSize safeSize = [AccioStore bureauSafeAreaSize];
     BOOL fullMode = [settings.width intValue] == (int)full.width && [settings.height intValue] == (int)full.height;
     BOOL safeMode = [settings.width intValue] == (int)safeSize.width && [settings.height intValue] == (int)safeSize.height;
     if (!fullMode && !safeMode) {
@@ -10445,7 +10444,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     NSString *relayAddress = nil, *lanAddress = nil;
     BOOL sameNetwork = NO;
     for (NSString *a in addresses) {
-        NSString *ip = [Utils addressPortStringToAddress:a] ?: @"";
+        NSString *ip = [AccioAdresse hote:a] ?: @"";
         if ([a hasPrefix:@"127.0.0.1:"]) {
             relayAddress = relayAddress ?: a;
         } else if (BureauIsPrivateIPv4(ip) && !BureauIsTailnetIPv4(ip) && !sameNetwork) {
@@ -10499,12 +10498,12 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             for (int i = 0; i < 3; i++) {
                 NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
                 if ([host usesNativeTransport]) {
-                    unsigned short base = [Utils addressPortStringToPort:address];
+                    unsigned short base = [AccioAdresse port:address];
                     // A host reloaded from the database has its pinned TLS certificate,
                     // but not the live channel's native metadata. Test the authenticated
                     // companion directly instead of reporting a false media-probe failure.
                     ok = base > 3 && BureauCompanionReachable(
-                        [Utils addressPortStringToAddress:address], base - 3, host.serverCert);
+                        [AccioAdresse hote:address], base - 3, host.serverCert);
                     double ms = round(([NSProcessInfo processInfo].systemUptime - start) * 1000);
                     [times addObject:@(ms)];
                     status = ok ? 200 : 503;
@@ -10534,9 +10533,9 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         NSString *seq = nil;
         for (NSString *address in addresses) {
             if (![siOk[address] boolValue]) continue;
-            unsigned short base = [Utils addressPortStringToPort:address];
+            unsigned short base = [AccioAdresse port:address];
             if (base <= 3) continue;
-            helperAddress = [Utils addressPortStringToAddress:address];
+            helperAddress = [AccioAdresse hote:address];
             helperPort = base - 3;
             seq = BureauHelperRequest(helperAddress, helperPort, host.serverCert, [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3);
             if (seq != nil) break;
@@ -10556,8 +10555,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             path[@"a"] = BureauMaskAddress(address);
             BOOL answered = [siOk[address] boolValue];
             NSTimeInterval helperStart = [NSProcessInfo processInfo].systemUptime;
-            BOOL helperOk = answered && BureauHelperRequest([Utils addressPortStringToAddress:address],
-                (unsigned short)([Utils addressPortStringToPort:address] - 3), host.serverCert,
+            BOOL helperOk = answered && BureauHelperRequest([AccioAdresse hote:address],
+                (unsigned short)([AccioAdresse port:address] - 3), host.serverCert,
                 [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3) != nil;
             path[@"si"] = @(answered);
             path[@"helper"] = @(helperOk);
@@ -10624,9 +10623,9 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         // A clipboard failure is diagnostic data, not a reason to suppress the report.
         BOOL sent = NO;
         for (NSString *address in addresses) {
-            unsigned short base = [Utils addressPortStringToPort:address];
+            unsigned short base = [AccioAdresse port:address];
             if (base <= 3) continue;
-            NSString *reply = BureauHelperRequest([Utils addressPortStringToAddress:address], base - 3,
+            NSString *reply = BureauHelperRequest([AccioAdresse hote:address], base - 3,
                 host.serverCert, payload, 10);
             if ([reply isEqualToString:@"OK"]) { sent = YES; break; }
         }
@@ -10710,11 +10709,11 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 // App closed from the app switcher with the option on: close the session on the PC
 // (synchronous: iOS ends the app right after applicationWillTerminate returns)
 - (void)bureauQuitOnTerminate {
-    TemporaryHost *host = _selectedHost;
+    AccioHost *host = _selectedHost;
     if (host == nil) {
         NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
         @synchronized (hostList) {
-            for (TemporaryHost *h in hostList) {
+            for (AccioHost *h in hostList) {
                 if ([h.uuid isEqualToString:uuid]) {
                     host = h;
                 }
@@ -10724,7 +10723,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     if (host == nil || host.pairState != PairStatePaired) {
         return;
     }
-    Log(LOG_I, @"Accio PC: app closed, quitting the session on %@", host.name);
+    AccioTrace(AccioInfo, @"Accio PC: app closed, quitting the session on %@", host.name);
     if (BureauUsesNativeHost(host)) {
         BureauQuitNativeHost(host, host.activeAddress);
     }
@@ -10761,7 +10760,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     return YES;
 }
 
-- (void)bureauAutoLaunchIfPending:(TemporaryHost *)host {
+- (void)bureauAutoLaunchIfPending:(AccioHost *)host {
     if (host == nil || _selectedHost == nil || ![BureauHostKey(host) isEqualToString:BureauHostKey(_selectedHost)]) {
         return;   // another PC's apps came in: a wait for this one goes on
     }
@@ -10778,9 +10777,9 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     if (self.navigationController.topViewController != self || self.presentedViewController != nil) {
         return;
     }
-    TemporaryApp *app = [self findRunningApp:host];
+    AccioApp *app = [self findRunningApp:host];
     if (app == nil) {
-        for (TemporaryApp *candidate in host.appList) {
+        for (AccioApp *candidate in host.appList) {
             if ([candidate.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame) {
                 app = candidate;
                 break;
@@ -10797,7 +10796,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
         }
         return;
     }
-    Log(LOG_I, @"Accio PC: direct launch of %@", app.name);
+    AccioTrace(AccioInfo, @"Accio PC: direct launch of %@", app.name);
     [self prepareToStreamApp:app];
     [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
 }
@@ -10865,7 +10864,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     }
 
     // Accio PC: default phone profile on first launch
-    [[[DataManager alloc] init] applyBureauProfileIfNeeded];
+    [AccioStore.shared applyBureauProfileIfNeeded];
 #if DEBUG
     [self bureauCaptureIfAsked];
 #endif
@@ -10979,13 +10978,13 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
 }
 
 - (void) retrieveSavedHosts {
-    DataManager* dataMan = [[DataManager alloc] init];
-    NSArray* hosts = [dataMan getHosts];
+    AccioStore* dataMan = AccioStore.shared;
+    NSArray* hosts = [dataMan hosts];
     @synchronized(hostList) {
         [hostList addObjectsFromArray:hosts];
         
         // Initialize the non-persistent host state
-        for (TemporaryHost* host in hostList) {
+        for (AccioHost* host in hostList) {
             if (host.activeAddress == nil) {
                 host.activeAddress = host.localAddress;
             }
@@ -11007,9 +11006,9 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     // before our main thread dispatch happens.
     NSArray* hostsCopy = [NSArray arrayWithArray:hosts];
     dispatch_async(dispatch_get_main_queue(), ^{
-        Log(LOG_D, @"New host list:");
-        for (TemporaryHost* host in hostsCopy) {
-            Log(LOG_D, @"Host: \n{\n\t name:%@ \n\t address:%@ \n\t localAddress:%@ \n\t externalAddress:%@ \n\t ipv6Address:%@ \n\t uuid:%@ \n\t mac:%@ \n\t pairState:%d \n\t online:%d \n\t activeAddress:%@ \n}", host.name, host.address, host.localAddress, host.externalAddress, host.ipv6Address, host.uuid, host.mac, host.pairState, host.state, host.activeAddress);
+        AccioTrace(AccioDebug, @"New host list:");
+        for (AccioHost* host in hostsCopy) {
+            AccioTrace(AccioDebug, @"Host: \n{\n\t name:%@ \n\t address:%@ \n\t localAddress:%@ \n\t externalAddress:%@ \n\t ipv6Address:%@ \n\t uuid:%@ \n\t mac:%@ \n\t pairState:%d \n\t online:%d \n\t activeAddress:%@ \n}", host.name, host.address, host.localAddress, host.externalAddress, host.ipv6Address, host.uuid, host.mac, host.pairState, host.state, host.activeAddress);
         }
         @synchronized(hostList) {
             [hostList removeAllObjects];
@@ -11023,7 +11022,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     NSMutableArray* quickActions = [[NSMutableArray alloc] init];
     
     @synchronized (hostList) {
-        for (TemporaryHost* host in hostList) {
+        for (AccioHost* host in hostList) {
             // Pair state may be unknown if we haven't polled it yet, but the app list
             // count will persist from paired PCs
             if ([host.appList count] > 0) {
@@ -11043,7 +11042,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     }
     BOOL sessionOpen = NO;
     @synchronized (hostList) {
-        for (TemporaryHost* host in hostList) {
+        for (AccioHost* host in hostList) {
             if (host.pairState == PairStatePaired && host.state == StateOnline &&
                 host.currentGame.length > 0 && ![host.currentGame isEqualToString:@"0"]) {
                 sessionOpen = YES;
@@ -11062,7 +11061,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     __weak typeof(self) weakSelf = self;
     NSMutableDictionary *pcs = [NSMutableDictionary dictionary];
     @synchronized (hostList) {
-        for (TemporaryHost *host in hostList) {
+        for (AccioHost *host in hostList) {
             if (!host.uuid.length || !host.serverCert.length || host.pairState != PairStatePaired) continue;
             pcs[host.uuid] = @{@"addresses":[DiscoveryWorker bureauAddressesForHost:host] ?: @[], @"cert":host.serverCert};
         }
@@ -11080,7 +11079,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
         NSData *pin = BureauNativePin(transport);
         if (!pin || !port) return;
         @synchronized (hostList) {
-            for (TemporaryHost *host in hostList) {
+            for (AccioHost *host in hostList) {
                 if ([host.uuid isEqual:key]) {
                     NSString *name = message[@"nom"];
                     if (owner->_bureauAssociation.native && owner->_selectedHost == host &&
@@ -11098,8 +11097,8 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
                     if ([active isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)active) == CFBooleanGetTypeID()) {
                         if (!active.boolValue) host.currentGame = @"0";
                         else {
-                            TemporaryApp *desktop = host.appList.count == 1 ? host.appList.anyObject : nil;
-                            for (TemporaryApp *app in host.appList) {
+                            AccioApp *desktop = host.appList.count == 1 ? host.appList.anyObject : nil;
+                            for (AccioApp *app in host.appList) {
                                 if ([app.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame ||
                                     [app.name caseInsensitiveCompare:@"Bureau"] == NSOrderedSame) desktop = app;
                             }
@@ -11120,7 +11119,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
 }
 
 - (void)updateHosts {
-    Log(LOG_I, @"Updating hosts...");
+    AccioTrace(AccioInfo, @"Updating hosts...");
     [self bureauWatchCompanions];
     if ((YES)) {
         [self bureauReloadList];
@@ -11138,15 +11137,15 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     float prevEdge = -1;
     @synchronized (hostList) {
         // Sort the host list in alphabetical order
-        NSArray* sortedHostList = [[hostList allObjects] sortedArrayUsingSelector:@selector(compareName:)];
-        for (TemporaryHost* comp in sortedHostList) {
+        NSArray* sortedHostList = [[hostList allObjects] sortedArrayUsingSelector:@selector(comparerNom:)];
+        for (AccioHost* comp in sortedHostList) {
             compView = [[UIComputerView alloc] initWithComputer:comp andCallback:self];
             compView.center = CGPointMake([self getCompViewX:compView addComp:addComp prevEdge:prevEdge], hostScrollView.frame.size.height / 2);
             prevEdge = compView.frame.origin.x + compView.frame.size.width;
             [hostScrollView addSubview:compView];
             
             // Start jobs to decode the box art in advance
-            for (TemporaryApp* app in comp.appList) {
+            for (AccioApp* app in comp.appList) {
                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
                     [self updateBoxArtCacheForApp:app];
                 });
@@ -11255,7 +11254,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
 
 // This function forces immediate decoding of the UIImage, rather
 // than the default lazy decoding that results in janky scrolling.
-+ (UIImage*) loadBoxArtForCaching:(TemporaryApp*)app {
++ (UIImage*) loadBoxArtForCaching:(AccioApp*)app {
     UIImage* boxArt;
     
     NSData* imageData = [NSData dataWithContentsOfFile:[AppAssetManager boxArtPathForApp:app]];
@@ -11290,7 +11289,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     return boxArt;
 }
 
-- (void) updateBoxArtCacheForApp:(TemporaryApp*)app {
+- (void) updateBoxArtCacheForApp:(AccioApp*)app {
     if ([_boxArtCache objectForKey:app] == nil) {
         UIImage* image = [MainFrameViewController loadBoxArtForCaching:app];
         if (image != nil) {
@@ -11300,18 +11299,18 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     }
 }
 
-- (void) updateAppsForHost:(TemporaryHost*)host {
+- (void) updateAppsForHost:(AccioHost*)host {
     if (host != _selectedHost) {
-        Log(LOG_W, @"Mismatched host during app update");
+        AccioTrace(AccioAlerte, @"Mismatched host during app update");
         return;
     }
     
     _sortedAppList = [host.appList allObjects];
-    _sortedAppList = [_sortedAppList sortedArrayUsingSelector:@selector(compareName:)];
+    _sortedAppList = [_sortedAppList sortedArrayUsingSelector:@selector(comparerNom:)];
     
     if (!_showHiddenApps) {
         NSMutableArray* visibleAppList = [NSMutableArray array];
-        for (TemporaryApp* app in _sortedAppList) {
+        for (AccioApp* app in _sortedAppList) {
             if (!app.hidden) {
                 [visibleAppList addObject:app];
             }

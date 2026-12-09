@@ -6,20 +6,20 @@
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
 //
 
-#import "TemporaryApp.h"
-#import "TemporaryHost.h"
+#import "AccioApp.h"
+#import "AccioHost.h"
 
 @protocol AppAssetCallback <NSObject>
 
-- (void) receivedAssetForApp:(TemporaryApp*)app;
+- (void) receivedAssetForApp:(AccioApp*)app;
 
 @end
 
 @interface AppAssetManager : NSObject
 
 - (id) initWithCallback:(id<AppAssetCallback>)callback;
-- (void) retrieveAssetsFromHost:(TemporaryHost*)host;
+- (void) retrieveAssetsFromHost:(AccioHost*)host;
 - (void) stopRetrieving;
-+ (NSString*) boxArtPathForApp:(TemporaryApp*)app;
++ (NSString*) boxArtPathForApp:(AccioApp*)app;
 
 @end

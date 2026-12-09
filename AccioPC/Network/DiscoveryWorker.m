@@ -8,8 +8,8 @@
 //
 
 #import "DiscoveryWorker.h"
-#import "Utils.h"
-#import "DataManager.h"
+#import "AccioOutils.h"
+#import "AccioStore.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauCanal.h"
 #import "../Stream/TailscaleBridge.h"
@@ -48,7 +48,7 @@ static BOOL BureauOnPhoneLAN(NSString *ip) {
 }
 
 @implementation DiscoveryWorker {
-    TemporaryHost* _host;
+    AccioHost* _host;
     NSString* _uniqueId;
     NSTimeInterval _nativeRouteSearchAt;
     NSUInteger _nativeRoutePeerOffset;
@@ -56,14 +56,14 @@ static BOOL BureauOnPhoneLAN(NSString *ip) {
 
 static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 
-- (id) initWithHost:(TemporaryHost*)host uniqueId:(NSString*)uniqueId {
+- (id) initWithHost:(AccioHost*)host uniqueId:(NSString*)uniqueId {
     self = [super init];
     _host = host;
     _uniqueId = uniqueId;
     return self;
 }
 
-- (TemporaryHost*) getHost {
+- (AccioHost*) getHost {
     return _host;
 }
 
@@ -85,7 +85,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 }
 
 // This metadata never replaces a trust root. A certificate change invalidates it.
-+ (void)bureauLearnNativeRouteForHost:(TemporaryHost *)host state:(NSDictionary *)state {
++ (void)bureauLearnNativeRouteForHost:(AccioHost *)host state:(NSDictionary *)state {
     unsigned short port = BureauNativePort(state[@"diffusion"]);
     if (!host.uuid.length || !host.serverCert.length || host.pairState != PairStatePaired || port <= 12) return;
     NSDictionary *access = state[@"acces"];
@@ -105,7 +105,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     }
 }
 
-+ (NSDictionary *)bureauNativeRouteForHost:(TemporaryHost *)host {
++ (NSDictionary *)bureauNativeRouteForHost:(AccioHost *)host {
     NSDictionary *route = host.uuid.length ? [NSUserDefaults.standardUserDefaults
         dictionaryForKey:[@"AccioNativeRoute." stringByAppendingString:host.uuid]] : nil;
     NSNumber *base = route[@"base"];
@@ -116,13 +116,13 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         [route[@"cert"] isEqual:host.serverCert] ? route : nil;
 }
 
-+ (NSString *)bureauNativeTailnetAddressForHost:(TemporaryHost *)host {
++ (NSString *)bureauNativeTailnetAddressForHost:(AccioHost *)host {
     return [host usesNativeTransport] ? [self bureauNativeRouteForHost:host][@"ip"] : nil;
 }
 
 // The addresses of a PC, in the order to try them (also used for closing a session and for the
 // diagnostic, so they reach the PC the same way)
-+ (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host {
++ (NSArray<NSString *> *)bureauAddressesForHost:(AccioHost *)host {
     if (host == nil) {
         return @[];
     }
@@ -131,12 +131,12 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     NSDictionary *nativeRoute = native ? [self bureauNativeRouteForHost:host] : nil;
     unsigned short nativeBase = host.nativePort > 12 ? host.nativePort - 9 :
         (nativeRoute ? [nativeRoute[@"base"] unsignedShortValue] :
-            [Utils addressPortStringToPort:host.localAddress ?: host.address]);
+            [AccioAdresse port:host.localAddress ?: host.address]);
     NSString *nativeRelay = nil;
     BOOL relayUp = BureauRelayUp;
     if (nativeRoute && [nativeRoute[@"ip"] isKindOfClass:NSString.class]) {
         int base = MBTailscaleNativeRoute(host.uuid.UTF8String, [nativeRoute[@"ip"] UTF8String], nativeBase);
-        if (base > 0) nativeRelay = [Utils addressAndPortToAddressPortString:@"127.0.0.1" port:base];
+        if (base > 0) nativeRelay = [AccioAdresse avecHote:@"127.0.0.1" port:base];
         relayUp = MBTailscaleNativeReady(host.uuid.UTF8String) == 1;
     } else if (host.uuid.length) {
         MBTailscaleNativeForget(host.uuid.UTF8String);
@@ -178,7 +178,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         for (NSString *a in @[host.address ?: @"", host.localAddress ?: @""]) {
             if (port != 0) break;
             if ([a containsString:@":"]) {
-                port = [Utils addressPortStringToPort:a];
+                port = [AccioAdresse port:a];
                 break;
             }
         }
@@ -186,7 +186,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
             if (![ip isKindOfClass:[NSString class]] || !BureauOnPhoneLAN(ip)) {
                 continue;
             }
-            NSString *address = [Utils addressAndPortToAddressPortString:ip port:(port != 0 ? port : 47989)];
+            NSString *address = [AccioAdresse avecHote:ip port:(port != 0 ? port : 47989)];
             if (![home containsObject:address]) {
                 [home addObject:address];
             }
@@ -215,7 +215,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     return ordered;
 }
 
-+ (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host {
++ (NSArray<NSString *> *)bureauControlAddressesForHost:(AccioHost *)host {
     NSMutableArray *ordered = [[self bureauAddressesForHost:host] mutableCopy];
     if (!host.uuid.length) return ordered;
     // Prefer the route that has already authenticated this PC, while it is live
@@ -247,7 +247,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     if (known && MBTailscaleNativeReady(_host.uuid.UTF8String) == 1) return;
     unsigned short base = _host.nativePort > 12 ? _host.nativePort - 9 :
         (known ? [known[@"base"] unsignedShortValue] :
-            [Utils addressPortStringToPort:_host.localAddress ?: _host.address]);
+            [AccioAdresse port:_host.localAddress ?: _host.address]);
     if (base < 4 || base > 65526) return;
     char *json = MBTailscaleNativeCandidates();
     if (!json) return;

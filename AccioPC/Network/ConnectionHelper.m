@@ -9,12 +9,12 @@
 #import "ConnectionHelper.h"
 #import "DiscoveryManager.h"
 #import "DiscoveryWorker.h"
-#import "TemporaryApp.h"
+#import "AccioApp.h"
 #import "../Utility/BureauCanal.h"
 
 @implementation ConnectionHelper
 
-+(AppListResponse*) getAppListForHost:(TemporaryHost*)host {
++(AppListResponse*) getAppListForHost:(AccioHost*)host {
     if ([host usesNativeTransport]) {
         // The embedded native engine exposes one desktop. Only a live, pinned companion
         // channel authorizes this catalogue; a stored transport hint alone is insufficient.
@@ -36,8 +36,8 @@
         host.nativePort = port;
         host.activeAddress = address;
         [DiscoveryWorker bureauLearnNativeRouteForHost:host state:state];
-        TemporaryApp *desktop = nil;
-        for (TemporaryApp *app in host.appList) {
+        AccioApp *desktop = nil;
+        for (AccioApp *app in host.appList) {
             if ([app.name caseInsensitiveCompare:@"Desktop"] == NSOrderedSame ||
                 [app.name caseInsensitiveCompare:@"Bureau"] == NSOrderedSame) {
                 desktop = app;
@@ -46,7 +46,7 @@
         }
         if (!desktop && host.appList.count == 1) desktop = host.appList.anyObject;
         if (!desktop) {
-            desktop = [[TemporaryApp alloc] init];
+            desktop = [[AccioApp alloc] init];
             desktop.id = @"1";
             desktop.name = @"Bureau";
             desktop.host = host;

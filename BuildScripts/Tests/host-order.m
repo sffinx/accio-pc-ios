@@ -5,19 +5,19 @@
 enum { BureauFlameOnline, BureauFlameSession };
 enum { BureauReachEverywhere, BureauReachOtherPC };
 enum { BureauCardButtonConnect, BureauCardButtonPair };
-@interface TemporaryHost : NSObject
+@interface AccioHost : NSObject
 @property(copy) NSString *uuid;
 @property BOOL paired;
 @end
-@implementation TemporaryHost
+@implementation AccioHost
 @end
-@interface TemporaryApp : NSObject
-@property(strong) TemporaryHost *host;
+@interface AccioApp : NSObject
+@property(strong) AccioHost *host;
 @end
-@implementation TemporaryApp
+@implementation AccioApp
 @end
 @interface BureauCardModel : NSObject
-@property(strong) TemporaryHost *host;
+@property(strong) AccioHost *host;
 @property int flame;
 @property int reach;
 @property int button;
@@ -25,14 +25,14 @@ enum { BureauCardButtonConnect, BureauCardButtonPair };
 @end
 @implementation BureauCardModel
 @end
-static NSString *BureauHostKey(TemporaryHost *host) { return host.uuid; }
-static BOOL BureauHostIsPaired(TemporaryHost *host) { return host.paired; }
+static NSString *BureauHostKey(AccioHost *host) { return host.uuid; }
+static BOOL BureauHostIsPaired(AccioHost *host) { return host.paired; }
 @interface MainFrameViewController : NSObject {
 @public
     NSString *_bureauSessionHeroKey;
 }
-- (void)prepareToStreamApp:(TemporaryApp *)app;
-- (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<TemporaryHost *> *)hosts;
+- (void)prepareToStreamApp:(AccioApp *)app;
+- (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<AccioHost *> *)hosts;
 @end
 #include "host-order-under-test.inc"
 
@@ -47,7 +47,7 @@ int main(void) {
             [defaults removeObjectForKey:key];
         }
         @try {
-            TemporaryHost *native = [TemporaryHost new], *historical = [TemporaryHost new];
+            AccioHost *native = [AccioHost new], *historical = [AccioHost new];
             native.uuid = @"test-native"; native.paired = YES;
             historical.uuid = @"test-historical"; historical.paired = YES;
             BureauCardModel *local = [BureauCardModel new], *relay = [BureauCardModel new];
@@ -83,7 +83,7 @@ int main(void) {
             assert([list bureauChooseHero:@{} hosts:@[]] == nil);
             // Opening a session is an explicit choice. Closing, rediscovery, an old
             // pin or an open session elsewhere must not replace that choice.
-            TemporaryApp *app = [TemporaryApp new];
+            AccioApp *app = [AccioApp new];
             app.host = native;
             [list prepareToStreamApp:app];
             for (int pinned = 0; pinned < 2; pinned++) {

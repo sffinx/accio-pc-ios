@@ -7,18 +7,18 @@
 //
 
 #import <UIKit/UIKit.h>
-#import "TemporaryApp.h"
+#import "AccioApp.h"
 
 @protocol AppCallback <NSObject>
 
-- (void) appClicked:(TemporaryApp*)app view:(UIView*)view;
-- (void) appLongClicked:(TemporaryApp*)app view:(UIView*)view;
+- (void) appClicked:(AccioApp*)app view:(UIView*)view;
+- (void) appLongClicked:(AccioApp*)app view:(UIView*)view;
 
 @end
 
 @interface UIAppView : UIButton <UIContextMenuInteractionDelegate>
 
-- (id) initWithApp:(TemporaryApp*)app cache:(NSCache*)cache andCallback:(id<AppCallback>)callback;
+- (id) initWithApp:(AccioApp*)app cache:(NSCache*)cache andCallback:(id<AppCallback>)callback;
 - (void) updateAppImage;
 
 @end

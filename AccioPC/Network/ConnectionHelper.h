@@ -7,14 +7,14 @@
 //
 
 #import "AppListResponse.h"
-#import "TemporaryHost.h"
+#import "AccioHost.h"
 
 #ifndef ConnectionHelper_h
 #define ConnectionHelper_h
 
 @interface ConnectionHelper : NSObject
 
-+(AppListResponse*) getAppListForHost:(TemporaryHost*)host;
++(AppListResponse*) getAppListForHost:(AccioHost*)host;
 
 @end
 

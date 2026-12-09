@@ -283,7 +283,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
                                             kCFAllocatorDefault, NULL, 0,
                                             NAL_LENGTH_PREFIX_SIZE, 0);
     if (status != noErr) {
-        Log(LOG_E, @"CMBlockBufferAppendMemoryBlock failed: %d", (int)status);
+        AccioTrace(AccioErreur, @"CMBlockBufferAppendMemoryBlock failed: %d", (int)status);
         return;
     }
     
@@ -294,14 +294,14 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     status = CMBlockBufferReplaceDataBytes(lengthBytes, frameBuffer,
                                            oldOffset, NAL_LENGTH_PREFIX_SIZE);
     if (status != noErr) {
-        Log(LOG_E, @"CMBlockBufferReplaceDataBytes failed: %d", (int)status);
+        AccioTrace(AccioErreur, @"CMBlockBufferReplaceDataBytes failed: %d", (int)status);
         return;
     }
     
     // Attach the data buffer to the frame buffer by reference
     status = CMBlockBufferAppendBufferReference(frameBuffer, dataBuffer, offset + NALU_START_PREFIX_SIZE, dataLength, 0);
     if (status != noErr) {
-        Log(LOG_E, @"CMBlockBufferAppendBufferReference failed: %d", (int)status);
+        AccioTrace(AccioErreur, @"CMBlockBufferAppendBufferReference failed: %d", (int)status);
         return;
     }
 }
@@ -312,14 +312,14 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     
     err = avio_open_dyn_buf(&ioctx);
     if (err < 0) {
-        Log(LOG_E, @"avio_open_dyn_buf() failed: %d", err);
+        AccioTrace(AccioErreur, @"avio_open_dyn_buf() failed: %d", err);
         return nil;
     }
 
     // Submit the IDR frame to write the av1C blob
     err = ff_isom_write_av1c(ioctx, (uint8_t*)frameData.bytes, (int)frameData.length, 1);
     if (err < 0) {
-        Log(LOG_E, @"ff_isom_write_av1c() failed: %d", err);
+        AccioTrace(AccioErreur, @"ff_isom_write_av1c() failed: %d", err);
         // Fall-through to close and free buffer
     }
     
@@ -327,7 +327,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     uint8_t* av1cBuf = NULL;
     int av1cBufLen = avio_close_dyn_buf(ioctx, &av1cBuf);
     
-    Log(LOG_I, @"av1C block is %d bytes", av1cBufLen);
+    AccioTrace(AccioInfo, @"av1C block is %d bytes", av1cBufLen);
     
     // Only return data if ff_isom_write_av1c() was successful
     NSData* data = nil;
@@ -349,7 +349,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     CodedBitstreamContext* cbsCtx = NULL;
     int err = ff_cbs_init(&cbsCtx, AV_CODEC_ID_AV1, NULL);
     if (err < 0) {
-        Log(LOG_E, @"ff_cbs_init() failed: %d", err);
+        AccioTrace(AccioErreur, @"ff_cbs_init() failed: %d", err);
         return nil;
     }
     
@@ -361,7 +361,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     CodedBitstreamFragment cbsFrag = {};
     err = ff_cbs_read_packet(cbsCtx, &cbsFrag, &avPacket);
     if (err < 0) {
-        Log(LOG_E, @"ff_cbs_read_packet() failed: %d", err);
+        AccioTrace(AccioErreur, @"ff_cbs_read_packet() failed: %d", err);
         ff_cbs_close(&cbsCtx);
         return nil;
     }
@@ -378,7 +378,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     CodedBitstreamAV1Context* bitstreamCtx = (CodedBitstreamAV1Context*)cbsCtx->priv_data;
     AV1RawSequenceHeader* seqHeader = bitstreamCtx->sequence_header;
     if (seqHeader == NULL) {
-        Log(LOG_E, @"AV1 sequence header not found in IDR frame!");
+        AccioTrace(AccioErreur, @"AV1 sequence header not found in IDR frame!");
         ff_cbs_fragment_free(&cbsFrag);
         ff_cbs_close(&cbsCtx);
         return nil;
@@ -401,7 +401,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
             break;
             
         default:
-            Log(LOG_W, @"Unsupported color_primaries value: %d", seqHeader->color_config.color_primaries);
+            AccioTrace(AccioAlerte, @"Unsupported color_primaries value: %d", seqHeader->color_config.color_primaries);
             break;
     }
     
@@ -439,7 +439,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
             break;
             
         default:
-            Log(LOG_W, @"Unsupported transfer_characteristics value: %d", seqHeader->color_config.transfer_characteristics);
+            AccioTrace(AccioAlerte, @"Unsupported transfer_characteristics value: %d", seqHeader->color_config.transfer_characteristics);
             break;
     }
     
@@ -465,7 +465,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
             break;
             
         default:
-            Log(LOG_W, @"Unsupported matrix_coefficients value: %d", seqHeader->color_config.matrix_coefficients);
+            AccioTrace(AccioAlerte, @"Unsupported matrix_coefficients value: %d", seqHeader->color_config.matrix_coefficients);
             break;
     }
     
@@ -486,7 +486,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
             break;
             
         default:
-            Log(LOG_W, @"Unsupported chroma_sample_position value: %d", seqHeader->color_config.chroma_sample_position);
+            AccioTrace(AccioAlerte, @"Unsupported chroma_sample_position value: %d", seqHeader->color_config.chroma_sample_position);
             break;
     }
     
@@ -516,7 +516,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
                                                      (__bridge CFDictionaryRef)extensions,
                                                      &formatDesc);
     if (status != noErr) {
-        Log(LOG_E, @"Failed to create AV1 format description: %d", (int)status);
+        AccioTrace(AccioErreur, @"Failed to create AV1 format description: %d", (int)status);
         formatDesc = NULL;
     }
     
@@ -567,7 +567,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
                 parameterSetSizes[i] = parameterSet.length;
             }
             
-            Log(LOG_I, @"Constructing new H264 format description");
+            AccioTrace(AccioInfo, @"Constructing new H264 format description");
             status = CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault,
                                                                          parameterSetCount,
                                                                          parameterSetPointers,
@@ -575,7 +575,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
                                                                          NAL_LENGTH_PREFIX_SIZE,
                                                                          &formatDesc);
             if (status != noErr) {
-                Log(LOG_E, @"Failed to create H264 format description: %d", (int)status);
+                AccioTrace(AccioErreur, @"Failed to create H264 format description: %d", (int)status);
                 formatDesc = NULL;
             }
             
@@ -593,7 +593,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
                 parameterSetSizes[i] = parameterSet.length;
             }
             
-            Log(LOG_I, @"Constructing new HEVC format description");
+            AccioTrace(AccioInfo, @"Constructing new HEVC format description");
             
             NSMutableDictionary* videoFormatParams = [[NSMutableDictionary alloc] init];
             
@@ -614,7 +614,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
                                                                          &formatDesc);
             
             if (status != noErr) {
-                Log(LOG_E, @"Failed to create HEVC format description: %d", (int)status);
+                AccioTrace(AccioErreur, @"Failed to create HEVC format description: %d", (int)status);
                 formatDesc = NULL;
             }
             
@@ -624,7 +624,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         else if (videoFormat & VIDEO_FORMAT_MASK_AV1) {
             NSData* fullFrameData = [NSData dataWithBytesNoCopy:data length:length freeWhenDone:NO];
             
-            Log(LOG_I, @"Constructing new AV1 format description");
+            AccioTrace(AccioInfo, @"Constructing new AV1 format description");
             formatDesc = [self createAV1FormatDescriptionForIDRFrame:fullFrameData];
         }
         else {
@@ -650,7 +650,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         bureauFlushNeeded = displayLayer.requiresFlushToResumeDecoding;
     }
     if (bureauResetPending || bureauFlushNeeded) {
-        Log(LOG_I, @"Accio PC: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
+        AccioTrace(AccioInfo, @"Accio PC: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
         BureauDiagEvent(@"vreset", @{@"bg": @(bureauResetPending), @"flush": @(bureauFlushNeeded)});
         if (bureauFlushNeeded && !bureauResetPending) {
             BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause hors arrière-plan (couche vidéo recréée).");
@@ -663,7 +663,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
 
     // Check for previous decoder errors before doing anything
     if (displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) {
-        Log(LOG_E, @"Display layer rendering failed: %@", displayLayer.error);
+        AccioTrace(AccioErreur, @"Display layer rendering failed: %@", displayLayer.error);
         BureauDiagAnomaly(@"decoder_failed", [NSString stringWithFormat:@"Décodage vidéo en échec : %@", displayLayer.error.localizedDescription ?: @"?"]);
         
         // Recreate the display layer. We are already on the main thread,
@@ -681,7 +681,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     
     status = CMBlockBufferCreateWithMemoryBlock(NULL, data, length, kCFAllocatorDefault, NULL, 0, length, 0, &dataBlockBuffer);
     if (status != noErr) {
-        Log(LOG_E, @"CMBlockBufferCreateWithMemoryBlock failed: %d", (int)status);
+        AccioTrace(AccioErreur, @"CMBlockBufferCreateWithMemoryBlock failed: %d", (int)status);
         free(data);
         return DR_NEED_IDR;
     }
@@ -690,7 +690,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     
     status = CMBlockBufferCreateEmpty(NULL, 0, 0, &frameBlockBuffer);
     if (status != noErr) {
-        Log(LOG_E, @"CMBlockBufferCreateEmpty failed: %d", (int)status);
+        AccioTrace(AccioErreur, @"CMBlockBufferCreateEmpty failed: %d", (int)status);
         CFRelease(dataBlockBuffer);
         return DR_NEED_IDR;
     }
@@ -720,7 +720,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         // For formats that require no length-changing fixups, just append a reference to the raw data block
         status = CMBlockBufferAppendBufferReference(frameBlockBuffer, dataBlockBuffer, 0, length, 0);
         if (status != noErr) {
-            Log(LOG_E, @"CMBlockBufferAppendBufferReference failed: %d", (int)status);
+            AccioTrace(AccioErreur, @"CMBlockBufferAppendBufferReference failed: %d", (int)status);
             return DR_NEED_IDR;
         }
     }
@@ -735,7 +735,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
                                   &sampleTiming, 0, NULL,
                                   &sampleBuffer);
     if (status != noErr) {
-        Log(LOG_E, @"CMSampleBufferCreate failed: %d", (int)status);
+        AccioTrace(AccioErreur, @"CMSampleBufferCreate failed: %d", (int)status);
         CFRelease(dataBlockBuffer);
         CFRelease(frameBlockBuffer);
         return DR_NEED_IDR;

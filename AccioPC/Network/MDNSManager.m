@@ -7,7 +7,7 @@
 //
 
 #import "MDNSManager.h"
-#import "TemporaryHost.h"
+#import "AccioHost.h"
 #import "BureauNativeDiscovery.h"
 
 #include <arpa/inet.h>
@@ -44,7 +44,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
         return;
     }
     
-    Log(LOG_I, @"Starting mDNS discovery");
+    AccioTrace(AccioInfo, @"Starting mDNS discovery");
     scanActive = TRUE;
 
     if (!timerPending) {
@@ -60,7 +60,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
         return;
     }
     
-    Log(LOG_I, @"Stopping mDNS discovery");
+    AccioTrace(AccioInfo, @"Stopping mDNS discovery");
     scanActive = FALSE;
     [nativeBrowser stop];
 }
@@ -165,7 +165,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
         prefix[0] = 0x20;
         prefix[1] = 0x02;
         if ([MDNSManager isAddress:addrBytes inSubnet:prefix netmask:16]) {
-            Log(LOG_I, @"Ignoring 6to4 address: %@", [MDNSManager sockAddrToString:addrData]);
+            AccioTrace(AccioInfo, @"Ignoring 6to4 address: %@", [MDNSManager sockAddrToString:addrData]);
             continue;
         }
         
@@ -173,7 +173,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
         prefix[0] = 0x20;
         prefix[1] = 0x01;
         if ([MDNSManager isAddress:addrBytes inSubnet:prefix netmask:32]) {
-            Log(LOG_I, @"Ignoring Teredo address: %@", [MDNSManager sockAddrToString:addrData]);
+            AccioTrace(AccioInfo, @"Ignoring Teredo address: %@", [MDNSManager sockAddrToString:addrData]);
             continue;
         }
         
@@ -196,7 +196,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
 }
 
 - (void)netService:(NSNetService *)sender didNotResolve:(NSDictionary *)errorDict {
-    Log(LOG_W, @"Did not resolve address for: %@\n%@", sender, [errorDict description]);
+    AccioTrace(AccioAlerte, @"Did not resolve address for: %@\n%@", sender, [errorDict description]);
     
     // Schedule a retry in 2 seconds
     [NSTimer scheduledTimerWithTimeInterval:2.0
@@ -207,10 +207,10 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
 }
 
 - (void)netServiceBrowser:(NSNetServiceBrowser *)aNetServiceBrowser didFindService:(NSNetService *)aNetService moreComing:(BOOL)moreComing {
-    Log(LOG_D, @"Found service: %@", aNetService);
+    AccioTrace(AccioDebug, @"Found service: %@", aNetService);
     
     if (![services containsObject:aNetService]) {
-        Log(LOG_I, @"Found new host: %@", aNetService.name);
+        AccioTrace(AccioInfo, @"Found new host: %@", aNetService.name);
         [aNetService setDelegate:self];
         [aNetService resolveWithTimeout:5];
         [services addObject:aNetService];
@@ -221,7 +221,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
 }
 
 - (void)netServiceBrowser:(NSNetServiceBrowser *)aNetServiceBrowser didRemoveService:(NSNetService *)aNetService moreComing:(BOOL)moreComing {
-    Log(LOG_I, @"Removing service: %@", aNetService);
+    AccioTrace(AccioInfo, @"Removing service: %@", aNetService);
     [services removeObject:aNetService];
     if (aNetServiceBrowser == nativeBrowser) {
         NSString *key = [aNetService.domain stringByAppendingString:aNetService.name];
@@ -230,7 +230,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
 }
 
 - (void)netServiceBrowser:(NSNetServiceBrowser *)aNetServiceBrowser didNotSearch:(NSDictionary *)errorDict {
-    Log(LOG_W, @"Did not perform search: \n%@", [errorDict description]);
+    AccioTrace(AccioAlerte, @"Did not perform search: \n%@", [errorDict description]);
     
     // We'll schedule a retry in startSearchTimerCallback
 }
@@ -242,7 +242,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
         return;
     }
     
-    Log(LOG_D, @"Restarting mDNS search");
+    AccioTrace(AccioDebug, @"Restarting mDNS search");
     [nativeBrowser stop];
     [nativeBrowser searchForServicesOfType:NATIVE_SERVICE_TYPE inDomain:@""];
     
@@ -264,7 +264,7 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
     }
     
     NSNetService* service = timer.userInfo;
-    Log(LOG_I, @"Retrying mDNS resolution for %@", service);
+    AccioTrace(AccioInfo, @"Retrying mDNS resolution for %@", service);
     
     if (service.hostName == nil) {
         [service setDelegate:self];

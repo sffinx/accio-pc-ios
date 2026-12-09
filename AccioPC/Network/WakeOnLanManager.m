@@ -7,7 +7,7 @@
 //
 
 #import "WakeOnLanManager.h"
-#import "Utils.h"
+#import "AccioOutils.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <sys/socket.h>
 #import <netinet/in.h>
@@ -37,7 +37,7 @@ static const int dynamicPorts[numDynamicPorts] = {
     }
 }
 
-+ (void) wakeHost:(TemporaryHost*)host {
++ (void) wakeHost:(AccioHost*)host {
     NSData* wolPayload = [WakeOnLanManager createPayload:host];
     
     for (int i = 0; i < 5; i++) {
@@ -61,15 +61,15 @@ static const int dynamicPorts[numDynamicPorts] = {
         }
         
         // Get the raw address and base port from the address+port string
-        NSString* rawAddress = [Utils addressPortStringToAddress:address];
-        unsigned short basePort = [Utils addressPortStringToPort:address];
+        NSString* rawAddress = [AccioAdresse hote:address];
+        unsigned short basePort = [AccioAdresse port:address];
         
         memset(&hints, 0, sizeof(hints));
         hints.ai_family = AF_UNSPEC;
         hints.ai_flags = AI_ADDRCONFIG;
         if (getaddrinfo([rawAddress UTF8String], NULL, &hints, &res) != 0 || res == NULL) {
             // Failed to resolve address
-            Log(LOG_E, @"Failed to resolve WOL address");
+            AccioTrace(AccioErreur, @"Failed to resolve WOL address");
             continue;
         }
         
@@ -82,7 +82,7 @@ static const int dynamicPorts[numDynamicPorts] = {
             
             wolSocket = socket(curr->ai_family, SOCK_DGRAM, IPPROTO_UDP);
             if (wolSocket < 0) {
-                Log(LOG_E, @"Failed to create WOL socket");
+                AccioTrace(AccioErreur, @"Failed to create WOL socket");
                 continue;
             }
             
@@ -101,7 +101,7 @@ static const int dynamicPorts[numDynamicPorts] = {
                                  0,
                                  (struct sockaddr*)&addr,
                                  curr->ai_addrlen);
-                Log(LOG_I, @"Sending WOL packet to port %u returned: %ld", staticPorts[j], err);
+                AccioTrace(AccioInfo, @"Sending WOL packet to port %u returned: %ld", staticPorts[j], err);
             }
             
             for (int j = 0; j < numDynamicPorts; j++) {
@@ -115,7 +115,7 @@ static const int dynamicPorts[numDynamicPorts] = {
                                  0,
                                  (struct sockaddr*)&addr,
                                  curr->ai_addrlen);
-                Log(LOG_I, @"Sending WOL packet to port %u returned: %ld", port, err);
+                AccioTrace(AccioInfo, @"Sending WOL packet to port %u returned: %ld", port, err);
             }
             
             close(wolSocket);
@@ -124,7 +124,7 @@ static const int dynamicPorts[numDynamicPorts] = {
     }
 }
 
-+ (NSData*) createPayload:(TemporaryHost*)host {
++ (NSData*) createPayload:(AccioHost*)host {
     NSMutableData* payload = [[NSMutableData alloc] initWithCapacity:102];
     
     // 6 bytes of FF
@@ -144,8 +144,8 @@ static const int dynamicPorts[numDynamicPorts] = {
 
 + (NSData*) macStringToBytes:(NSString*)mac {
     NSString* macString = [mac stringByReplacingOccurrencesOfString:@":" withString:@""];
-    Log(LOG_D, @"MAC: %@", macString);
-    return [Utils hexToBytes:macString];
+    AccioTrace(AccioDebug, @"MAC: %@", macString);
+    return [AccioOctets depuisHex:macString];
 }
 
 @end

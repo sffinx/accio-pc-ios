@@ -7,8 +7,8 @@
 //
 
 #import "AppAssetManager.h"
-#import "CryptoManager.h"
-#import "Utils.h"
+#import "AccioIdentite.h"
+#import "AccioOutils.h"
 #import "HttpResponse.h"
 #import "AppAssetRetriever.h"
 
@@ -19,7 +19,7 @@
 
 static const int MAX_REQUEST_COUNT = 4;
 
-+ (NSString*) boxArtPathForApp:(TemporaryApp*)app {
++ (NSString*) boxArtPathForApp:(AccioApp*)app {
     NSArray *paths = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
     NSString *filePath = [paths objectAtIndex:0];
     
@@ -44,8 +44,8 @@ static const int MAX_REQUEST_COUNT = 4;
     return self;
 }
 
-- (void) retrieveAssetsFromHost:(TemporaryHost*)host {
-    for (TemporaryApp* app in host.appList) {
+- (void) retrieveAssetsFromHost:(AccioHost*)host {
+    for (AccioApp* app in host.appList) {
         if (![[NSFileManager defaultManager] fileExistsAtPath:[AppAssetManager boxArtPathForApp:app]]) {
             AppAssetRetriever* retriever = [[AppAssetRetriever alloc] init];
             retriever.app = app;
@@ -61,7 +61,7 @@ static const int MAX_REQUEST_COUNT = 4;
     [_opQueue cancelAllOperations];
 }
 
-- (void) sendCallBackForApp:(TemporaryApp*)app {
+- (void) sendCallBackForApp:(AccioApp*)app {
     [_callback receivedAssetForApp:app];
 }
 

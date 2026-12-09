@@ -53,13 +53,13 @@
         CHHapticEvent* hapticEvent = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:[NSArray arrayWithObject:intensityParameter] relativeTime:0 duration:GCHapticDurationInfinite];
         CHHapticPattern* hapticPattern = [[CHHapticPattern alloc] initWithEvents:[NSArray arrayWithObject:hapticEvent] parameters:[[NSArray alloc] init] error:&error];
         if (error != nil) {
-            Log(LOG_W, @"Controller %d: Haptic pattern creation failed: %@", _playerIndex, error);
+            AccioTrace(AccioAlerte, @"Controller %d: Haptic pattern creation failed: %@", _playerIndex, error);
             return;
         }
         
         _hapticPlayer = [_hapticEngine createPlayerWithPattern:hapticPattern error:&error];
         if (error != nil) {
-            Log(LOG_W, @"Controller %d: Haptic player creation failed: %@", _playerIndex, error);
+            AccioTrace(AccioAlerte, @"Controller %d: Haptic player creation failed: %@", _playerIndex, error);
             return;
         }
     }
@@ -67,7 +67,7 @@
     CHHapticDynamicParameter* intensityParameter = [[CHHapticDynamicParameter alloc] initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl value:amplitude / 65535.0f relativeTime:0];
     [_hapticPlayer sendParameters:[NSArray arrayWithObject:intensityParameter] atTime:CHHapticTimeImmediate error:&error];
     if (error != nil) {
-        Log(LOG_W, @"Controller %d: Haptic player parameter update failed: %@", _playerIndex, error);
+        AccioTrace(AccioAlerte, @"Controller %d: Haptic player parameter update failed: %@", _playerIndex, error);
         return;
     }
     
@@ -75,7 +75,7 @@
         [_hapticPlayer startAtTime:0 error:&error];
         if (error != nil) {
             _hapticPlayer = nil;
-            Log(LOG_W, @"Controller %d: Haptic playback start failed: %@", _playerIndex, error);
+            AccioTrace(AccioAlerte, @"Controller %d: Haptic playback start failed: %@", _playerIndex, error);
             return;
         }
         
@@ -85,12 +85,12 @@
 
 -(id) initWithGamepad:(GCController*)gamepad locality:(GCHapticsLocality)locality API_AVAILABLE(ios(14.0), tvos(14.0)) {
     if (gamepad.haptics == nil) {
-        Log(LOG_W, @"Controller %d does not support haptics", gamepad.playerIndex);
+        AccioTrace(AccioAlerte, @"Controller %d does not support haptics", gamepad.playerIndex);
         return nil;
     }
     
     if (![[gamepad.haptics supportedLocalities] containsObject:locality]) {
-        Log(LOG_W, @"Controller %d does not support haptic locality: %@", gamepad.playerIndex, locality);
+        AccioTrace(AccioAlerte, @"Controller %d does not support haptic locality: %@", gamepad.playerIndex, locality);
         return nil;
     }
     
@@ -100,7 +100,7 @@
     NSError* error;
     [_hapticEngine startAndReturnError:&error];
     if (error != nil) {
-        Log(LOG_W, @"Controller %d: Haptic engine failed to start: %@", gamepad.playerIndex, error);
+        AccioTrace(AccioAlerte, @"Controller %d: Haptic engine failed to start: %@", gamepad.playerIndex, error);
         return nil;
     }
     
@@ -111,7 +111,7 @@
             return;
         }
         
-        Log(LOG_W, @"Controller %d: Haptic engine stopped: %p", me->_playerIndex, stoppedReason);
+        AccioTrace(AccioAlerte, @"Controller %d: Haptic engine stopped: %p", me->_playerIndex, stoppedReason);
         me->_hapticPlayer = nil;
         me->_hapticEngine = nil;
         me->_playing = NO;
@@ -122,7 +122,7 @@
             return;
         }
         
-        Log(LOG_W, @"Controller %d: Haptic engine reset", me->_playerIndex);
+        AccioTrace(AccioAlerte, @"Controller %d: Haptic engine reset", me->_playerIndex);
         me->_hapticPlayer = nil;
         me->_playing = NO;
         [me->_hapticEngine startAndReturnError:nil];

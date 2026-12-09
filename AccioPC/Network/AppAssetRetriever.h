@@ -6,14 +6,14 @@
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
 //
 
-#import "TemporaryHost.h"
-#import "TemporaryApp.h"
+#import "AccioHost.h"
+#import "AccioApp.h"
 #import "AppAssetManager.h"
 
 @interface AppAssetRetriever : NSOperation
 
-@property (nonatomic) TemporaryHost* host;
-@property (nonatomic) TemporaryApp* app;
+@property (nonatomic) AccioHost* host;
+@property (nonatomic) AccioApp* app;
 @property (nonatomic) id<AppAssetCallback> callback;
 
 @end

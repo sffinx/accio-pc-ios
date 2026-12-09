@@ -10,8 +10,8 @@
 #import "SettingsViewController.h"
 #import "SWRevealViewController.h"
 #import <objc/runtime.h>
-#import "TemporarySettings.h"
-#import "DataManager.h"
+#import "AccioSettings.h"
+#import "AccioStore.h"
 
 #import <VideoToolbox/VideoToolbox.h>
 #import <AVFoundation/AVFoundation.h>
@@ -194,9 +194,9 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
 // Accio PC: saves the default profile, then shows it in the selectors (which are
 // what saveSettings reads when the settings screen closes).
 - (void) bureauApplyProfile {
-    DataManager* dataMan = [[DataManager alloc] init];
+    AccioStore* dataMan = AccioStore.shared;
     [dataMan applyBureauProfile];
-    TemporarySettings* settings = [dataMan getSettings];
+    AccioSettings* settings = [dataMan settings];
 
     for (int i = 0; i < RESOLUTION_TABLE_SIZE; i++) {
         if ((int)resolutionTable[i].width == [settings.width intValue] &&
@@ -268,8 +268,8 @@ BOOL isCustomResolution(CGSize res) {
     self.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.08 blue:0.15 alpha:1];
     self.scrollView.backgroundColor = UIColor.clearColor;
     
-    DataManager* dataMan = [[DataManager alloc] init];
-    TemporarySettings* currentSettings = [dataMan getSettings];
+    AccioStore* dataMan = AccioStore.shared;
+    AccioSettings* currentSettings = [dataMan settings];
     
     // Ensure we pick a bitrate that falls exactly onto a slider notch
     _bitrate = bitrateTable[[self getSliderValueForBitrate:[currentSettings.bitrate intValue]]];
@@ -348,19 +348,19 @@ BOOL isCustomResolution(CGSize res) {
         [self.resolutionSelector setEnabled:NO forSegmentAtIndex:3];
     }
     switch (currentSettings.preferredCodec) {
-        case CODEC_PREF_AUTO:
+        case AccioCodecAuto:
             [self.codecSelector setSelectedSegmentIndex:self.codecSelector.numberOfSegments - 1];
             break;
             
-        case CODEC_PREF_AV1:
+        case AccioCodecAV1:
             [self.codecSelector setSelectedSegmentIndex:2];
             break;
             
-        case CODEC_PREF_HEVC:
+        case AccioCodecHEVC:
             [self.codecSelector setSelectedSegmentIndex:1];
             break;
             
-        case CODEC_PREF_H264:
+        case AccioCodecH264:
             [self.codecSelector setSelectedSegmentIndex:0];
             break;
     }
@@ -617,18 +617,18 @@ BOOL isCustomResolution(CGSize res) {
 - (uint32_t) getChosenCodecPreference {
     // Auto is always the last segment
     if (self.codecSelector.selectedSegmentIndex == self.codecSelector.numberOfSegments - 1) {
-        return CODEC_PREF_AUTO;
+        return AccioCodecAuto;
     }
     else {
         switch (self.codecSelector.selectedSegmentIndex) {
             case 0:
-                return CODEC_PREF_H264;
+                return AccioCodecH264;
                 
             case 1:
-                return CODEC_PREF_HEVC;
+                return AccioCodecHEVC;
                 
             case 2:
-                return CODEC_PREF_AV1;
+                return AccioCodecAV1;
                 
             default:
                 abort();
@@ -657,7 +657,7 @@ BOOL isCustomResolution(CGSize res) {
 }
 
 - (void) saveSettings {
-    DataManager* dataMan = [[DataManager alloc] init];
+    AccioStore* dataMan = AccioStore.shared;
     NSInteger framerate = [self getChosenFrameRate];
     NSInteger height = [self getChosenStreamHeight];
     NSInteger width = [self getChosenStreamWidth];

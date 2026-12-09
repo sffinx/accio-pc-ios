@@ -7,19 +7,19 @@
 //
 
 #import <UIKit/UIKit.h>
-#import "TemporaryHost.h"
+#import "AccioHost.h"
 
 @protocol HostCallback <NSObject>
 
-- (void) hostClicked:(TemporaryHost*)host view:(UIView*)view;
-- (void) hostLongClicked:(TemporaryHost*)host view:(UIView*)view;
+- (void) hostClicked:(AccioHost*)host view:(UIView*)view;
+- (void) hostLongClicked:(AccioHost*)host view:(UIView*)view;
 - (void) addHostClicked;
 
 @end
 
 @interface UIComputerView : UIButton <UIContextMenuInteractionDelegate>
 
-- (id) initWithComputer:(TemporaryHost*)host andCallback:(id<HostCallback>)callback;
+- (id) initWithComputer:(AccioHost*)host andCallback:(id<HostCallback>)callback;
 - (id) initForAddWithCallback:(id<HostCallback>)callback;
 
 @end

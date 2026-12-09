@@ -374,7 +374,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     } else if (!touchMoved) {
         if (peakTouchCount == 2) {
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-                Log(LOG_D, @"Sending right mouse button press");
+                AccioTrace(AccioDebug, @"Sending right mouse button press");
                 
                 AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_RIGHT);
                 
@@ -386,7 +386,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         } else if (peakTouchCount == 1) {
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
                 if (!self->isDragging){
-                    Log(LOG_D, @"Sending left mouse button press");
+                    AccioTrace(AccioDebug, @"Sending left mouse button press");
                     
                     AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
                     

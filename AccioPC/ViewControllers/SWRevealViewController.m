@@ -1154,7 +1154,7 @@ const int FrontViewPositionNone = 0xff;
     // forbid gesture if the initial translation is not horizontal
     UIView *recognizerView = _panGestureRecognizer.view;
     CGPoint translation = [_panGestureRecognizer translationInView:recognizerView];
-//        Log(LOG_D, @"translation:%@", NSStringFromCGPoint(translation) );
+//        AccioTrace(AccioDebug, @"translation:%@", NSStringFromCGPoint(translation) );
 //    if ( fabs(translation.y/translation.x) > 1 )
 //        return NO;
 
@@ -1266,7 +1266,7 @@ const int FrontViewPositionNone = 0xff;
     
     CGFloat xLocation = frontView.frame.origin.x;
     CGFloat velocity = [recognizer velocityInView:_contentView].x;
-    //Log(LOG_D, @"Velocity:%1.4f", velocity);
+    //AccioTrace(AccioDebug, @"Velocity:%1.4f", velocity);
     
     // depending on position we compute a simetric replacement of widths and positions
     int symetry = xLocation<0 ? -1 : 1;

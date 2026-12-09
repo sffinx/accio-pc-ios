@@ -6,11 +6,11 @@
 
 // Only the surrounding platform and transport are substituted. The catalogue,
 // identity binding and response construction below come from production sources.
-#define Log(...) ((void)0)
+#define AccioTrace(...) ((void)0)
 #define BureauDiagEvent(...) ((void)0)
 enum { PairStateUnpaired, PairStatePaired };
 enum { StateOffline, StateOnline };
-@interface TemporaryHost : NSObject
+@interface AccioHost : NSObject
 @property(copy) NSString *uuid;
 @property(copy) NSData *serverCert;
 @property(copy) NSData *nativeServerPin;
@@ -26,12 +26,12 @@ enum { StateOffline, StateOnline };
 @property(copy) NSString *ipv6Address;
 - (BOOL)usesNativeTransport;
 @end
-@interface TemporaryApp : NSObject
+@interface AccioApp : NSObject
 @property(copy) NSString *id;
 @property(copy) NSString *name;
-@property(strong) TemporaryHost *host;
+@property(strong) AccioHost *host;
 @end
-@implementation TemporaryApp
+@implementation AccioApp
 @end
 @interface AppListResponse : NSObject
 @property NSInteger statusCode;
@@ -58,12 +58,12 @@ static NSDictionary *liveState;
 @end
 static NSUInteger historicalRequests;
 @interface HttpManager : NSObject
-- (instancetype)initWithHost:(TemporaryHost *)host;
+- (instancetype)initWithHost:(AccioHost *)host;
 - (id)newAppListRequest;
 - (void)executeRequestSynchronously:(AppListResponse *)response;
 @end
 @implementation HttpManager
-- (instancetype)initWithHost:(TemporaryHost *)host { (void)host; return [super init]; }
+- (instancetype)initWithHost:(AccioHost *)host { (void)host; return [super init]; }
 - (id)newAppListRequest { return nil; }
 - (void)executeRequestSynchronously:(AppListResponse *)response {
     historicalRequests++;
@@ -80,19 +80,19 @@ static NSUInteger historicalRequests;
 }
 @end
 @interface ConnectionHelper : NSObject
-+ (AppListResponse *)getAppListForHost:(TemporaryHost *)host;
++ (AppListResponse *)getAppListForHost:(AccioHost *)host;
 @end
 @interface DiscoveryWorker : NSOperation {
     NSTimeInterval _nativeRouteSearchAt;
     NSUInteger _nativeRoutePeerOffset;
 }
-@property(strong) TemporaryHost *host;
+@property(strong) AccioHost *host;
 - (void)discoverNativeRoute;
 - (BOOL)discoverNativeHost;
-+ (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
-+ (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host;
-+ (void)bureauLearnNativeRouteForHost:(TemporaryHost *)host state:(NSDictionary *)state;
-+ (NSString *)bureauNativeTailnetAddressForHost:(TemporaryHost *)host;
++ (NSArray<NSString *> *)bureauAddressesForHost:(AccioHost *)host;
++ (NSArray<NSString *> *)bureauControlAddressesForHost:(AccioHost *)host;
++ (void)bureauLearnNativeRouteForHost:(AccioHost *)host state:(NSDictionary *)state;
++ (NSString *)bureauNativeTailnetAddressForHost:(AccioHost *)host;
 @end
 static BOOL nativeRelayReady;
 static int MBTailscaleNativeRoute(const char *key, const char *ip, int base) {
@@ -143,7 +143,7 @@ static BOOL BureauOnPhoneLAN(NSString *ip) { (void)ip; return onLAN; }
 
 int main(void) {
     @autoreleasepool {
-        TemporaryHost *host = [TemporaryHost new];
+        AccioHost *host = [AccioHost new];
         host.uuid = NSUUID.UUID.UUIDString;
         host.serverCert = [@"pinned-test-identity" dataUsingEncoding:NSUTF8StringEncoding];
         host.nativeServerPin = [NSMutableData dataWithLength:32];
@@ -164,7 +164,7 @@ int main(void) {
             liveState = @{@"type":@"pc.etat", @"diffusion":transport};
             AppListResponse *fresh = [ConnectionHelper getAppListForHost:host];
             assert(fresh.isStatusOk && fresh.getAppList.count == 1);
-            TemporaryApp *desktop = fresh.getAppList.anyObject;
+            AccioApp *desktop = fresh.getAppList.anyObject;
             assert([desktop.name isEqual:@"Bureau"] && [desktop.id isEqual:@"1"]);
             desktop.id = @"custom-existing-id";
             desktop.name = @"Desktop";
@@ -252,7 +252,7 @@ int main(void) {
             [DiscoveryWorker bureauLearnNativeRouteForHost:host state:routedState];
             assert([DiscoveryWorker bureauAddressesForHost:nil].count == 0);
             assert([DiscoveryWorker bureauControlAddressesForHost:nil].count == 0);
-            assert([DiscoveryWorker bureauControlAddressesForHost:[TemporaryHost new]].count == 0);
+            assert([DiscoveryWorker bureauControlAddressesForHost:[AccioHost new]].count == 0);
             // First remote connection with no route learned on LAN. Only the
             // peer authenticated with the paired certificate may become a route.
             NSString *routeKey = [@"AccioNativeRoute." stringByAppendingString:host.uuid];

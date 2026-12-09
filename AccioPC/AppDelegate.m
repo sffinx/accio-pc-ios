@@ -35,7 +35,7 @@ static NSString* DB_NAME = AccioDatabaseFilename;
     NSError *stateError = nil;
     if (![[NSFileManager defaultManager] createDirectoryAtURL:tsDir withIntermediateDirectories:YES attributes:nil error:&stateError] ||
         ![tsDir setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&stateError]) {
-        Log(LOG_E, @"Protection de l’état Tailscale impossible (%ld).", (long)stateError.code);
+        AccioTrace(AccioErreur, @"Protection de l’état Tailscale impossible (%ld).", (long)stateError.code);
     } else {
         MBTailscaleStart((char *)tsDir.fileSystemRepresentation, (char *)"accio-pc-ios", (char *)"", 0, 0);
     }
@@ -113,7 +113,7 @@ static NSString* DB_NAME = AccioDatabaseFilename;
             }
             NSError *error = nil;
             if (![managedObjectContext save:&error]) {
-                Log(LOG_E, @"Critical database error: %@, %@", error, [error userInfo]);
+                AccioTrace(AccioErreur, @"Critical database error: %@, %@", error, [error userInfo]);
             }
             
         }];
@@ -171,7 +171,7 @@ static NSString* DB_NAME = AccioDatabaseFilename;
     
     if (![_persistentStoreCoordinator addPersistentStoreWithType:storeType configuration:nil URL:[self getStoreURL] options:options error:&error]) {
         // Log the error
-        Log(LOG_E, @"Critical database error: %@, %@", error, [error userInfo]);
+        AccioTrace(AccioErreur, @"Critical database error: %@, %@", error, [error userInfo]);
         
         // Drop the database
         [self dropDatabase];

@@ -41,8 +41,8 @@
 + (void)bureauNoteLastHostAlive;
 
 // Diagnostic: full report (tests + checks + journal) sent to the PC and shareable
-+ (void)bureauRunDiagnosticForHost:(TemporaryHost *)host extra:(NSDictionary *)extra;
-+ (void)bureauRunDiagnosticForHost:(TemporaryHost *)host extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason;
++ (void)bureauRunDiagnosticForHost:(AccioHost *)host extra:(NSDictionary *)extra;
++ (void)bureauRunDiagnosticForHost:(AccioHost *)host extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason;
 + (void)bureauToggleDiagnosticMode;
 // Image mode change: closes the PC session and starts a new one (new resolution)
 + (void)bureauRestartSessionForNewResolution;
@@ -58,7 +58,7 @@
 - (NSString *)bureauRelayPCName;
 - (NSUInteger)bureauPairedCount;
 // Paired PCs by name, as in "Mes PC" (settings, "Écran du PC")
-+ (NSArray<TemporaryHost *> *)bureauPairedHosts;
++ (NSArray<AccioHost *> *)bureauPairedHosts;
 - (void)bureauOpenFreshTailscaleLogin;
 // "Prolonger": extends this iPhone's Tailscale login before it ends, without cutting a session
 - (void)bureauRenewTailscale;

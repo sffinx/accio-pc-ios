@@ -92,26 +92,26 @@
 
 - (void)showLoadingFrame:(void (^)(void))completion {
     if (!presented) {
-        Log(LOG_I, @"Loading frame presenting start");
+        AccioTrace(AccioInfo, @"Loading frame presenting start");
         presented = YES;
         [[self activeViewController] presentViewController:self animated:NO completion:^{
-            Log(LOG_I, @"Loading frame presenting complete");
+            AccioTrace(AccioInfo, @"Loading frame presenting complete");
             if (completion) {
                 completion();
             }
         }];
     }
     else if (completion) {
-        Log(LOG_E, @"Loading frame already shown!");
+        AccioTrace(AccioErreur, @"Loading frame already shown!");
         completion();
     }
 }
 
 - (void)dismissLoadingFrame:(void (^)(void))completion {
     if (presented) {
-        Log(LOG_I, @"Loading frame hiding start");
+        AccioTrace(AccioInfo, @"Loading frame hiding start");
         [self dismissViewControllerAnimated:NO completion:^{
-            Log(LOG_I, @"Loading frame hiding complete");
+            AccioTrace(AccioInfo, @"Loading frame hiding complete");
             
             // Since presented is set to NO here rather than
             // immediately in dismissLoadingFrame, we may

@@ -7,7 +7,7 @@
 //
 
 #import "MDNSManager.h"
-#import "TemporaryHost.h"
+#import "AccioHost.h"
 
 @protocol DiscoveryCallback <NSObject>
 
@@ -23,10 +23,10 @@
 - (void) stopDiscoveryBlocking;
 - (void) resetDiscoveryState;
 - (NSArray<NSArray *> *)bureauNativeCodeCandidates;
-- (BOOL) addHostToDiscovery:(TemporaryHost*)host;
-- (void) removeHostFromDiscovery:(TemporaryHost*)host;
-- (void) pauseDiscoveryForHost:(TemporaryHost *)host;
-- (void) resumeDiscoveryForHost:(TemporaryHost *)host;
-- (void) discoverHost:(NSString*)hostAddress withCallback:(void (^)(TemporaryHost*, NSString*))callback;
+- (BOOL) addHostToDiscovery:(AccioHost*)host;
+- (void) removeHostFromDiscovery:(AccioHost*)host;
+- (void) pauseDiscoveryForHost:(AccioHost *)host;
+- (void) resumeDiscoveryForHost:(AccioHost *)host;
+- (void) discoverHost:(NSString*)hostAddress withCallback:(void (^)(AccioHost*, NSString*))callback;
 
 @end

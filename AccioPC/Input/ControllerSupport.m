@@ -12,7 +12,7 @@
 
 #import "OnScreenControls.h"
 
-#import "DataManager.h"
+#import "AccioStore.h"
 #include "StreamTypes.h"
 
 @import GameController;
@@ -826,7 +826,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
             };
         }
     } else {
-        Log(LOG_W, @"Tried to register controller callbacks on NULL controller");
+        AccioTrace(AccioAlerte, @"Tried to register controller callbacks on NULL controller");
     }
 }
 
@@ -979,7 +979,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
 
             [_controllers setObject:limeController forKey:[NSNumber numberWithInteger:controller.playerIndex]];
             
-            Log(LOG_I, @"Assigning controller index: %d", i);
+            AccioTrace(AccioInfo, @"Assigning controller index: %d", i);
             return limeController;
         }
     }
@@ -1026,8 +1026,8 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
         mask = 0x1;
     }
     
-    DataManager* dataMan = [[DataManager alloc] init];
-    TemporarySettings* settings = [dataMan getSettings];
+    AccioStore* dataMan = AccioStore.shared;
+    AccioSettings* settings = [dataMan settings];
     OnScreenControlsLevel level = (OnScreenControlsLevel)[settings.onscreenControls integerValue];
     
     // Even if no gamepads are present, we will always count one if OSC is enabled,
@@ -1059,11 +1059,11 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     _oscController = [[Controller alloc] init];
     _oscController.playerIndex = 0;
 
-    DataManager* dataMan = [[DataManager alloc] init];
-    _oscEnabled = (OnScreenControlsLevel)[[dataMan getSettings].onscreenControls integerValue] != OnScreenControlsLevelOff;
+    AccioStore* dataMan = AccioStore.shared;
+    _oscEnabled = (OnScreenControlsLevel)[[dataMan settings].onscreenControls integerValue] != OnScreenControlsLevelOff;
     
-    Log(LOG_I, @"Number of supported controllers connected: %d", [ControllerSupport getGamepadCount]);
-    Log(LOG_I, @"Multi-controller: %d", _multiController);
+    AccioTrace(AccioInfo, @"Number of supported controllers connected: %d", [ControllerSupport getGamepadCount]);
+    AccioTrace(AccioInfo, @"Multi-controller: %d", _multiController);
     
     for (GCController* controller in [GCController controllers]) {
         if ([ControllerSupport isSupportedGamepad:controller]) {
@@ -1082,7 +1082,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     }
     
     _controllerConnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCControllerDidConnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-        Log(LOG_I, @"Controller connected!");
+        AccioTrace(AccioInfo, @"Controller connected!");
         
         GCController* controller = note.object;
         
@@ -1107,7 +1107,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
         }
     }];
     _controllerDisconnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCControllerDidDisconnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-        Log(LOG_I, @"Controller disconnected!");
+        AccioTrace(AccioInfo, @"Controller disconnected!");
         
         GCController* controller = note.object;
         
@@ -1118,7 +1118,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
         
         [self unregisterControllerCallbacks:controller];
         self->_controllerNumbers &= ~(1 << controller.playerIndex);
-        Log(LOG_I, @"Unassigning controller index: %ld", (long)controller.playerIndex);
+        AccioTrace(AccioInfo, @"Unassigning controller index: %ld", (long)controller.playerIndex);
         
         Controller* limeController = [self->_controllers objectForKey:[NSNumber numberWithInteger:controller.playerIndex]];
         if (limeController) {
@@ -1151,7 +1151,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     
     if (@available(iOS 14.0, tvOS 14.0, *)) {
         _mouseConnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCMouseDidConnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-            Log(LOG_I, @"Mouse connected!");
+            AccioTrace(AccioInfo, @"Mouse connected!");
             
             GCMouse* mouse = note.object;
             
@@ -1165,7 +1165,7 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
             [self->_delegate mousePresenceChanged];
         }];
         _mouseDisconnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCMouseDidDisconnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-            Log(LOG_I, @"Mouse disconnected!");
+            AccioTrace(AccioInfo, @"Mouse disconnected!");
             
             GCMouse* mouse = note.object;
             
@@ -1179,13 +1179,13 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
             [self->_delegate mousePresenceChanged];
         }];
         _keyboardConnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCKeyboardDidConnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-            Log(LOG_I, @"Keyboard connected!");
+            AccioTrace(AccioInfo, @"Keyboard connected!");
             
             // Re-evaluate the on-screen control mode
             [self updateAutoOnScreenControlMode];
         }];
         _keyboardDisconnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCKeyboardDidDisconnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
-            Log(LOG_I, @"Keyboard disconnected!");
+            AccioTrace(AccioInfo, @"Keyboard disconnected!");
 
             // Re-evaluate the on-screen control mode
             [self updateAutoOnScreenControlMode];

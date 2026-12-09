@@ -6,11 +6,11 @@
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
 //
 
-#import "TemporaryHost.h"
+#import "AccioHost.h"
 
 @protocol MDNSCallback <NSObject>
 
-- (void) updateHost:(TemporaryHost*)host;
+- (void) updateHost:(AccioHost*)host;
 
 @end
 

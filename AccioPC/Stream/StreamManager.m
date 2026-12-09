@@ -7,12 +7,11 @@
 //
 
 #import "StreamManager.h"
-#import "CryptoManager.h"
-#import "Utils.h"
+#import "AccioIdentite.h"
+#import "AccioOutils.h"
 
 #import "StreamView.h"
 #import "HttpResponse.h"
-#import "IdManager.h"
 #import "../Utility/BureauCanal.h"
 #import "../Utility/BureauDiag.h"
 

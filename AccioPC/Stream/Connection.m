@@ -8,7 +8,7 @@
 
 #import "Connection.h"
 #import "StreamInput.h"
-#import "Utils.h"
+#import "AccioOutils.h"
 #import "../Utility/BureauDiag.h"
 #import "TailscaleBridge.h"
 
@@ -394,7 +394,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     SelectInput(NULL);
     PunktfunkStatus status = PUNKTFUNK_STATUS_INVALID_ARG;
     StreamConfiguration *config = _nativeConfig;
-    NSString *host = [Utils addressPortStringToAddress:config.host];
+    NSString *host = [AccioAdresse hote:config.host];
     if (!host.length || config.nativeServerPin.length != 32 || !config.nativeClientCertificate.length ||
         !config.nativeClientKey.length || config.width < 2 || config.height < 2 ||
         config.frameRate < 1 || config.bitRate < 1) {
@@ -407,7 +407,7 @@ void ClSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t
     options.port = config.nativePort;
     if ([host isEqual:@"127.0.0.1"]) {
         options.port = MBTailscaleNativeMediaPort(config.nativeRelayKey.UTF8String,
-            [Utils addressPortStringToPort:config.host], config.nativePort);
+            [AccioAdresse port:config.host], config.nativePort);
         if (!options.port) {
             [_callbacks connectionTerminated:PUNKTFUNK_STATUS_INVALID_ARG];
             return;

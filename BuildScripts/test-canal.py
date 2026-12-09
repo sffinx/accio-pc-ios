@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-utils = (root / "AccioPC/Utility/Utils.m").read_text(encoding="utf-8")
+utils = (root / "AccioPC/Utility/BureauServices.m").read_text(encoding="utf-8")
 # Ces fonctions réelles sont compilées sans UIKit. Seuls le trousseau et l'adresse
 # de laboratoire sont fournis par le banc, pas une réécriture du transport.
 socket_code = utils[utils.index("static int BureauConnect("):utils.index('#import "BureauCanal.h"')]

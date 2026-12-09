@@ -7,8 +7,7 @@
 //
 
 #import "AppAssetRetriever.h"
-#import "CryptoManager.h"
-#import "IdManager.h"
+#import "AccioIdentite.h"
 
 @implementation AppAssetRetriever
 
@@ -16,7 +15,7 @@
     [self performSelectorOnMainThread:@selector(sendCallbackForApp:) withObject:self.app waitUntilDone:NO];
 }
 
-- (void) sendCallbackForApp:(TemporaryApp*)app {
+- (void) sendCallbackForApp:(AccioApp*)app {
     [self.callback receivedAssetForApp:app];
 }
 
