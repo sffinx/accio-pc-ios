@@ -1,6 +1,6 @@
 name: IPA Accio PC
 
-# Compile une IPA non signÃ©e pour iPhone (Ã  signer ensuite par sideload : SideStore, AltStore, Sideloadlyâ€¦).
+# Compile une IPA non signée pour iPhone (à signer ensuite par sideload : SideStore, AltStore, Sideloadly…).
 on:
   push:
     branches:
@@ -25,7 +25,7 @@ permissions:
 jobs:
   ipa:
     name: IPA iOS
-    # Choix explicite si le pool ARM manque de capacitÃ©, sans runner payant.
+    # Choix explicite si le pool ARM manque de capacité, sans runner payant.
     runs-on: ${{ inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-latest' }}
     permissions:
       contents: read
@@ -38,9 +38,9 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Version et nouveautÃ©s
-        # Version publiÃ©e et texte Â« Quoi de neuf Â» : la premiÃ¨re section de NOUVEAUTES.md. Refuse une
-        # version dÃ©jÃ  publiÃ©e (certaines versions de SideStore ne comparent que la version).
+      - name: Version et nouveautés
+        # Version publiée et texte « Quoi de neuf » : la première section de NOUVEAUTES.md. Refuse une
+        # version déjà publiée (certaines versions de SideStore ne comparent que la version).
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -50,13 +50,13 @@ jobs:
           try:
               text = open("NOUVEAUTES.md", encoding="utf-8").read()
           except FileNotFoundError:
-              sys.exit("NOUVEAUTES.md manque : il donne la version et le texte Â« Quoi de neuf Â».")
+              sys.exit("NOUVEAUTES.md manque : il donne la version et le texte « Quoi de neuf ».")
           m = re.search(r"^## +(\S+)[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
           if m is None:
-              sys.exit("NOUVEAUTES.md : aucune section Â« ## <version> Â».")
+              sys.exit("NOUVEAUTES.md : aucune section « ## <version> ».")
           version, body = m.group(1), m.group(2).strip()
           if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", version):
-              sys.exit(f"NOUVEAUTES.md : Â« {version} Â» n'est pas une version (attendu 0.x.y-alpha).")
+              sys.exit(f"NOUVEAUTES.md : « {version} » n'est pas une version (attendu 0.x.y-alpha).")
           if not body:
               sys.exit(f"NOUVEAUTES.md : aucun texte sous {version}.")
           published = None
@@ -68,44 +68,44 @@ jobs:
               except (ValueError, KeyError, IndexError):
                   published = None
           if published == version and os.environ.get("GITHUB_REF") == "refs/heads/bureau":
-              sys.exit(f"La version {version} est dÃ©jÃ  publiÃ©e : ajoute une nouvelle section en tÃªte de NOUVEAUTES.md.")
+              sys.exit(f"La version {version} est déjà publiée : ajoute une nouvelle section en tête de NOUVEAUTES.md.")
           # SideStore affiche du texte brut : puces rondes
-          plain = "\n".join(("â€¢ " + l[2:]) if l.startswith("- ") else l for l in body.splitlines())
+          plain = "\n".join(("• " + l[2:]) if l.startswith("- ") else l for l in body.splitlines())
           open("nouveautes.md", "w", encoding="utf-8").write(body + "\n")
           open("nouveautes.txt", "w", encoding="utf-8").write(plain + "\n")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
               env.write(f"APP_VERSION={version}\n")
-          print(f"Version {version} (publiÃ©e avant : {published or 'aucune'})")
+          print(f"Version {version} (publiée avant : {published or 'aucune'})")
           PY
 
       - name: Download iOS platform
         # Only the simulator runtime is downloaded here; a device (iphoneos) build uses the
         # SDK bundled with Xcode. It fails at times ("Unable to connect to simulator").
         run: |
-          xcodebuild -downloadPlatform iOS || echo "::warning::xcodebuild -downloadPlatform iOS a Ã©chouÃ© (simulateur seulement), compilation iphoneos poursuivie"
+          xcodebuild -downloadPlatform iOS || echo "::warning::xcodebuild -downloadPlatform iOS a échoué (simulateur seulement), compilation iphoneos poursuivie"
 
-      - name: Canal Accio (TLS local, certificats Ã©phÃ©mÃ¨res)
+      - name: Canal Accio (TLS local, certificats éphémères)
         run: python3 BuildScripts/test-canal.py
 
-      - name: Catalogue natif (identitÃ© et canal authentifiÃ©)
+      - name: Catalogue natif (identité et canal authentifié)
         run: python3 BuildScripts/test-catalogue.py
 
       - name: Association native (QR et code manuel)
         run: python3 BuildScripts/test-association.py
 
-      - name: Ordre des PC aprÃ¨s dÃ©connexion
+      - name: Ordre des PC après déconnexion
         run: python3 BuildScripts/test-host-order.py
 
-      - name: Session exclusivement native (lancement et arrÃªt concurrent)
+      - name: Session exclusivement native (lancement et arrêt concurrent)
         run: python3 BuildScripts/test-session-route.py
 
-      - name: Proportions vidÃ©o et coordonnÃ©es de la souris
+      - name: Proportions vidéo et coordonnées de la souris
         run: python3 BuildScripts/test-video-geometry.py
 
-      - name: Modes Ã©cran (capacitÃ©s et choix par PC)
+      - name: Modes écran (capacités et choix par PC)
         run: python3 BuildScripts/test-screen-modes.py
 
-      - name: Go (Tailscale intÃ©grÃ©)
+      - name: Go (Tailscale intégré)
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.27.4'
@@ -136,7 +136,7 @@ jobs:
           grep tailscale.com go.mod
 
       - name: Code manuel d'association (libacciocode.a, iOS arm64)
-        # BibliothÃ¨que Rust de l'appli : SPAKE2, preuve et boÃ®te du PC, au format du compagnon
+        # Bibliothèque Rust de l'appli : SPAKE2, preuve et boîte du PC, au format du compagnon
         # (docs/collage.md). Essais unitaires sur le Mac du runner, puis compilation pour l'iPhone.
         working-directory: libs/acciocode
         run: |
@@ -165,7 +165,7 @@ jobs:
           restore-keys: |
             pf-iphoneos-1.96-${{ runner.arch }}-${{ steps.sdk_natif.outputs.key }}-
 
-      - name: Moteur Punktfunk Ã©pinglÃ© (iOS)
+      - name: Moteur Punktfunk épinglé (iOS)
         run: |
           set -euo pipefail
           rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios
@@ -175,7 +175,7 @@ jobs:
           export DERIVED_FILE_DIR="$RUNNER_TEMP/accio-native-build"
           /bin/bash BuildScripts/Punktfunk/build.sh
 
-      - name: Build Release (iphoneos, non signÃ©)
+      - name: Build Release (iphoneos, non signé)
         run: |
           set -o pipefail
           xcodebuild -project AccioPC.xcodeproj -scheme AccioPC -configuration Release \
@@ -185,7 +185,7 @@ jobs:
           # Only the last 200 lines are shown above: the warnings of the compiler, earlier in the log,
           # did not show when the build succeeded. They are listed here, once each.
           echo "Avertissements du compilateur :"
-          grep -E "\.(m|mm|h|c|swift):[0-9]+:[0-9]+: warning:" build.log | sed -E 's#^.*/moonlight-ios-bureau/##' | sort -u || true
+          grep -E "\.(m|mm|h|c|swift):[0-9]+:[0-9]+: warning:" build.log | sed "s#${GITHUB_WORKSPACE}/##g" | sort -u || true
 
       - name: Package IPA
         run: |
@@ -193,7 +193,7 @@ jobs:
           test -n "$APP"
           mkdir Payload
           cp -R "$APP" Payload/
-          # NumÃ©ro de build = numÃ©ro de run : SideStore exige qu'il corresponde au buildVersion de la source
+          # Numéro de build = numéro de run : SideStore exige qu'il corresponde au buildVersion de la source
           PLIST="Payload/$(basename "$APP")/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$PLIST"
           # Version de NOUVEAUTES.md (0.x.y-alpha), une par publication
@@ -240,11 +240,11 @@ jobs:
           import json, sys
           version, build, bundle, size, date, repo, sha = sys.argv[1:]
           notes = open("nouveautes.txt", encoding="utf-8").read().strip()
-          # Une adresse par build : une adresse fixe laisse SideStore rÃ©utiliser une IPA ou une source en cache
+          # Une adresse par build : une adresse fixe laisse SideStore réutiliser une IPA ou une source en cache
           url = f"https://github.com/{repo}/releases/download/latest/AccioPC-{build}.ipa"
           icon = f"https://raw.githubusercontent.com/{repo}/bureau/AccioPC/Images.xcassets/AppIcon.appiconset/AppIcon.png"
-          desc = ("Le bureau du PC Windows sur l'iPhone, partout : Tailscale intÃ©grÃ©, presse-papiers partagÃ©, "
-                  "mode donnÃ©es, souris faÃ§on trackpad.")
+          desc = ("Le bureau du PC Windows sur l'iPhone, partout : Tailscale intégré, presse-papiers partagé, "
+                  "mode données, souris façon trackpad.")
           source = {
               "name": "Accio PC",
               "identifier": "io.github.sffinx.moonlight-ios-bureau",
@@ -275,7 +275,7 @@ jobs:
           PY
           NOTES="$(cat nouveautes.md)
 
-          IPA non signÃ©e (sideload). Version ${VERSION}, build ${BUILD}, SHA-256 ${SHA}. Source SideStore : https://github.com/${REPO}/releases/download/latest/source.json"
+          IPA non signée (sideload). Version ${VERSION}, build ${BUILD}, SHA-256 ${SHA}. Source SideStore : https://github.com/${REPO}/releases/download/latest/source.json"
           TITLE="Accio PC ${VERSION}"
           if gh release view latest -R "$REPO" > /dev/null 2>&1; then
             gh release edit latest -R "$REPO" --title "$TITLE" --notes "$NOTES"
@@ -284,7 +284,7 @@ jobs:
           fi
           cp AccioPC.ipa "AccioPC-${BUILD}.ipa"
           gh release upload latest AccioPC.ipa "AccioPC-${BUILD}.ipa" source.json -R "$REPO" --clobber
-          # Garder seulement l'IPA numÃ©rotÃ©e de cette build
+          # Garder seulement l'IPA numérotée de cette build
           for old in $(gh release view latest -R "$REPO" --json assets -q '.assets[].name' | grep -E '^AccioPC-[0-9]+\.ipa$' | grep -v "^AccioPC-${BUILD}\.ipa$" || true); do
             gh release delete-asset latest "$old" -R "$REPO" -y
           done

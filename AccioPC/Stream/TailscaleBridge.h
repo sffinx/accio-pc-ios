@@ -3,7 +3,7 @@
 //  Moonlight Bureau
 //
 //  Tailscale inside the app (libs/tsbridge, Go tsnet built as a C archive): no Tailscale app,
-//  no iOS VPN. It relays 127.0.0.1:<Sunshine Tel ports> to the PC over the tailnet.
+//  no iOS VPN. Each PC uses an authenticated native route over the tailnet.
 //
 
 #pragma once

@@ -1,14 +1,7 @@
-// Moonlight Bureau: Tailscale inside the app, without the Tailscale app and without an iOS VPN.
-//
-// tsnet runs a Tailscale node in the app process (userspace WireGuard and network stack). The
-// bridge listens on 127.0.0.1 for the Sunshine ports (default base 47989 and the 48989 base of a
-// second instance), TCP and UDP, and relays everything to the PC over the tailnet. Moonlight
-// then connects to 127.0.0.1. The PC is found by itself: the online computer of the account
-// that answers on the Accio channel or a historical discovery port (a preferred name, if
-// given, is tried first). A reachable port is only a candidate, never proof of its identity.
-//
-// Built as a C archive for iOS (go build -tags ts_omit_logtail -buildmode=c-archive), called from
-// Objective-C. The tag keeps tsnet from uploading its logs to Tailscale (sans_envoi_journaux.go).
+// Accio PC: Tailscale inside the app, without a separate app or an iOS VPN.
+// Each authenticated PC has its own native relay for the Accio control channel
+// and encrypted Punktfunk media. Discovery probes never establish trust.
+// Built as an iOS C archive with ts_omit_logtail to prevent remote log upload.
 package main
 
 /*
@@ -19,9 +12,7 @@ import "C"
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -442,18 +433,6 @@ func MBTailscaleRenew() *C.char {
 	return C.CString("")
 }
 
-// Both profiles share TCP base - 3 (Accio) and UDP base + 9 (native QUIC/media).
-// Historical ports stay available until the saved profile has migrated.
-var relayPorts = func() []int {
-	var ports []int
-	for _, base := range []int{47989, 48989} {
-		for _, off := range []int{-5, -3, 0, 9, 10, 11, 13, 21} {
-			ports = append(ports, base+off)
-		}
-	}
-	return ports
-}()
-
 func run(dir string, hostname string, _ int, _ int) {
 	// The log upload is left out at build time (tag ts_omit_logtail): tsnet ignores this variable.
 	// It still tells Tailscale's servers that this node uploads no logs, and keeps network flow
@@ -510,11 +489,6 @@ func run(dir string, hostname string, _ int, _ int) {
 		addLog("accès partout toujours suspendu")
 	}
 
-	// Local ports open at once: a request made while Tailscale is still starting waits for the
-	// PC (waitTarget) instead of failing, so the app finds the PC as soon as the tailnet is up
-	if err := startForwarders(s, relayPorts); err != nil {
-		setError(err)
-	}
 	// Last PC found: taken again at once if it is online, without probing its ports
 	cacheFile := filepath.Join(dir, "pc-cible")
 	cached := ""
@@ -561,7 +535,7 @@ func run(dir string, hostname string, _ int, _ int) {
 
 		if st.BackendState == "Running" && !isPaused {
 			if current == "" && cached != "" {
-				if name, online := peerInfo(st, cached); online {
+				if name, online := peerInfo(st, cached); online && len(nativeRoutes.ControlPorts(cached)) > 0 {
 					mu.Lock()
 					targetIP, targetName = cached, name
 					lastError = ""
@@ -640,24 +614,6 @@ func peerInfo(st *ipnstate.Status, ip string) (string, bool) {
 	return "", false
 }
 
-// The PC address for a port, waiting up to 12 s while Tailscale starts (not when it needs a
-// login: then it fails at once)
-func waitTarget(port int) (string, bool) {
-	deadline := time.Now().Add(12 * time.Second)
-	for {
-		mu.Lock()
-		ip, st, out, off := targetIP, state, loggedOut, paused && !probing
-		mu.Unlock()
-		if ip != "" && !off {
-			return net.JoinHostPort(ip, strconv.Itoa(port)), true
-		}
-		if st == "NeedsLogin" || out || off || time.Now().After(deadline) {
-			return "", false
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
 // Private IPv4 addresses (10/8, 172.16/12, 192.168/16) among Tailscale endpoints ("ip:port"),
 // without duplicates, in order
 func privateEndpoints(endpoints []string) []string {
@@ -690,7 +646,7 @@ func peerOnline(st *ipnstate.Status, ip string) bool {
 }
 
 // The PC: preferred name first if given, then any online computer (not a phone or tablet) of
-// the account that answers on a Sunshine HTTP port.
+// the account with a registered Accio control route.
 func findTarget(s *tsnet.Server, st *ipnstate.Status) (string, string) {
 	type cand struct{ ip, name string }
 	var first, rest []cand
@@ -722,9 +678,8 @@ func findTarget(s *tsnet.Server, st *ipnstate.Status) (string, string) {
 		}
 	}
 	for _, c := range append(first, rest...) {
-		// Native hosts expose no GameStream HTTP endpoint. Mutual TLS and the pinned
-		// certificate are checked by the app after this reachability probe.
-		ports := append(nativeRoutes.ControlPorts(c.ip), 48986, 47986, 48989, 47989)
+		// Mutual TLS and the pinned certificate are checked by the app after this probe.
+		ports := nativeRoutes.ControlPorts(c.ip)
 		for _, port := range ports {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			conn, err := s.Dial(ctx, "tcp", net.JoinHostPort(c.ip, strconv.Itoa(port)))
@@ -736,127 +691,6 @@ func findTarget(s *tsnet.Server, st *ipnstate.Status) (string, string) {
 		}
 	}
 	return "", ""
-}
-
-func currentTarget(port int) string {
-	mu.Lock()
-	defer mu.Unlock()
-	return net.JoinHostPort(targetIP, strconv.Itoa(port))
-}
-
-func startForwarders(s *tsnet.Server, ports []int) error {
-	for _, port := range ports {
-		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-		if err != nil {
-			return fmt.Errorf("port TCP %d : %w", port, err)
-		}
-		go serveTCP(s, ln, port)
-		pc, err := net.ListenPacket("udp", "127.0.0.1:"+strconv.Itoa(port))
-		if err != nil {
-			return fmt.Errorf("port UDP %d : %w", port, err)
-		}
-		go serveUDP(s, pc, port)
-	}
-	return nil
-}
-
-func serveTCP(s *tsnet.Server, ln net.Listener, port int) {
-	for {
-		c, err := ln.Accept()
-		if err != nil {
-			setError(err)
-			time.Sleep(time.Second)
-			continue
-		}
-		go func(c net.Conn) {
-			defer c.Close()
-			target, ok := waitTarget(port)
-			if !ok {
-				return
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			rc, err := s.Dial(ctx, "tcp", target)
-			cancel()
-			if err != nil {
-				addLog(fmt.Sprintf("TCP %d : %v", port, err))
-				return
-			}
-			defer rc.Close()
-			done := make(chan struct{}, 2)
-			go func() { io.Copy(rc, c); closeWrite(rc); done <- struct{}{} }()
-			go func() { io.Copy(c, rc); closeWrite(c); done <- struct{}{} }()
-			<-done
-			<-done
-		}(c)
-	}
-}
-
-func closeWrite(c net.Conn) {
-	if cw, ok := c.(interface{ CloseWrite() error }); ok {
-		cw.CloseWrite()
-	}
-}
-
-// UDP: one tailnet "connection" per local client address (video, audio, control each use
-// their own socket), like a small NAT. Idle sessions close after 60 s.
-func serveUDP(s *tsnet.Server, pc net.PacketConn, port int) {
-	var smu sync.Mutex
-	sessions := map[string]net.Conn{}
-	buf := make([]byte, 65535)
-	for {
-		n, addr, err := pc.ReadFrom(buf)
-		if err != nil {
-			setError(err)
-			time.Sleep(time.Second)
-			continue
-		}
-		key := addr.String()
-		smu.Lock()
-		rc := sessions[key]
-		smu.Unlock()
-		if rc == nil {
-			mu.Lock()
-			noTarget := targetIP == ""
-			mu.Unlock()
-			if noTarget {
-				continue // not ready yet: Moonlight sends again
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			rc, err = s.Dial(ctx, "udp", currentTarget(port))
-			cancel()
-			if err != nil {
-				addLog(fmt.Sprintf("UDP %d : %v", port, err))
-				continue
-			}
-			smu.Lock()
-			sessions[key] = rc
-			smu.Unlock()
-			go func(rc net.Conn, addr net.Addr, key string) {
-				defer func() {
-					rc.Close()
-					smu.Lock()
-					delete(sessions, key)
-					smu.Unlock()
-				}()
-				b := make([]byte, 65535)
-				for {
-					rc.SetReadDeadline(time.Now().Add(60 * time.Second))
-					m, err := rc.Read(b)
-					if err != nil {
-						var ne net.Error
-						if !(errors.As(err, &ne) && ne.Timeout()) {
-							addLog(fmt.Sprintf("UDP %d : %v", port, err))
-						}
-						return
-					}
-					pc.WriteTo(b[:m], addr)
-				}
-			}(rc, addr, key)
-		}
-		if _, err := rc.Write(buf[:n]); err != nil {
-			addLog(fmt.Sprintf("UDP %d envoi : %v", port, err))
-		}
-	}
 }
 
 func main() {}

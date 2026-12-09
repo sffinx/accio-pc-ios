@@ -1,7 +1,7 @@
 name: CI
 
 on:
-  # Moonlight Bureau : lancement manuel seulement (le workflow IPA compile chaque push)
+  # Compilation manuelle du client Accio PC pour le simulateur
   workflow_dispatch:
 
 concurrency:
@@ -19,12 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - scheme: Moonlight
+          - scheme: AccioPC
             sdk: iphonesimulator
             platform: iOS
-          - scheme: Moonlight TV
-            sdk: appletvsimulator
-            platform: tvOS
 
     steps:
       - name: Checkout
