@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parent.parent
 source = (root / "AccioPC/Ecrans/AccioAccueil.m").read_text(encoding="utf-8")
 start = source.index("- (NSString *)bureauChooseHero:")
 end = source.index("\n// The lead never changes", start)
-prepare_start = source.index("- (void) prepareToStreamApp:")
+prepare_start = source.index("- (void)prepareToStreamApp:")
 prepare_end = source.index("    if (app.host.uuid != nil)", prepare_start)
 # Execute the real selection at session preparation, without constructing video/UI objects.
 prepare = source[prepare_start:prepare_end] + "}\n"

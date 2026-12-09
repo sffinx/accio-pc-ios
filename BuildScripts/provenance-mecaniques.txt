@@ -5,3 +5,4 @@
 1d9f5bf0d583827659db71ad19c3ac8e351aabd2 # Renommer mécaniquement les appels vers les nouvelles pièces réseau
 8e687594cd6f41f8abc0438d68b39208ccb831cf # Renommer mécaniquement les appels vers les nouvelles pièces d'entrée
 10a6840d633b5d6795186935be8696a5f10b479f # Renommer mécaniquement les appels vers la nouvelle diffusion
+4d461c9fedc0c24bd56ff658b9a5ff76180d1e53 # Renommer mécaniquement les références aux écrans réécrits
