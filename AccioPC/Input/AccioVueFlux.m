@@ -489,10 +489,10 @@ static BOOL AccioSourisGameController(void) {
     AccioToucheBarre *touche = [AccioToucheBarre buttonWithType:UIButtonTypeCustom];
     touche.code = code;
     touche.bascule = bascule;
-    UIImage *dessin = [UIImage imageNamed:image];
-    if (code == 0) {
-        dessin = [dessin imageWithTintColor:UIColor.systemRedColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-    }
+    // Symbole blanc sur fond noir ; « fermer le clavier » en rouge.
+    UIImageSymbolConfiguration *graisse = [UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightSemibold];
+    UIColor *teinte = code == 0 ? UIColor.systemRedColor : UIColor.whiteColor;
+    UIImage *dessin = [[UIImage systemImageNamed:image withConfiguration:graisse] imageWithTintColor:teinte renderingMode:UIImageRenderingModeAlwaysOriginal];
     [touche setImage:dessin forState:UIControlStateNormal];
     touche.frame = CGRectMake(0, 0, 30, 30);
     touche.imageView.contentMode = UIViewContentModeScaleAspectFit;
@@ -510,9 +510,9 @@ static BOOL AccioSourisGameController(void) {
 
 - (UIToolbar *)barreClavier {
     NSMutableArray<UIBarButtonItem *> *elements = [NSMutableArray array];
-    NSArray *touches = @[@[@"DoneIcon.png", @0x00, @NO], @[@"WindowsIcon.png", @0x5B, @YES], @[@"EscapeIcon.png", @0x1B, @NO],
-                         @[@"TabIcon.png", @0x09, @NO], @[@"ShiftIcon.png", @0xA0, @YES], @[@"ControlIcon.png", @0xA2, @YES],
-                         @[@"AltIcon.png", @0xA4, @YES], @[@"DeleteIcon.png", @0x2E, @NO]];
+    NSArray *touches = @[@[@"keyboard.chevron.compact.down", @0x00, @NO], @[@"squareshape.split.2x2", @0x5B, @YES],
+                         @[@"escape", @0x1B, @NO], @[@"arrow.right.to.line", @0x09, @NO], @[@"shift", @0xA0, @YES],
+                         @[@"control", @0xA2, @YES], @[@"option", @0xA4, @YES], @[@"delete.right", @0x2E, @NO]];
     for (NSArray *t in touches) {
         UIBarButtonItem *element = [[UIBarButtonItem alloc] initWithCustomView:[self toucheBarre:t[0] code:[t[1] shortValue] bascule:[t[2] boolValue]]];
         // iOS 26 : la capsule de verre propre à chaque élément décale les icônes.
