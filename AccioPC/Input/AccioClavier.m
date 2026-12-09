@@ -60,7 +60,7 @@ static unsigned short AccioVK(UIKeyboardHIDUsage hid, char *modificateurs) {
     if (vk != 0) return vk;
     // Entrée du pavé numérique : même code qu'Entrée, marqué comme touche étendue.
     if (hid == UIKeyboardHIDUsageKeypadEnter) {
-        *modificateurs |= MODIFIER_EXTENDED;
+        *modificateurs |= ACCIO_MOD_ETENDU;
         return 0x0D;
     }
     for (size_t i = 0; i < sizeof(AccioTouchesNommees) / sizeof(AccioTouchesNommees[0]); i++) {
@@ -71,10 +71,10 @@ static unsigned short AccioVK(UIKeyboardHIDUsage hid, char *modificateurs) {
 
 static char AccioModificateurs(UIKeyModifierFlags drapeaux) {
     char modificateurs = 0;
-    if (drapeaux & UIKeyModifierShift) modificateurs |= MODIFIER_SHIFT;
-    if (drapeaux & UIKeyModifierAlternate) modificateurs |= MODIFIER_ALT;
-    if (drapeaux & UIKeyModifierControl) modificateurs |= MODIFIER_CTRL;
-    if (drapeaux & UIKeyModifierCommand) modificateurs |= MODIFIER_META;
+    if (drapeaux & UIKeyModifierShift) modificateurs |= ACCIO_MOD_MAJ;
+    if (drapeaux & UIKeyModifierAlternate) modificateurs |= ACCIO_MOD_ALT;
+    if (drapeaux & UIKeyModifierControl) modificateurs |= ACCIO_MOD_CTRL;
+    if (drapeaux & UIKeyModifierCommand) modificateurs |= ACCIO_MOD_WIN;
     return modificateurs;
 }
 
@@ -105,7 +105,7 @@ static void AccioTenir(AccioTouche *touche, unsigned char modificateur, unsigned
 @implementation AccioClavier
 
 + (BOOL)envoyerPression:(UIPress *)pression enfoncee:(BOOL)enfoncee {
-    char action = enfoncee ? KEY_ACTION_DOWN : KEY_ACTION_UP;
+    char action = enfoncee ? ACCIO_TOUCHE_ENFONCEE : ACCIO_TOUCHE_RELACHEE;
     UIKey *touche = pression.key;
     if (touche == nil) {
         // Télécommande ou flèches sans clavier : seulement les quatre directions.
@@ -134,13 +134,13 @@ static void AccioTenir(AccioTouche *touche, unsigned char modificateur, unsigned
     AccioTouche touche = {0, 0, 0};
     // Un seul modificateur à la fois ; une combinaison n'en tient aucun.
     if (modificateurs == UIKeyModifierShift || modificateurs == UIKeyModifierAlphaShift) {
-        AccioTenir(&touche, MODIFIER_SHIFT, 0x10);
+        AccioTenir(&touche, ACCIO_MOD_MAJ, 0x10);
     } else if (modificateurs == UIKeyModifierControl) {
-        AccioTenir(&touche, MODIFIER_CTRL, 0x11);
+        AccioTenir(&touche, ACCIO_MOD_CTRL, 0x11);
     } else if (modificateurs == UIKeyModifierCommand) {
-        AccioTenir(&touche, MODIFIER_META, 0x5B);
+        AccioTenir(&touche, ACCIO_MOD_WIN, 0x5B);
     } else if (modificateurs == UIKeyModifierAlternate) {
-        AccioTenir(&touche, MODIFIER_ALT, 0x12);
+        AccioTenir(&touche, ACCIO_MOD_ALT, 0x12);
     }
     BOOL maj = NO;
     if (caractere >= '0' && caractere <= '9') {
@@ -154,7 +154,7 @@ static void AccioTenir(AccioTouche *touche, unsigned char modificateur, unsigned
         touche.touche = AccioSignes[caractere].vk;
         maj = AccioSignes[caractere].maj;
     }
-    if (maj) AccioTenir(&touche, MODIFIER_SHIFT, 0x10);
+    if (maj) AccioTenir(&touche, ACCIO_MOD_MAJ, 0x10);
     return touche;
 }
 

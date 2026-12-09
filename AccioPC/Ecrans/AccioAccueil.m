@@ -6319,9 +6319,9 @@ static int AccioConfigurationSon(int voulus) {
     int sortie = (int)AVAudioSession.sharedInstance.maximumOutputNumberOfChannels;
     int canaux = MIN(voulus, sortie);
     AccioTrace(AccioInfo, @"Son : %d canaux (sortie : %d)", canaux, sortie);
-    if (canaux >= 8) return AUDIO_CONFIGURATION_71_SURROUND;
-    if (canaux >= 6) return AUDIO_CONFIGURATION_51_SURROUND;
-    return AUDIO_CONFIGURATION_STEREO;
+    if (canaux >= 8) return ACCIO_SON_7_1;
+    if (canaux >= 6) return ACCIO_SON_5_1;
+    return ACCIO_SON_STEREO;
 }
 
 // Formats d'image proposés au PC : le codec choisi et les plus simples que lui. HEVC aussi
@@ -6333,14 +6333,14 @@ static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur) 
     BOOL hdr = reglages.enableHdr;
     AccioCodec codec = reglages.preferredCodec;
     BOOL connu = codec == AccioCodecAuto || codec == AccioCodecH264 || codec == AccioCodecHEVC || codec == AccioCodecAV1;
-    int formats = connu ? VIDEO_FORMAT_H264 : 0;
-    if (connu && codec != AccioCodecH264 && hevc) formats |= VIDEO_FORMAT_H265;
-    if (codec == AccioCodecAV1 && av1) formats |= VIDEO_FORMAT_AV1_MAIN8;
+    int formats = connu ? ACCIO_FORMAT_H264 : 0;
+    if (connu && codec != AccioCodecH264 && hevc) formats |= ACCIO_FORMAT_HEVC;
+    if (codec == AccioCodecAV1 && av1) formats |= ACCIO_FORMAT_AV1;
     if (hevc && (hdr || largeur > 4096 || hauteur > 4096)) {
-        formats |= VIDEO_FORMAT_H265;
-        if (hdr && hdr10) formats |= VIDEO_FORMAT_H265_MAIN10;
+        formats |= ACCIO_FORMAT_HEVC;
+        if (hdr && hdr10) formats |= ACCIO_FORMAT_HEVC_10;
     }
-    if ((formats & VIDEO_FORMAT_MASK_AV1) && hdr && av1 && hdr10) formats |= VIDEO_FORMAT_AV1_MAIN10;
+    if ((formats & ACCIO_FORMATS_AV1) && hdr && av1 && hdr10) formats |= ACCIO_FORMAT_AV1_10;
     return formats;
 }
 

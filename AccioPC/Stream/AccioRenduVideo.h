@@ -23,8 +23,8 @@
 - (PunktfunkStatus)nativeStatus;
 - (BOOL)nativeHdr;
 
-// One part of a picture. The picture data (BUFFER_TYPE_PICDATA) comes from malloc and is always
-// released here; parameter sets (SPS, PPS, VPS) are only read. Returns DR_OK or DR_NEED_IDR.
+// One part of a picture. The picture data (ACCIO_DONNEES_IMAGE) comes from malloc and is always
+// released here; parameter sets (SPS, PPS, VPS) are only read. Returns ACCIO_IMAGE_ACCEPTEE or ACCIO_IMAGE_CLE_DEMANDEE.
 - (int)soumettre:(unsigned char *)donnees longueur:(int)longueur type:(int)type
            image:(const AccioVideoFrame *)image;
 

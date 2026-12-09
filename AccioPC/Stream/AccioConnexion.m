@@ -120,18 +120,18 @@ int AccioSendControllerArrivalEvent(uint8_t number, uint16_t mask, uint8_t type,
 // These paths had no active transport in the native client. Keep their explicit
 // unsupported result until conversion and device tests are completed.
 int AccioSendControllerMotionEvent(uint8_t pad, uint8_t type, float x, float y, float z) {
-    return LI_ERR_UNSUPPORTED;
+    return ACCIO_NON_PRIS_EN_CHARGE;
 }
 int AccioSendControllerBatteryEvent(uint8_t pad, uint8_t state, uint8_t percent) {
-    return LI_ERR_UNSUPPORTED;
+    return ACCIO_NON_PRIS_EN_CHARGE;
 }
 int AccioSendControllerTouchEvent(uint8_t pad, uint8_t event, uint32_t finger, float x, float y, float pressure) {
-    return LI_ERR_UNSUPPORTED;
+    return ACCIO_NON_PRIS_EN_CHARGE;
 }
 uint32_t AccioGetHostFeatureFlags(void) { return 0; }
 int AccioSendPenEvent(uint8_t event, uint8_t tool, uint8_t buttons, float x, float y,
     float pressure, float major, float minor, uint16_t rotation, uint8_t tilt) {
-    return LI_ERR_UNSUPPORTED;
+    return ACCIO_NON_PRIS_EN_CHARGE;
 }
 
 // The window in progress becomes the published one after a full second.
@@ -173,7 +173,7 @@ static void AccioCompterImage(int numero, uint16_t traitementPC) {
 
 int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uint8_t codec,
                         uint64_t presentationUs, uint32_t hostUs) {
-    if (!frame || frame->len > INT_MAX) return DR_NEED_IDR;
+    if (!frame || frame->len > INT_MAX) return ACCIO_IMAGE_CLE_DEMANDEE;
     size_t cursor = 0, length = 0, pictureLength = 0;
     const uint8_t *part = NULL;
     enum AccioVideoPart type;
@@ -181,12 +181,12 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     while ((status = AccioPunktfunkNextVideoPart(frame, codec, &cursor, &part, &length, &type)) == PUNKTFUNK_STATUS_OK) {
         if (type == ACCIO_VIDEO_PICTURE) pictureLength += length;
     }
-    if (status != PUNKTFUNK_STATUS_NO_FRAME || !pictureLength) return DR_NEED_IDR;
+    if (status != PUNKTFUNK_STATUS_NO_FRAME || !pictureLength) return ACCIO_IMAGE_CLE_DEMANDEE;
     unsigned char *picture = malloc(pictureLength);
-    if (!picture) return DR_NEED_IDR;
+    if (!picture) return ACCIO_IMAGE_CLE_DEMANDEE;
     AccioVideoFrame unit = {0};
     unit.frameNumber = (int)(frame->frame_index + 1);
-    unit.frameType = (frame->flags & PUNKTFUNK_FLAG_SOF) ? FRAME_TYPE_IDR : FRAME_TYPE_PFRAME;
+    unit.frameType = (frame->flags & PUNKTFUNK_FLAG_SOF) ? ACCIO_IMAGE_CLE : ACCIO_IMAGE_DIFFERENCE;
     unit.fullLength = (int)frame->len;
     unit.presentationTimeUs = presentationUs;
     unit.receiveTimeUs = frame->received_ns / 1000;
@@ -203,11 +203,11 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         } else {
             int result = [rendu soumettre:(unsigned char *)part longueur:(int)length
                                      type:(int)type image:&unit];
-            if (result != DR_OK) { free(picture); return result; }
+            if (result != ACCIO_IMAGE_ACCEPTEE) { free(picture); return result; }
         }
     }
     return [rendu soumettre:picture longueur:(int)pictureLength
-                       type:BUFFER_TYPE_PICDATA image:&unit];
+                       type:ACCIO_DONNEES_IMAGE image:&unit];
 }
 
 @implementation AccioConnexion {
@@ -262,18 +262,18 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
 - (NSString *)nomCodec {
     int format = atomic_load(&_format);
     NSString *nom;
-    if (format & VIDEO_FORMAT_MASK_H264) {
+    if (format & ACCIO_FORMATS_H264) {
         nom = @"H.264";
-    } else if (format & VIDEO_FORMAT_MASK_H265) {
-        nom = (format & VIDEO_FORMAT_MASK_10BIT) ? @"HEVC Main 10" : @"HEVC";
-    } else if (format & VIDEO_FORMAT_MASK_AV1) {
-        nom = (format & VIDEO_FORMAT_MASK_10BIT) ? @"AV1 10-bit" : @"AV1";
+    } else if (format & ACCIO_FORMATS_HEVC) {
+        nom = (format & ACCIO_FORMATS_10_BITS) ? @"HEVC Main 10" : @"HEVC";
+    } else if (format & ACCIO_FORMATS_AV1) {
+        nom = (format & ACCIO_FORMATS_10_BITS) ? @"AV1 10-bit" : @"AV1";
     } else {
         return @"UNKNOWN";
     }
-    if (format & VIDEO_FORMAT_MASK_10BIT) nom = [nom stringByAppendingString:_rendu.nativeHdr ? @" HDR" : @" SDR"];
-    BOOL complet = 0 != (format & (VIDEO_FORMAT_H264_HIGH8_444 | VIDEO_FORMAT_H265_REXT8_444 | VIDEO_FORMAT_H265_REXT10_444 |
-                                  VIDEO_FORMAT_AV1_HIGH8_444 | VIDEO_FORMAT_AV1_HIGH10_444));
+    if (format & ACCIO_FORMATS_10_BITS) nom = [nom stringByAppendingString:_rendu.nativeHdr ? @" HDR" : @" SDR"];
+    BOOL complet = 0 != (format & (ACCIO_FORMAT_H264_444 | ACCIO_FORMAT_HEVC_444 | ACCIO_FORMAT_HEVC_10_444 |
+                                  ACCIO_FORMAT_AV1_444 | ACCIO_FORMAT_AV1_10_444));
     return complet ? [nom stringByAppendingString:@" (4:4:4)"] : nom;
 }
 
@@ -318,16 +318,16 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     options.refresh_hz = config.imagesParSeconde;
     options.bitrate_kbps = config.debit;
     options.timeout_ms = 15000;
-    options.audio_channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(config.audio);
+    options.audio_channels = ACCIO_SON_CANAUX(config.audio);
     options.gamepad = PUNKTFUNK_GAMEPAD_XBOX360;
     options.video_caps = PUNKTFUNK_VIDEO_CAP_HOST_TIMING;
     int formats = config.formatsVideo;
-    if (formats & VIDEO_FORMAT_MASK_H264) options.video_codecs |= PUNKTFUNK_CODEC_H264;
-    if (formats & VIDEO_FORMAT_MASK_H265) options.video_codecs |= PUNKTFUNK_CODEC_HEVC;
-    if (formats & VIDEO_FORMAT_MASK_AV1) options.video_codecs |= PUNKTFUNK_CODEC_AV1;
+    if (formats & ACCIO_FORMATS_H264) options.video_codecs |= PUNKTFUNK_CODEC_H264;
+    if (formats & ACCIO_FORMATS_HEVC) options.video_codecs |= PUNKTFUNK_CODEC_HEVC;
+    if (formats & ACCIO_FORMATS_AV1) options.video_codecs |= PUNKTFUNK_CODEC_AV1;
     options.preferred_codec = (options.video_codecs & PUNKTFUNK_CODEC_AV1) ? PUNKTFUNK_CODEC_AV1 :
         ((options.video_codecs & PUNKTFUNK_CODEC_HEVC) ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_H264);
-    if (formats & VIDEO_FORMAT_MASK_10BIT) options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT | PUNKTFUNK_VIDEO_CAP_HDR;
+    if (formats & ACCIO_FORMATS_10_BITS) options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT | PUNKTFUNK_VIDEO_CAP_HDR;
     if (atomic_load(&_nativeStop)) return;
     PunktfunkConnection *connection = AccioPunktfunkOpen(&options, &status);
     if (!connection) {
@@ -352,9 +352,9 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         goto cleanup;
     }
     if (chroma == 1) {
-        if (codec == PUNKTFUNK_CODEC_H264 && depth == 8) format = VIDEO_FORMAT_H264;
-        if (codec == PUNKTFUNK_CODEC_HEVC) format = depth == 10 ? VIDEO_FORMAT_H265_MAIN10 : VIDEO_FORMAT_H265;
-        if (codec == PUNKTFUNK_CODEC_AV1) format = depth == 10 ? VIDEO_FORMAT_AV1_MAIN10 : VIDEO_FORMAT_AV1_MAIN8;
+        if (codec == PUNKTFUNK_CODEC_H264 && depth == 8) format = ACCIO_FORMAT_H264;
+        if (codec == PUNKTFUNK_CODEC_HEVC) format = depth == 10 ? ACCIO_FORMAT_HEVC_10 : ACCIO_FORMAT_HEVC;
+        if (codec == PUNKTFUNK_CODEC_AV1) format = depth == 10 ? ACCIO_FORMAT_AV1_10 : ACCIO_FORMAT_AV1;
     }
     if (!format || !(formats & format) || !width || width > INT_MAX || !height || height > INT_MAX ||
         !rate || rate > INT_MAX || (channels != 2 && channels != 6 && channels != 8) ||

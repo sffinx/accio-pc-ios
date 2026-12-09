@@ -34,8 +34,8 @@ static const float AccioToleranceDoubleClic = 0.025f; // part de l'écran
 }
 
 - (void)clicDroit:(NSTimer *)minuteur {
-    AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_RIGHT);
+    AccioSendMouseButtonEvent(ACCIO_BOUTON_RELACHE, ACCIO_SOURIS_GAUCHE);
+    AccioSendMouseButtonEvent(ACCIO_BOUTON_ENFONCE, ACCIO_SOURIS_DROIT);
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -45,7 +45,7 @@ static const float AccioToleranceDoubleClic = 0.025f; // part de l'écran
     BOOL doubleClic = doigt.timestamp - _instantLeve <= AccioDelaiDoubleClic &&
         [self ecartRelatif:point avec:_pointLeve] <= AccioToleranceDoubleClic;
     if (!doubleClic) [_vue placerCurseur:point souris:NO];
-    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+    AccioSendMouseButtonEvent(ACCIO_BOUTON_ENFONCE, ACCIO_SOURIS_GAUCHE);
     _minuteurClicDroit = [NSTimer scheduledTimerWithTimeInterval:AccioDelaiClicDroit target:self
                                                         selector:@selector(clicDroit:) userInfo:nil repeats:NO];
     _pointPose = point;
@@ -66,8 +66,8 @@ static const float AccioToleranceDoubleClic = 0.025f; // part de l'écran
     [_minuteurClicDroit invalidate];
     _minuteurClicDroit = nil;
     // Le clic droit a pu commencer : les deux boutons sont relâchés.
-    AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-    AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
+    AccioSendMouseButtonEvent(ACCIO_BOUTON_RELACHE, ACCIO_SOURIS_GAUCHE);
+    AccioSendMouseButtonEvent(ACCIO_BOUTON_RELACHE, ACCIO_SOURIS_DROIT);
     UITouch *doigt = touches.anyObject;
     _instantLeve = doigt.timestamp;
     _pointLeve = [doigt locationInView:_vue];

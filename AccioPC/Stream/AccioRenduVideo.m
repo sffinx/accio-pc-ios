@@ -200,7 +200,7 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
         }
         uint64_t pts = frame.pts_ns >= _nativePtsOrigin ? (frame.pts_ns - _nativePtsOrigin) / 1000 : 0;
         [self updateNativeHdr];
-        if (AccioSoumettreImage(self, &frame, codec, pts, [self nativeHostTime:frame.pts_ns]) == DR_NEED_IDR) {
+        if (AccioSoumettreImage(self, &frame, codec, pts, [self nativeHostTime:frame.pts_ns]) == ACCIO_IMAGE_CLE_DEMANDEE) {
             punktfunk_connection_request_keyframe(_nativeConnection);
         }
         return YES;
@@ -238,7 +238,7 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     }
     CMVideoFormatDescriptionRef description = NULL;
     OSStatus etat;
-    if (_format & VIDEO_FORMAT_MASK_H264) {
+    if (_format & ACCIO_FORMATS_H264) {
         etat = CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault, nombre, pointeurs,
             tailles, AccioTailleLongueur, &description);
     } else {
@@ -345,7 +345,7 @@ static const CFStringRef *const AccioChromas[] = {
         AccioTrace(AccioErreur, @"Image vidéo non allouée : %d", (int)etat);
         return NULL;
     }
-    if (_format & (VIDEO_FORMAT_MASK_H264 | VIDEO_FORMAT_MASK_H265)) {
+    if (_format & (ACCIO_FORMATS_H264 | ACCIO_FORMATS_HEVC)) {
         etat = CMBlockBufferCreateEmpty(kCFAllocatorDefault, 0, 0, &image);
         size_t debut = SIZE_MAX;
         for (size_t i = 0; etat == noErr && i + AccioCodeDebut < longueur; i++) {
@@ -385,21 +385,21 @@ static const CFStringRef *const AccioChromas[] = {
 
 - (int)soumettre:(unsigned char *)donnees longueur:(int)longueur type:(int)type
            image:(const AccioVideoFrame *)image {
-    BOOL complete = image->frameType == FRAME_TYPE_IDR;
-    if (type != BUFFER_TYPE_PICDATA) {
+    BOOL complete = image->frameType == ACCIO_IMAGE_CLE;
+    if (type != ACCIO_DONNEES_IMAGE) {
         // Parameter sets matter only before a full picture, which then rebuilds the description.
         if (complete && longueur > 3) {
             int codeDebut = donnees[2] == 1 ? 3 : 4;
             [_parametres addObject:[NSData dataWithBytes:donnees + codeDebut length:longueur - codeDebut]];
         }
-        return DR_OK;
+        return ACCIO_IMAGE_ACCEPTEE;
     }
     if (complete) {
         // The parameter sets came before; the whole picture is in this one buffer.
         [self oublierDescription];
-        if (_format & VIDEO_FORMAT_MASK_AV1) {
+        if (_format & ACCIO_FORMATS_AV1) {
             _description = [self descriptionAV1:donnees longueur:(size_t)longueur];
-        } else if (_format & (VIDEO_FORMAT_MASK_H264 | VIDEO_FORMAT_MASK_H265)) {
+        } else if (_format & (ACCIO_FORMATS_H264 | ACCIO_FORMATS_HEVC)) {
             _description = [self descriptionParametres];
         } else {
             abort();
@@ -408,7 +408,7 @@ static const CFStringRef *const AccioChromas[] = {
     if (!_description) {
         // Nothing can be decoded before the next full picture.
         free(donnees);
-        return DR_NEED_IDR;
+        return ACCIO_IMAGE_CLE_DEMANDEE;
     }
     if (complete) [self bureauApplyNativeVideoGeometry];
     // Accio PC: while the app was in the background iOS paused the decoder. It then
@@ -426,7 +426,7 @@ static const CFStringRef *const AccioChromas[] = {
         bureauResetPending = NO;
         [self nouvelleCouche];
         free(donnees);
-        return DR_NEED_IDR;
+        return ACCIO_IMAGE_CLE_DEMANDEE;
     }
     if (_couche.status == AVQueuedSampleBufferRenderingStatusFailed) {
         // The decoder stopped: a fresh layer (main thread here) and a full picture restart it.
@@ -434,18 +434,18 @@ static const CFStringRef *const AccioChromas[] = {
         BureauDiagAnomaly(@"decoder_failed", [NSString stringWithFormat:@"Décodage vidéo en échec : %@", _couche.error.localizedDescription ?: @"?"]);
         [self nouvelleCouche];
         free(donnees);
-        return DR_NEED_IDR;
+        return ACCIO_IMAGE_CLE_DEMANDEE;
     }
     CMSampleBufferRef echantillon = [self echantillon:donnees longueur:(size_t)longueur
                                          presentation:image->presentationTimeUs];
-    if (!echantillon) return DR_NEED_IDR;
+    if (!echantillon) return ACCIO_IMAGE_CLE_DEMANDEE;
     [_couche enqueueSampleBuffer:echantillon];
     CFRelease(echantillon);
     if (complete) {
         _couche.hidden = NO;
         [_delegue premiereImage];
     }
-    return DR_OK;
+    return ACCIO_IMAGE_ACCEPTEE;
 }
 
 @end

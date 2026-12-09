@@ -230,13 +230,13 @@ static BOOL AccioDeplacementNet(CGPoint a, CGPoint b) {
 - (void)onDragStart:(NSTimer *)minuteur {
     if (touchMoved || isDragging) return;
     isDragging = true;
-        AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+        AccioSendMouseButtonEvent(ACCIO_BOUTON_ENFONCE, ACCIO_SOURIS_GAUCHE);
         [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyDragStarted object:nil];
 }
 
 - (void)finirGlisser {
     isDragging = false;
-    AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+    AccioSendMouseButtonEvent(ACCIO_BOUTON_RELACHE, ACCIO_SOURIS_GAUCHE);
     [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyDragEnded object:nil];
 }
 
@@ -246,20 +246,20 @@ static BOOL AccioDeplacementNet(CGPoint a, CGPoint b) {
     if (peakTouchCount == 2) {
         dispatch_async(file, ^{
             AccioTrace(AccioDebug, @"Clic droit");
-            AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_RIGHT);
+            AccioSendMouseButtonEvent(ACCIO_BOUTON_ENFONCE, ACCIO_SOURIS_DROIT);
             usleep(100 * 1000);
-            AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
+            AccioSendMouseButtonEvent(ACCIO_BOUTON_RELACHE, ACCIO_SOURIS_DROIT);
         });
     } else if (peakTouchCount == 1) {
         dispatch_async(file, ^{
             // Un glisser commencé entre-temps : seulement relâcher.
             if (!self->isDragging) {
                 AccioTrace(AccioDebug, @"Clic gauche");
-                AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
+                AccioSendMouseButtonEvent(ACCIO_BOUTON_ENFONCE, ACCIO_SOURIS_GAUCHE);
                 usleep(100 * 1000);
             }
             self->isDragging = false;
-            AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+            AccioSendMouseButtonEvent(ACCIO_BOUTON_RELACHE, ACCIO_SOURIS_GAUCHE);
         });
     }
 }
@@ -351,7 +351,7 @@ static BOOL AccioDeplacementNet(CGPoint a, CGPoint b) {
             dragTimer = nil;
             if (isDragging) {
                 isDragging = false;
-                AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+                AccioSendMouseButtonEvent(ACCIO_BOUTON_RELACHE, ACCIO_SOURIS_GAUCHE);
                 [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyDragEnded object:nil];
             }
         }

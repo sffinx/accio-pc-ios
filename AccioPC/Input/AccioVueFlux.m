@@ -39,9 +39,9 @@ static const useconds_t AccioDureeTouche = 50 * 1000;
 @end
 
 static void AccioTaper(short code) {
-    AccioSendKeyboardEvent(code, KEY_ACTION_DOWN, 0);
+    AccioSendKeyboardEvent(code, ACCIO_TOUCHE_ENFONCEE, 0);
     usleep(AccioDureeTouche);
-    AccioSendKeyboardEvent(code, KEY_ACTION_UP, 0);
+    AccioSendKeyboardEvent(code, ACCIO_TOUCHE_RELACHEE, 0);
 }
 
 // Une touche traduite d'un caractère : modificateur tenu autour, codes non normalisés
@@ -49,13 +49,13 @@ static void AccioTaper(short code) {
 static void AccioTaperTouche(AccioTouche touche) {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         if (touche.modificateur != 0) {
-            AccioSendKeyboardEvent(touche.toucheModificateur, KEY_ACTION_DOWN, touche.modificateur);
+            AccioSendKeyboardEvent(touche.toucheModificateur, ACCIO_TOUCHE_ENFONCEE, touche.modificateur);
         }
-        AccioSendKeyboardEvent2(touche.touche, KEY_ACTION_DOWN, touche.modificateur, SS_KBE_FLAG_NON_NORMALIZED);
+        AccioSendKeyboardEvent2(touche.touche, ACCIO_TOUCHE_ENFONCEE, touche.modificateur, ACCIO_TOUCHE_BRUTE);
         usleep(AccioDureeTouche);
-        AccioSendKeyboardEvent2(touche.touche, KEY_ACTION_UP, touche.modificateur, SS_KBE_FLAG_NON_NORMALIZED);
+        AccioSendKeyboardEvent2(touche.touche, ACCIO_TOUCHE_RELACHEE, touche.modificateur, ACCIO_TOUCHE_BRUTE);
         if (touche.modificateur != 0) {
-            AccioSendKeyboardEvent(touche.toucheModificateur, KEY_ACTION_UP, touche.modificateur);
+            AccioSendKeyboardEvent(touche.toucheModificateur, ACCIO_TOUCHE_RELACHEE, touche.modificateur);
         }
     });
 }
@@ -254,21 +254,21 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
 
 // NO si le PC ne connaît pas le stylet : le toucher passe alors comme un doigt.
 - (BOOL)envoyerStylet:(UITouch *)stylet {
-    if (!(AccioGetHostFeatureFlags() & LI_FF_PEN_TOUCH_EVENTS)) return NO;
+    if (!(AccioGetHostFeatureFlags() & ACCIO_FONCTION_STYLET)) return NO;
     uint8_t type;
     switch (stylet.phase) {
-        case UITouchPhaseBegan: type = LI_TOUCH_EVENT_DOWN; break;
-        case UITouchPhaseMoved: type = LI_TOUCH_EVENT_MOVE; break;
-        case UITouchPhaseEnded: type = LI_TOUCH_EVENT_UP; break;
-        case UITouchPhaseCancelled: type = LI_TOUCH_EVENT_CANCEL; break;
+        case UITouchPhaseBegan: type = ACCIO_TOUCHER_POSE; break;
+        case UITouchPhaseMoved: type = ACCIO_TOUCHER_DEPLACE; break;
+        case UITouchPhaseEnded: type = ACCIO_TOUCHER_LEVE; break;
+        case UITouchPhaseCancelled: type = ACCIO_TOUCHER_ANNULE; break;
         default: return YES;
     }
     CGPoint point = [self pointDansImage:[stylet locationInView:self]];
     CGSize image = [self tailleImage];
     float pression = (stylet.force / stylet.maximumPossibleForce) / sin(stylet.altitudeAngle);
-    return AccioSendPenEvent(type, LI_TOOL_TYPE_PEN, 0, point.x / image.width, point.y / image.height, pression, 0.0f, 0.0f,
+    return AccioSendPenEvent(type, ACCIO_OUTIL_STYLET, 0, point.x / image.width, point.y / image.height, pression, 0.0f, 0.0f,
                              AccioRotationStylet([stylet azimuthAngleInView:self]),
-                             AccioInclinaisonStylet(stylet.altitudeAngle)) != LI_ERR_UNSUPPORTED;
+                             AccioInclinaisonStylet(stylet.altitudeAngle)) != ACCIO_NON_PRIS_EN_CHARGE;
 }
 
 // YES si l'un des touchers était un stylet pris en charge par le PC.
@@ -282,15 +282,15 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
 - (void)styletSurvol:(UIHoverGestureRecognizer *)survol {
     uint8_t type;
     if (survol.state == UIGestureRecognizerStateBegan || survol.state == UIGestureRecognizerStateChanged) {
-        type = LI_TOUCH_EVENT_HOVER;
+        type = ACCIO_TOUCHER_SURVOL;
     } else if (survol.state == UIGestureRecognizerStateEnded) {
-        type = LI_TOUCH_EVENT_HOVER_LEAVE;
+        type = ACCIO_TOUCHER_SURVOL_FINI;
     } else {
         return;
     }
     CGPoint point = [self pointDansImage:[survol locationInView:self]];
     CGSize image = [self tailleImage];
-    AccioSendPenEvent(type, LI_TOOL_TYPE_PEN, 0, point.x / image.width, point.y / image.height, survol.zOffset, 0.0f, 0.0f,
+    AccioSendPenEvent(type, ACCIO_OUTIL_STYLET, 0, point.x / image.width, point.y / image.height, survol.zOffset, 0.0f, 0.0f,
                       AccioRotationStylet([survol azimuthAngleInView:self]), AccioInclinaisonStylet(survol.altitudeAngle));
 }
 
@@ -305,11 +305,11 @@ static BOOL AccioSourisGameController(void) {
     if (touches.anyObject.type != UITouchTypeIndirectPointer) return NO;
     if (AccioSourisGameController()) return YES;
     // Au relâchement, iOS compte encore le bouton relâché dans le masque.
-    UIEventButtonMask masque = action == BUTTON_ACTION_RELEASE ? _boutonsSouris & ~evenement.buttonMask : evenement.buttonMask;
+    UIEventButtonMask masque = action == ACCIO_BOUTON_RELACHE ? _boutonsSouris & ~evenement.buttonMask : evenement.buttonMask;
     UIEventButtonMask changes = _boutonsSouris ^ masque;
     // Numéro iOS de chaque bouton du PC : iOS numérote le droit 2 et le milieu 3, le PC l'inverse.
     static const NSInteger AccioNumeroIOS[] = {0, 1, 3, 2, 4, 5};
-    for (int bouton = BUTTON_LEFT; bouton <= BUTTON_X2; bouton++) {
+    for (int bouton = ACCIO_SOURIS_GAUCHE; bouton <= ACCIO_SOURIS_X2; bouton++) {
         if (changes & UIEventButtonMaskForButtonNumber(AccioNumeroIOS[bouton])) {
             AccioSendMouseButtonEvent(action, bouton);
         }
@@ -378,7 +378,7 @@ static BOOL AccioSourisGameController(void) {
 #pragma mark - Touchers
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if ([self boutonsSouris:BUTTON_ACTION_PRESS touches:touches evenement:event]) return;
+    if ([self boutonsSouris:ACCIO_BOUTON_ENFONCE touches:touches evenement:event]) return;
     AccioTrace(AccioDebug, @"Doigt posé");
     [self relancerInteraction];
     if ([self envoyerStylets:touches]) return;
@@ -409,7 +409,7 @@ static BOOL AccioSourisGameController(void) {
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if ([self boutonsSouris:BUTTON_ACTION_RELEASE touches:touches evenement:event]) return;
+    if ([self boutonsSouris:ACCIO_BOUTON_RELACHE touches:touches evenement:event]) return;
     AccioTrace(AccioDebug, @"Doigt levé");
     _encoreTouche = YES;
     if ([self envoyerStylets:touches]) return;
@@ -418,7 +418,7 @@ static BOOL AccioSourisGameController(void) {
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [_doigts touchesCancelled:touches withEvent:event];
-    [self boutonsSouris:BUTTON_ACTION_RELEASE touches:touches evenement:event];
+    [self boutonsSouris:ACCIO_BOUTON_RELACHE touches:touches evenement:event];
     for (UITouch *toucher in touches) {
         if (toucher.type == UITouchTypePencil) {
             [self envoyerStylet:toucher];
@@ -558,10 +558,10 @@ static BOOL AccioSourisGameController(void) {
     } else if (!touche.bascule) {
         AccioTaper(code);
     } else if (touche.enfoncee) {
-        AccioSendKeyboardEvent(code, KEY_ACTION_DOWN, 0);
+        AccioSendKeyboardEvent(code, ACCIO_TOUCHE_ENFONCEE, 0);
         [_touchesTenues addObject:@(code)];
     } else {
-        AccioSendKeyboardEvent(code, KEY_ACTION_UP, 0);
+        AccioSendKeyboardEvent(code, ACCIO_TOUCHE_RELACHEE, 0);
         [_touchesTenues removeObject:@(code)];
     }
 }
@@ -574,7 +574,7 @@ static BOOL AccioSourisGameController(void) {
 // Clavier fermé : les touches tenues de la barre sont relâchées.
 - (void)textFieldDidEndEditing:(UITextField *)champ {
     for (NSNumber *code in _touchesTenues) {
-        AccioSendKeyboardEvent(code.shortValue, KEY_ACTION_UP, 0);
+        AccioSendKeyboardEvent(code.shortValue, ACCIO_TOUCHE_RELACHEE, 0);
     }
     [_touchesTenues removeAllObjects];
 }
@@ -626,19 +626,19 @@ static BOOL AccioSourisGameController(void) {
 
 static int AccioBoutonX1(enum X1MouseButton bouton) {
     switch (bouton) {
-        case X1MouseButtonLeft: return BUTTON_LEFT;
-        case X1MouseButtonRight: return BUTTON_RIGHT;
-        case X1MouseButtonMiddle: return BUTTON_MIDDLE;
+        case X1MouseButtonLeft: return ACCIO_SOURIS_GAUCHE;
+        case X1MouseButtonRight: return ACCIO_SOURIS_DROIT;
+        case X1MouseButtonMiddle: return ACCIO_SOURIS_MILIEU;
         default: return -1;
     }
 }
 
 - (void)mouseDownWithIdentifier:(NSUUID *)identifier button:(enum X1MouseButton)button {
-    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, AccioBoutonX1(button));
+    AccioSendMouseButtonEvent(ACCIO_BOUTON_ENFONCE, AccioBoutonX1(button));
 }
 
 - (void)mouseUpWithIdentifier:(NSUUID *)identifier button:(enum X1MouseButton)button {
-    AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, AccioBoutonX1(button));
+    AccioSendMouseButtonEvent(ACCIO_BOUTON_RELACHE, AccioBoutonX1(button));
 }
 
 - (void)wheelDidScrollWithIdentifier:(NSUUID *)identifier deltaZ:(int8_t)deltaZ {

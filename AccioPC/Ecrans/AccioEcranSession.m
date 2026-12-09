@@ -2354,7 +2354,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     // L'écran peut de nouveau se mettre en veille.
     UIApplication.sharedApplication.idleTimerDisabled = NO;
     BOOL justBack = self->_bureauForegroundAt != nil && -[self->_bureauForegroundAt timeIntervalSinceNow] < 20;
-    if (errorCode != ML_ERROR_GRACEFUL_TERMINATION && (self->_bureauInBackground || justBack)) {
+    if (errorCode != ACCIO_FIN_NORMALE && (self->_bureauInBackground || justBack)) {
         AccioTrace(AccioInfo, @"Accio PC: connection lost while away, reconnecting");
         [AccioAccueil bureauRequestResume];
         [self returnToMainFrame];
@@ -3581,10 +3581,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
     // 2. Editing on the PC: four keys that go together, as icons
     NSArray<UIMenuElement *> *edit = @[
-        [self bureauShortcut:@"Copier" symbol:@"doc.on.doc" key:'C' modifiers:MODIFIER_CTRL],
-        [self bureauShortcut:@"Coller" symbol:@"doc.on.clipboard" key:'V' modifiers:MODIFIER_CTRL],
-        [self bureauShortcut:@"Couper" symbol:@"scissors" key:'X' modifiers:MODIFIER_CTRL],
-        [self bureauShortcut:@"Annuler" symbol:@"arrow.uturn.backward" key:'Z' modifiers:MODIFIER_CTRL],
+        [self bureauShortcut:@"Copier" symbol:@"doc.on.doc" key:'C' modifiers:ACCIO_MOD_CTRL],
+        [self bureauShortcut:@"Coller" symbol:@"doc.on.clipboard" key:'V' modifiers:ACCIO_MOD_CTRL],
+        [self bureauShortcut:@"Couper" symbol:@"scissors" key:'X' modifiers:ACCIO_MOD_CTRL],
+        [self bureauShortcut:@"Annuler" symbol:@"arrow.uturn.backward" key:'Z' modifiers:ACCIO_MOD_CTRL],
     ];
     UIMenu *editing = nil;
     if (@available(iOS 17.0, *)) {
@@ -3625,18 +3625,18 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // Windows shortcuts, one level down, grouped by what they act on: the windows, the text, the system
 - (UIMenu *)bureauShortcutsMenu {
     UIMenu *windows = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [self bureauShortcut:@"Changer de fenêtre (Alt+Tab)" symbol:@"rectangle.on.rectangle" key:BUREAU_VK_TAB modifiers:MODIFIER_ALT],
-        [self bureauShortcut:@"Afficher le bureau" symbol:@"menubar.dock.rectangle" key:'D' modifiers:MODIFIER_META],
-        [self bureauShortcut:@"Fermer la fenêtre (Alt+F4)" symbol:@"xmark.square" key:0x73 modifiers:MODIFIER_ALT],
+        [self bureauShortcut:@"Changer de fenêtre (Alt+Tab)" symbol:@"rectangle.on.rectangle" key:BUREAU_VK_TAB modifiers:ACCIO_MOD_ALT],
+        [self bureauShortcut:@"Afficher le bureau" symbol:@"menubar.dock.rectangle" key:'D' modifiers:ACCIO_MOD_WIN],
+        [self bureauShortcut:@"Fermer la fenêtre (Alt+F4)" symbol:@"xmark.square" key:0x73 modifiers:ACCIO_MOD_ALT],
     ]];
     UIMenu *text = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [self bureauShortcut:@"Tout sélectionner" symbol:[self bureauSymbolName:@[@"selection.pin.in.out", @"checklist"]] key:'A' modifiers:MODIFIER_CTRL],
-        [self bureauShortcut:@"Rechercher" symbol:@"magnifyingglass" key:'F' modifiers:MODIFIER_CTRL],
+        [self bureauShortcut:@"Tout sélectionner" symbol:[self bureauSymbolName:@[@"selection.pin.in.out", @"checklist"]] key:'A' modifiers:ACCIO_MOD_CTRL],
+        [self bureauShortcut:@"Rechercher" symbol:@"magnifyingglass" key:'F' modifiers:ACCIO_MOD_CTRL],
     ]];
     UIMenu *system = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
         [self bureauShortcut:@"Menu Démarrer" symbol:@"square.grid.2x2" key:BUREAU_VK_LWIN modifiers:0],
-        [self bureauShortcut:@"Capture d'écran" symbol:@"camera.viewfinder" key:'S' modifiers:(MODIFIER_META | MODIFIER_SHIFT)],
-        [self bureauShortcut:@"Gestionnaire des tâches" symbol:@"cpu" key:BUREAU_VK_ESCAPE modifiers:(MODIFIER_CTRL | MODIFIER_SHIFT)],
+        [self bureauShortcut:@"Capture d'écran" symbol:@"camera.viewfinder" key:'S' modifiers:(ACCIO_MOD_WIN | ACCIO_MOD_MAJ)],
+        [self bureauShortcut:@"Gestionnaire des tâches" symbol:@"cpu" key:BUREAU_VK_ESCAPE modifiers:(ACCIO_MOD_CTRL | ACCIO_MOD_MAJ)],
     ]];
     return [UIMenu menuWithTitle:@"Raccourcis Windows" image:[UIImage systemImageNamed:@"command"] identifier:nil options:0
                         children:@[windows, text, system]];
@@ -4112,7 +4112,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                                    @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))});
         if (sent) {
             usleep(50 * 1000);
-            [self bureauKeyPressSync:BUREAU_VK_V modifiers:MODIFIER_CTRL];
+            [self bureauKeyPressSync:BUREAU_VK_V modifiers:ACCIO_MOD_CTRL];
             dispatch_async(dispatch_get_main_queue(), ^{
                 pending = NO;
                 // Said like the copy the other way: a message at the top that stays long enough to read
@@ -4155,7 +4155,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             // selected (before, its old content was taken as if it were the selection)
             long long before = BureauFetchPCClipboardSequence(targets, self.streamConfig.certificat, &via);
             targets = BureauHelperTargetsVia(targets, via);
-            [self bureauKeyPressSync:BUREAU_VK_C modifiers:MODIFIER_CTRL];
+            [self bureauKeyPressSync:BUREAU_VK_C modifiers:ACCIO_MOD_CTRL];
             if (before < 0) {
                 usleep(300 * 1000); // helper without the change counter
             } else {
@@ -4633,7 +4633,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     dispatch_async(BureauInputQueue(), ^{
         for (NSUInteger i = 0; i < lines.count; i++) {
             if (i > 0) {
-                [self bureauKeyPressSync:BUREAU_VK_RETURN modifiers:MODIFIER_SHIFT];
+                [self bureauKeyPressSync:BUREAU_VK_RETURN modifiers:ACCIO_MOD_MAJ];
             }
             NSString *line = lines[i];
             NSMutableString *chunk = [NSMutableString string];
@@ -4671,28 +4671,28 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // Presses the modifiers, then the key, then releases everything (background thread only)
 - (void)bureauKeyPressSync:(short)vk modifiers:(char)modifiers {
     short modifierKeys[4] = { BUREAU_VK_LCONTROL, BUREAU_VK_LSHIFT, BUREAU_VK_LMENU, BUREAU_VK_LWIN };
-    char modifierFlags[4] = { MODIFIER_CTRL, MODIFIER_SHIFT, MODIFIER_ALT, MODIFIER_META };
+    char modifierFlags[4] = { ACCIO_MOD_CTRL, ACCIO_MOD_MAJ, ACCIO_MOD_ALT, ACCIO_MOD_WIN };
     char held = 0;
     for (int i = 0; i < 4; i++) {
         if (modifiers & modifierFlags[i]) {
             held |= modifierFlags[i];
-            AccioSendKeyboardEvent(0x8000 | modifierKeys[i], KEY_ACTION_DOWN, held);
+            AccioSendKeyboardEvent(0x8000 | modifierKeys[i], ACCIO_TOUCHE_ENFONCEE, held);
         }
     }
     // Let Windows register the modifiers before the key (Ctrl+C was sometimes taken as C)
     if (modifiers != 0) {
         usleep(40 * 1000);
     }
-    AccioSendKeyboardEvent(0x8000 | vk, KEY_ACTION_DOWN, modifiers);
+    AccioSendKeyboardEvent(0x8000 | vk, ACCIO_TOUCHE_ENFONCEE, modifiers);
     usleep(30 * 1000);
-    AccioSendKeyboardEvent(0x8000 | vk, KEY_ACTION_UP, modifiers);
+    AccioSendKeyboardEvent(0x8000 | vk, ACCIO_TOUCHE_RELACHEE, modifiers);
     if (modifiers != 0) {
         usleep(40 * 1000);
     }
     for (int i = 3; i >= 0; i--) {
         if (modifiers & modifierFlags[i]) {
             held &= ~modifierFlags[i];
-            AccioSendKeyboardEvent(0x8000 | modifierKeys[i], KEY_ACTION_UP, held);
+            AccioSendKeyboardEvent(0x8000 | modifierKeys[i], ACCIO_TOUCHE_RELACHEE, held);
         }
     }
 }

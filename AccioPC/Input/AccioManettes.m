@@ -16,7 +16,7 @@ typedef NS_OPTIONS(uint8_t, AccioImitation) {
 
 static const uint8_t AccioPlacesManettes = 4;
 static const double AccioDiviseurSouris = 1.25;
-static const int AccioComboSortie = PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG;
+static const int AccioComboSortie = ACCIO_MANETTE_MENU | ACCIO_MANETTE_VUE | ACCIO_MANETTE_LB | ACCIO_MANETTE_RB;
 
 // Ce que le PC sait d'une manette.
 @interface AccioManette : NSObject {
@@ -42,41 +42,41 @@ static const int AccioComboSortie = PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG;
 
 // Partenaire de Start pour imiter le bouton Special.
 static int AccioPartenaireSpecial(AccioManette *m) {
-    return (m->_imitables & AccioImiteSelect) ? RB_FLAG : BACK_FLAG;
+    return (m->_imitables & AccioImiteSelect) ? ACCIO_MANETTE_RB : ACCIO_MANETTE_VUE;
 }
 
 static void AccioAppuyer(AccioManette *m, int boutons) {
     m->_boutons |= boutons;
-    if (!(m->_boutons & PLAY_FLAG)) return;
+    if (!(m->_boutons & ACCIO_MANETTE_MENU)) return;
     int partenaire;
     int imite;
     AccioImitation imitation;
-    if (m->_boutons & LB_FLAG) {
+    if (m->_boutons & ACCIO_MANETTE_LB) {
         if (!(m->_imitables & AccioImiteSelect)) return;
-        partenaire = LB_FLAG;
-        imite = BACK_FLAG;
+        partenaire = ACCIO_MANETTE_LB;
+        imite = ACCIO_MANETTE_VUE;
         imitation = AccioImiteSelect;
     } else {
         if (!(m->_imitables & AccioImiteSpecial)) return;
         partenaire = AccioPartenaireSpecial(m);
         if (!(m->_boutons & partenaire)) return;
-        imite = SPECIAL_FLAG;
+        imite = ACCIO_MANETTE_GUIDE;
         imitation = AccioImiteSpecial;
     }
     // Les boutons de la combinaison qui viennent d'être appuyés ne partent pas au PC.
     m->_boutons |= imite;
-    m->_boutons &= ~(boutons & (PLAY_FLAG | partenaire));
+    m->_boutons &= ~(boutons & (ACCIO_MANETTE_MENU | partenaire));
     m->_imitees |= imitation;
 }
 
 static void AccioRelacher(AccioManette *m, int boutons) {
     m->_boutons &= ~boutons;
-    if ((m->_imitees & AccioImiteSelect) && (boutons & (LB_FLAG | PLAY_FLAG))) {
-        m->_boutons &= ~BACK_FLAG;
+    if ((m->_imitees & AccioImiteSelect) && (boutons & (ACCIO_MANETTE_LB | ACCIO_MANETTE_MENU))) {
+        m->_boutons &= ~ACCIO_MANETTE_VUE;
         m->_imitees &= ~AccioImiteSelect;
     }
-    if ((m->_imitees & AccioImiteSpecial) && (boutons & (AccioPartenaireSpecial(m) | PLAY_FLAG))) {
-        m->_boutons &= ~SPECIAL_FLAG;
+    if ((m->_imitees & AccioImiteSpecial) && (boutons & (AccioPartenaireSpecial(m) | ACCIO_MANETTE_MENU))) {
+        m->_boutons &= ~ACCIO_MANETTE_GUIDE;
         m->_imitees &= ~AccioImiteSpecial;
     }
 }
@@ -95,9 +95,9 @@ static NSDictionary<NSString *, NSNumber *> *AccioBoutonsPhysiques(void) {
     static NSDictionary *boutons;
     static dispatch_once_t une;
     dispatch_once(&une, ^{
-        boutons = @{GCInputXboxPaddleOne: @(PADDLE1_FLAG), GCInputXboxPaddleTwo: @(PADDLE2_FLAG),
-                    GCInputXboxPaddleThree: @(PADDLE3_FLAG), GCInputXboxPaddleFour: @(PADDLE4_FLAG),
-                    GCInputButtonShare: @(MISC_FLAG), GCInputDualShockTouchpadButton: @(TOUCHPAD_FLAG)};
+        boutons = @{GCInputXboxPaddleOne: @(ACCIO_MANETTE_PALETTE_1), GCInputXboxPaddleTwo: @(ACCIO_MANETTE_PALETTE_2),
+                    GCInputXboxPaddleThree: @(ACCIO_MANETTE_PALETTE_3), GCInputXboxPaddleFour: @(ACCIO_MANETTE_PALETTE_4),
+                    GCInputButtonShare: @(ACCIO_MANETTE_PARTAGE), GCInputDualShockTouchpadButton: @(ACCIO_MANETTE_PAVE)};
     });
     return boutons;
 }
@@ -112,11 +112,11 @@ static void AccioPaveManette(AccioManette *m, GCControllerDirectionPad *pave, ui
     BOOL touchait = avant[0] != 0 || avant[1] != 0;
     int type = -1;
     if (touchait && !touche) {
-        type = LI_TOUCH_EVENT_UP;
+        type = ACCIO_TOUCHER_LEVE;
     } else if (touche && !touchait) {
-        type = LI_TOUCH_EVENT_DOWN;
+        type = ACCIO_TOUCHER_POSE;
     } else if (touche && (avant[0] != x || avant[1] != y)) {
-        type = LI_TOUCH_EVENT_MOVE;
+        type = ACCIO_TOUCHER_DEPLACE;
     }
     if (type >= 0) {
         AccioSendControllerTouchEvent(m->_numero, (uint8_t)type, doigt, (x + 1) / 2, (1 - y) / 2, 1.0f);
@@ -127,16 +127,16 @@ static void AccioPaveManette(AccioManette *m, GCControllerDirectionPad *pave, ui
 
 static uint8_t AccioEtatBatterie(GCDeviceBatteryState etat) {
     switch (etat) {
-        case GCDeviceBatteryStateFull: return LI_BATTERY_STATE_FULL;
-        case GCDeviceBatteryStateCharging: return LI_BATTERY_STATE_CHARGING;
-        case GCDeviceBatteryStateDischarging: return LI_BATTERY_STATE_DISCHARGING;
-        default: return LI_BATTERY_STATE_UNKNOWN;
+        case GCDeviceBatteryStateFull: return ACCIO_BATTERIE_PLEINE;
+        case GCDeviceBatteryStateCharging: return ACCIO_BATTERIE_CHARGE;
+        case GCDeviceBatteryStateDischarging: return ACCIO_BATTERIE_DECHARGE;
+        default: return ACCIO_BATTERIE_INCONNUE;
     }
 }
 
 static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
     return ^(GCControllerButtonInput *entree, float valeur, BOOL appuye) {
-        AccioSendMouseButtonEvent(appuye ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, bouton);
+        AccioSendMouseButtonEvent(appuye ? ACCIO_BOUTON_ENFONCE : ACCIO_BOUTON_RELACHE, bouton);
     };
 }
 
@@ -311,38 +311,38 @@ static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
     GCExtendedGamepad *profil = appareil.extendedGamepad;
     GCPhysicalInputProfile *physique = appareil.physicalInputProfile;
 
-    uint32_t boutons = PLAY_FLAG;
-    if (profil.dpad) boutons |= UP_FLAG | DOWN_FLAG | LEFT_FLAG | RIGHT_FLAG;
-    if (profil.leftShoulder) boutons |= LB_FLAG;
-    if (profil.rightShoulder) boutons |= RB_FLAG;
-    if (profil.buttonOptions) boutons |= BACK_FLAG;
-    if (profil.buttonHome) boutons |= SPECIAL_FLAG;
-    if (profil.buttonA) boutons |= A_FLAG;
-    if (profil.buttonB) boutons |= B_FLAG;
-    if (profil.buttonX) boutons |= X_FLAG;
-    if (profil.buttonY) boutons |= Y_FLAG;
-    if (profil.leftThumbstickButton) boutons |= LS_CLK_FLAG;
-    if (profil.rightThumbstickButton) boutons |= RS_CLK_FLAG;
+    uint32_t boutons = ACCIO_MANETTE_MENU;
+    if (profil.dpad) boutons |= ACCIO_MANETTE_HAUT | ACCIO_MANETTE_BAS | ACCIO_MANETTE_GAUCHE | ACCIO_MANETTE_DROITE;
+    if (profil.leftShoulder) boutons |= ACCIO_MANETTE_LB;
+    if (profil.rightShoulder) boutons |= ACCIO_MANETTE_RB;
+    if (profil.buttonOptions) boutons |= ACCIO_MANETTE_VUE;
+    if (profil.buttonHome) boutons |= ACCIO_MANETTE_GUIDE;
+    if (profil.buttonA) boutons |= ACCIO_MANETTE_A;
+    if (profil.buttonB) boutons |= ACCIO_MANETTE_B;
+    if (profil.buttonX) boutons |= ACCIO_MANETTE_X;
+    if (profil.buttonY) boutons |= ACCIO_MANETTE_Y;
+    if (profil.leftThumbstickButton) boutons |= ACCIO_MANETTE_L3;
+    if (profil.rightThumbstickButton) boutons |= ACCIO_MANETTE_R3;
     NSDictionary<NSString *, NSNumber *> *extras = AccioBoutonsPhysiques();
     for (NSString *nom in extras) {
         if (physique.buttons[nom] != nil) boutons |= extras[nom].unsignedIntValue;
     }
 
     uint16_t capacites = 0;
-    if (physique.dpads[GCInputDualShockTouchpadOne] != nil) capacites |= LI_CCAP_TOUCHPAD;
+    if (physique.dpads[GCInputDualShockTouchpadOne] != nil) capacites |= ACCIO_CAPACITE_PAVE;
     NSSet<GCHapticsLocality> *zones = appareil.haptics.supportedLocalities;
-    if ([zones containsObject:GCHapticsLocalityHandles]) capacites |= LI_CCAP_RUMBLE;
-    if ([zones containsObject:GCHapticsLocalityTriggers]) capacites |= LI_CCAP_TRIGGER_RUMBLE;
-    if (appareil.motion.hasGravityAndUserAcceleration) capacites |= LI_CCAP_ACCEL;
-    if (appareil.motion.hasRotationRate) capacites |= LI_CCAP_GYRO;
-    if (appareil.light != nil) capacites |= LI_CCAP_RGB_LED;
-    if (appareil.battery != nil) capacites |= LI_CCAP_BATTERY_STATE;
+    if ([zones containsObject:GCHapticsLocalityHandles]) capacites |= ACCIO_CAPACITE_VIBRATION;
+    if ([zones containsObject:GCHapticsLocalityTriggers]) capacites |= ACCIO_CAPACITE_GACHETTES;
+    if (appareil.motion.hasGravityAndUserAcceleration) capacites |= ACCIO_CAPACITE_ACCELEROMETRE;
+    if (appareil.motion.hasRotationRate) capacites |= ACCIO_CAPACITE_GYROSCOPE;
+    if (appareil.light != nil) capacites |= ACCIO_CAPACITE_LUMIERE;
+    if (appareil.battery != nil) capacites |= ACCIO_CAPACITE_BATTERIE;
 
-    uint8_t type = LI_CTYPE_UNKNOWN;
+    uint8_t type = ACCIO_GENRE_INCONNU;
     if ([profil isKindOfClass:GCXboxGamepad.class]) {
-        type = LI_CTYPE_XBOX;
+        type = ACCIO_GENRE_XBOX;
     } else if ([profil isKindOfClass:GCDualShockGamepad.class] || [profil isKindOfClass:GCDualSenseGamepad.class]) {
-        type = LI_CTYPE_PS;
+        type = ACCIO_GENRE_PLAYSTATION;
     }
 
     if (AccioSendControllerArrivalEvent(m->_numero, [self masqueActif], type, boutons, capacites) != 0) {
@@ -400,24 +400,24 @@ static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
     GCPhysicalInputProfile *physique = profil.controller.physicalInputProfile;
     @synchronized (m) {
         BOOL inverse = _inverserABXY;
-        AccioBouton(m, A_FLAG, inverse ? profil.buttonB : profil.buttonA);
-        AccioBouton(m, B_FLAG, inverse ? profil.buttonA : profil.buttonB);
-        AccioBouton(m, X_FLAG, inverse ? profil.buttonY : profil.buttonX);
-        AccioBouton(m, Y_FLAG, inverse ? profil.buttonX : profil.buttonY);
-        AccioBouton(m, UP_FLAG, profil.dpad.up);
-        AccioBouton(m, DOWN_FLAG, profil.dpad.down);
-        AccioBouton(m, LEFT_FLAG, profil.dpad.left);
-        AccioBouton(m, RIGHT_FLAG, profil.dpad.right);
-        AccioBouton(m, LB_FLAG, profil.leftShoulder);
-        AccioBouton(m, RB_FLAG, profil.rightShoulder);
-        AccioBouton(m, LS_CLK_FLAG, profil.leftThumbstickButton);
-        AccioBouton(m, RS_CLK_FLAG, profil.rightThumbstickButton);
+        AccioBouton(m, ACCIO_MANETTE_A, inverse ? profil.buttonB : profil.buttonA);
+        AccioBouton(m, ACCIO_MANETTE_B, inverse ? profil.buttonA : profil.buttonB);
+        AccioBouton(m, ACCIO_MANETTE_X, inverse ? profil.buttonY : profil.buttonX);
+        AccioBouton(m, ACCIO_MANETTE_Y, inverse ? profil.buttonX : profil.buttonY);
+        AccioBouton(m, ACCIO_MANETTE_HAUT, profil.dpad.up);
+        AccioBouton(m, ACCIO_MANETTE_BAS, profil.dpad.down);
+        AccioBouton(m, ACCIO_MANETTE_GAUCHE, profil.dpad.left);
+        AccioBouton(m, ACCIO_MANETTE_DROITE, profil.dpad.right);
+        AccioBouton(m, ACCIO_MANETTE_LB, profil.leftShoulder);
+        AccioBouton(m, ACCIO_MANETTE_RB, profil.rightShoulder);
+        AccioBouton(m, ACCIO_MANETTE_L3, profil.leftThumbstickButton);
+        AccioBouton(m, ACCIO_MANETTE_R3, profil.rightThumbstickButton);
         // Sans bouton Options, Start passe par le gestionnaire de pause.
         if (profil.buttonOptions != nil) {
-            AccioBouton(m, BACK_FLAG, profil.buttonOptions);
-            AccioBouton(m, PLAY_FLAG, profil.buttonMenu);
+            AccioBouton(m, ACCIO_MANETTE_VUE, profil.buttonOptions);
+            AccioBouton(m, ACCIO_MANETTE_MENU, profil.buttonMenu);
         }
-        AccioBouton(m, SPECIAL_FLAG, profil.buttonHome);
+        AccioBouton(m, ACCIO_MANETTE_GUIDE, profil.buttonHome);
         for (NSString *nom in @[GCInputXboxPaddleOne, GCInputXboxPaddleTwo, GCInputXboxPaddleThree,
                                 GCInputXboxPaddleFour, GCInputButtonShare, GCInputDualShockTouchpadButton]) {
             AccioBouton(m, AccioBoutonsPhysiques()[nom].intValue, physique.buttons[nom]);
@@ -442,12 +442,12 @@ static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
     if (m == nil) return;
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         @synchronized (m) {
-            AccioAppuyer(m, PLAY_FLAG);
+            AccioAppuyer(m, ACCIO_MANETTE_MENU);
         }
         [self envoyer:m];
         usleep(100 * 1000);
         @synchronized (m) {
-            AccioRelacher(m, PLAY_FLAG);
+            AccioRelacher(m, ACCIO_MANETTE_MENU);
         }
         [self envoyer:m];
     });
@@ -505,12 +505,12 @@ static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
     entree.mouseMovedHandler = ^(GCMouseInput *source, float dx, float dy) {
         [faible deplacerSouris:dx y:-dy];
     };
-    entree.leftButton.pressedChangedHandler = AccioBoutonSouris(BUTTON_LEFT);
-    entree.middleButton.pressedChangedHandler = AccioBoutonSouris(BUTTON_MIDDLE);
-    entree.rightButton.pressedChangedHandler = AccioBoutonSouris(BUTTON_RIGHT);
+    entree.leftButton.pressedChangedHandler = AccioBoutonSouris(ACCIO_SOURIS_GAUCHE);
+    entree.middleButton.pressedChangedHandler = AccioBoutonSouris(ACCIO_SOURIS_MILIEU);
+    entree.rightButton.pressedChangedHandler = AccioBoutonSouris(ACCIO_SOURIS_DROIT);
     NSArray<GCControllerButtonInput *> *autres = entree.auxiliaryButtons;
-    if (autres.count >= 1) autres[0].pressedChangedHandler = AccioBoutonSouris(BUTTON_X1);
-    if (autres.count >= 2) autres[1].pressedChangedHandler = AccioBoutonSouris(BUTTON_X2);
+    if (autres.count >= 1) autres[0].pressedChangedHandler = AccioBoutonSouris(ACCIO_SOURIS_X1);
+    if (autres.count >= 2) autres[1].pressedChangedHandler = AccioBoutonSouris(ACCIO_SOURIS_X2);
 }
 
 - (void)oublierSouris:(GCMouse *)souris {
