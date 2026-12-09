@@ -19,20 +19,21 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
 - (void)layoutSubviews {}
 @end
 
-@interface StreamView : ViewBase {
-    float streamAspectRatio;
+@interface AccioVueFlux : ViewBase {
+    float _proportions;
 }
 @property CGRect bounds;
 @property (strong) CALayer *layer;
 @property (readonly) CGSize bureauVideoSize;
 @property unsigned layouts;
 - (void)bureauSetVideoSize:(CGSize)size;
-- (CGSize)getVideoAreaSize;
-- (CGPoint)adjustCoordinatesForVideoArea:(CGPoint)point;
+- (CGSize)tailleImage;
+- (CGRect)cadreImage;
+- (CGPoint)pointDansImage:(CGPoint)point;
 - (void)setNeedsLayout;
 - (void)layoutIfNeeded;
 @end
-@implementation StreamView
+@implementation AccioVueFlux
 - (void)setNeedsLayout { self.layouts++; }
 - (void)layoutIfNeeded { [self layoutSubviews]; }
 #include "view-under-test.inc"
@@ -40,7 +41,7 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
 
 @interface Renderer : NSObject {
 @public
-    StreamView *_view;
+    AccioVueFlux *_view;
     BOOL _nativeConnection;
     CMVideoFormatDescriptionRef formatDesc;
     float _streamAspectRatio;
@@ -64,8 +65,8 @@ static void near(CGFloat actual, CGFloat expected) {
     NSCAssert(fabs(actual - expected) < 0.001, @"Géométrie incorrecte : %.6f != %.6f", actual, expected);
 }
 
-static void checkArea(StreamView *view, CGSize expected) {
-    CGSize area = [view getVideoAreaSize];
+static void checkArea(AccioVueFlux *view, CGSize expected) {
+    CGSize area = [view tailleImage];
     near(area.width, expected.width);
     near(area.height, expected.height);
     CALayer *picture = view.layer.sublayers.firstObject;
@@ -74,15 +75,15 @@ static void checkArea(StreamView *view, CGSize expected) {
     near(picture.position.x, CGRectGetMidX(view.bounds));
     near(picture.position.y, CGRectGetMidY(view.bounds));
     // Both the physical mouse and absolute touch use these existing coordinates.
-    CGPoint first = [view adjustCoordinatesForVideoArea:CGPointMake(-100, -100)];
-    CGPoint last = [view adjustCoordinatesForVideoArea:CGPointMake(10000, 10000)];
+    CGPoint first = [view pointDansImage:CGPointMake(-100, -100)];
+    CGPoint last = [view pointDansImage:CGPointMake(10000, 10000)];
     near(first.x, 0); near(first.y, 0);
     near(last.x, expected.width); near(last.y, expected.height);
 }
 
 int main(void) {
     @autoreleasepool {
-        StreamView *view = [StreamView new];
+        AccioVueFlux *view = [AccioVueFlux new];
         view.bounds = CGRectMake(0, 0, 814, 410);
         view.layer = [CALayer layer];
         [view.layer addSublayer:[AVSampleBufferDisplayLayer layer]];

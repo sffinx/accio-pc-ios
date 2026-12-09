@@ -2532,8 +2532,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
             [self bureauShowToast:@"Mode données : image à 60 i/s, consommation réduite"];
         }
 
-        [self->_streamView showOnScreenControls];
-        
         [self->_controllerSupport connexionEtablie];
         
         if (self->_settings.statsOverlay) {
@@ -3044,10 +3042,9 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 - (BOOL)prefersHomeIndicatorAutoHidden {
     if ([_controllerSupport nombre] > 0 &&
-        [_streamView getCurrentOscState] == OnScreenControlsLevelOff &&
         _userIsInteracting == NO) {
-        // Autohide the home bar when a gamepad is connected
-        // and the on-screen controls are disabled. We can't
+        // Autohide the home bar when a gamepad is connected.
+        // We can't
         // do this all the time because any touch on the display
         // will cause the home indicator to reappear, and our
         // preferredScreenEdgesDeferringSystemGestures will also

@@ -3,3 +3,4 @@
 5e33fb1cd5e6497c681b0524ea40d05ce4343d01 # Actualiser les en-têtes Accio PC sans changer le code ni les attributions
 7dca9a0f921363de22cc8330df9ca7f9dee9dbf7 # Renommer mécaniquement les appels vers les nouvelles pièces
 1d9f5bf0d583827659db71ad19c3ac8e351aabd2 # Renommer mécaniquement les appels vers les nouvelles pièces réseau
+8e687594cd6f41f8abc0438d68b39208ccb831cf # Renommer mécaniquement les appels vers les nouvelles pièces d'entrée
