@@ -15,18 +15,16 @@
 #import "StreamManager.h"
 #import "AccioOutils.h"
 #import "UIComputerView.h"
-#import "UIAppView.h"
 #import "AccioStore.h"
 #import "AccioSettings.h"
-#import "WakeOnLanManager.h"
-#import "AppListResponse.h"
-#import "DiscoveryWorker.h"
+#import "AccioReveil.h"
+#import "AccioRoutes.h"
 #import "../Network/BureauNativeDiscovery.h"
 #import "StreamFrameViewController.h"
 #import "LoadingFrameViewController.h"
 #import "ComputerScrollView.h"
 #import "AccioApp.h"
-#import "ConnectionHelper.h"
+#import "AccioCatalogue.h"
 
 #import "SettingsViewController.h"
 
@@ -46,7 +44,6 @@
 #import "accio_punktfunk.h"
 #import <AVFoundation/AVFoundation.h>
 #include <arpa/inet.h>
-#import "HttpResponse.h"
 
 static __weak MainFrameViewController *BureauMainFrame;
 static NSString *BureauClosingHostUUID; // PC whose session is being closed: its row says so
@@ -5646,7 +5643,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     BOOL _showHiddenApps;
     NSString* _uniqueId;
     NSData* _clientCert;
-    DiscoveryManager* _discMan;
+    AccioDecouverte* _discMan;
     AppAssetManager* _appManager;
     StreamConfiguration* _streamConfig;
     UIViewController* _pairAlert;
@@ -5745,7 +5742,7 @@ static NSMutableSet* hostList;
         card.waiting = @"En attente du PC…";
         [card addButton:@"Annuler" style:BureauMessageCancel handler:^{
             self->_pairAlert = nil;
-            [self->_discMan startDiscovery];
+            [self->_discMan demarrer];
             [self hideLoadingFrame: ^{
                 [self showHostSelectionView];
             }];
@@ -5766,7 +5763,7 @@ static NSMutableSet* hostList;
     }
     [failedDialog addButton:(pairedHost != nil ? @"Fermer" : @"OK") style:BureauMessageCancel handler:nil];
     
-    [_discMan startDiscovery];
+    [_discMan demarrer];
     
     [self hideLoadingFrame: ^{
         [self showHostSelectionView];
@@ -5804,7 +5801,7 @@ static NSMutableSet* hostList;
         [self->_pairAlert dismissViewControllerAnimated:YES completion:nil];
         self->_pairAlert = nil;
         
-        [self->_discMan startDiscovery];
+        [self->_discMan demarrer];
         [self alreadyPaired];
     });
 }
@@ -5885,14 +5882,14 @@ static NSMutableSet* hostList;
     AccioTrace(AccioInfo, @"Using cached app list: %d", usingCachedAppList);
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         // Exempt this host from discovery while handling the applist query
-        [self->_discMan pauseDiscoveryForHost:host];
+        [self->_discMan suspendre:host];
         
-        AppListResponse* appListResp = [ConnectionHelper getAppListForHost:host];
+        AccioCatalogue* appListResp = [AccioCatalogue duPC:host];
         
-        [self->_discMan resumeDiscoveryForHost:host];
+        [self->_discMan reprendre:host];
 
-        if (![appListResp isStatusOk] || [appListResp getAppList] == nil) {
-            AccioTrace(AccioAlerte, @"Failed to get applist: %@", appListResp.statusMessage);
+        if (appListResp.apps == nil) {
+            AccioTrace(AccioAlerte, @"Failed to get applist: %@", appListResp.erreur);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (self->_background || generation != self->_catalogueGeneration) return;
                 if (host != self->_selectedHost) {
@@ -5915,7 +5912,7 @@ static NSMutableSet* hostList;
         } else {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (self->_background || generation != self->_catalogueGeneration) return;
-                [self updateApplist:[appListResp getAppList] forHost:host];
+                [self updateApplist:appListResp.apps forHost:host];
 
                 if (host != self->_selectedHost) {
                     [self hideLoadingFrame: nil];
@@ -6227,7 +6224,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
             self->_bureauAssociationGeneration++;
             self->_bureauAssociation = nil;
             self->_pairAlert = nil;
-            [self->_discMan startDiscovery];
+            [self->_discMan demarrer];
         }
     }];
     return card;
@@ -6249,7 +6246,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
         BureauPresentMessage([self activeViewController], card, 0, BureauHapticError);
     };
-    [_discMan startDiscovery];
+    [_discMan demarrer];
     UIViewController *waiting = _pairAlert;
     _pairAlert = nil;
     if (waiting.presentingViewController != nil) {
@@ -6278,7 +6275,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     }
     for (NSArray *candidate in [_discMan bureauNativeCodeCandidates]) {
         NSString *ip = candidate[0];
-        if (![DiscoveryWorker bureauIsOnPhoneNetwork:ip]) continue;
+        if (![AccioRoutes bureauIsOnPhoneNetwork:ip]) continue;
         NSString *key = [NSString stringWithFormat:@"%@:%@", ip, candidate[1]];
         if ([seen containsObject:key]) continue;
         [seen addObject:key];
@@ -6286,7 +6283,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     }
     @synchronized (hostList) {
         for (AccioHost *host in hostList) {
-            NSMutableArray *addresses = [[DiscoveryWorker bureauAddressesForHost:host] mutableCopy];
+            NSMutableArray *addresses = [[AccioRoutes bureauAddressesForHost:host] mutableCopy];
             if (host.activeAddress != nil) {
                 [addresses insertObject:host.activeAddress atIndex:0];
             }
@@ -6295,7 +6292,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                 unsigned short port = [AccioAdresse port:hostPort];
                 struct in_addr v4;
                 if (ip.length == 0 || port <= 3 || inet_pton(AF_INET, ip.UTF8String, &v4) != 1 || [ip hasPrefix:@"127."] ||
-                    ![DiscoveryWorker bureauIsOnPhoneNetwork:ip]) {
+                    ![AccioRoutes bureauIsOnPhoneNetwork:ip]) {
                     continue;
                 }
                 NSString *key = [NSString stringWithFormat:@"%@:%u", ip, port];
@@ -6532,7 +6529,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _streamConfig.appID = app.id;
     _streamConfig.appName = app.name;
     _streamConfig.serverCert = app.host.serverCert;
-    _streamConfig.bureauAddresses = [DiscoveryWorker bureauAddressesForHost:app.host];
+    _streamConfig.bureauAddresses = [AccioRoutes bureauAddressesForHost:app.host];
     if (app.host.nativePort) {
         _streamConfig.nativePort = app.host.nativePort;
         _streamConfig.nativeRelayKey = app.host.uuid;
@@ -6695,12 +6692,12 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                                         [self showLoadingFrame: ^{
                                             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                                                 HttpResponse* quitResponse = [[HttpResponse alloc] init];
-                                                [self->_discMan pauseDiscoveryForHost:app.host];
+                                                [self->_discMan suspendre:app.host];
                                                 NSString *reply = BureauUsesNativeHost(app.host)
                                                     ? BureauQuitNativeHost(app.host, app.host.activeAddress) : nil;
                                                 quitResponse.statusCode = [reply isEqual:@"OK"] ? 200 : 503;
                                                 if (quitResponse.statusCode == 200) app.host.currentGame = @"0";
-                                                [self->_discMan resumeDiscoveryForHost:app.host];
+                                                [self->_discMan reprendre:app.host];
 
                                                 // If it fails, display an error and stop the current operation
                                                 if (quitResponse.statusCode != 200) {
@@ -6919,7 +6916,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     self.collectionView.multipleTouchEnabled = NO;
     
     [self retrieveSavedHosts];
-    _discMan = [[DiscoveryManager alloc] initWithHosts:[hostList allObjects] andCallback:self];
+    _discMan = [[AccioDecouverte alloc] initAvecPCs:[hostList allObjects] delegue:self];
         
     [self bureauSetupList];
     if ([hostList count] == 1) {
@@ -6939,8 +6936,8 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         [self updateHosts];
         
         // Reset state first so we can rediscover hosts that were deleted before
-        [_discMan resetDiscoveryState];
-        [_discMan startDiscovery];
+        [_discMan oublierVoisinage];
+        [_discMan demarrer];
         
         // This will refresh the applist when a paired host is selected
         if (_selectedHost != nil && _selectedHost.pairState == PairStatePaired) {
@@ -7059,7 +7056,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     }
     [self bureauCheckRemoteGoal];
     [self bureauMaybeRemindRenewal];
-    [DiscoveryWorker bureauSetRelayUp:[ts[@"forwarding"] boolValue]];
+    [AccioRoutes bureauSetRelayUp:[ts[@"forwarding"] boolValue]];
     [self bureauLearnLanAddresses];
     [self bureauReloadList];
     BOOL forwarding = [ts[@"forwarding"] boolValue];
@@ -7074,11 +7071,11 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
             // Relay just came up (login done, app restarted): look for the PCs again right
             // away, otherwise the phone PC stayed "Hors ligne" until the app was reopened
             AccioTrace(AccioInfo, @"Accio PC: Tailscale relay up, refreshing PCs");
-            [_discMan stopDiscovery];
+            [_discMan arreter];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 if (!self->_background) {
-                    [self->_discMan resetDiscoveryState];
-                    [self->_discMan startDiscovery];
+                    [self->_discMan oublierVoisinage];
+                    [self->_discMan demarrer];
                     if (self->_selectedHost != nil && self->_selectedHost.pairState == PairStatePaired) {
                         [self hostClicked:self->_selectedHost view:nil];
                     }
@@ -7131,7 +7128,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
 
 // Each paired PC's addresses on its home network: its own answer there (Sunshine's local
 // address), or its endpoints seen by Tailscale while the relay reaches it. With Tailscale paused,
-// off or starting, the search finds it there when the iPhone is on that network (DiscoveryWorker).
+// off or starting, the search finds it there when the iPhone is on that network (AccioRoutes).
 // Its Tailscale address is kept too: the list knows which PC the relay reaches.
 - (void)bureauLearnLanAddresses {
     NSDictionary *ts = _bureauTailscale ?: @{};
@@ -7167,7 +7164,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
                 [ips insertObject:ip atIndex:0];
             }
         }
-        NSString *tailnetIP = [h usesNativeTransport] ? [DiscoveryWorker bureauNativeTailnetAddressForHost:h] : tailnet[h.uuid];
+        NSString *tailnetIP = [h usesNativeTransport] ? [AccioRoutes bureauNativeTailnetAddressForHost:h] : tailnet[h.uuid];
         if (target.length > 0 && [tailnetIP isEqual:target]) {
             for (NSString *ip in endpoints) {
                 if ([ip isKindOfClass:[NSString class]] && BureauIsPrivateIPv4(ip) && ![ips containsObject:ip]) {
@@ -7889,7 +7886,7 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         // Same order as the search: the relay while it reaches the PC, its home-network address
         // when the iPhone is on that network (first with Tailscale paused or off), then the others
-        NSArray *addresses = [DiscoveryWorker bureauControlAddressesForHost:host];
+        NSArray *addresses = [AccioRoutes bureauControlAddressesForHost:host];
         BOOL native = BureauUsesNativeHost(host);
         BOOL answered = NO, closed = NO;
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:25];
@@ -8640,9 +8637,9 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     [_bureauRefreshRing bureauStartSpinning];
     [self bureauRefreshTrack];
     BureauDiagEvent(@"refresh", @{@"pcs": @(_bureauHostRows.count)});
-    [_discMan stopDiscovery];
-    [_discMan resetDiscoveryState];
-    [_discMan startDiscovery];
+    [_discMan arreter];
+    [_discMan oublierVoisinage];
+    [_discMan demarrer];
     [_bureauRefreshTimer invalidate];
     _bureauRefreshTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(bureauRefreshTick) userInfo:nil repeats:YES];
 }
@@ -8858,7 +8855,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
 
 - (void)bureauWakeHost:(AccioHost *)host {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        [WakeOnLanManager wakeHost:host];
+        [AccioReveil reveiller:host];
     });
     BureauHaptic(BureauHapticTap);
     BureauDiagEvent(@"wake", @{@"pc": host.name ?: @""});
@@ -9954,7 +9951,7 @@ static BOOL BureauHostCanWake(AccioHost *host) {
                     [defaults setObject:values forKey:store];
                 }
             }
-            [self->_discMan removeHostFromDiscovery:host];
+            [self->_discMan retirer:host];
             [AccioStore.shared deleteHost:host];
             @synchronized (hostList) {
                 [hostList removeObject:host];
@@ -10404,7 +10401,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }
 
     // Prefer the live authenticated route without changing the discovery channel.
-    NSArray *addresses = [DiscoveryWorker bureauControlAddressesForHost:host];
+    NSArray *addresses = [AccioRoutes bureauControlAddressesForHost:host];
     NSMutableArray *masked = [NSMutableArray array];
     for (NSString *a in addresses) {
         [masked addObject:BureauMaskAddress(a)];
@@ -10413,7 +10410,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     // app learnt (they explain how the PC is reached when "partout" is paused)
     NSArray *lanKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyLanIPs][host.uuid] : nil;
     NSString *tailnetKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyTailnetIP][host.uuid] : nil;
-    if ([host usesNativeTransport]) tailnetKnown = [DiscoveryWorker bureauNativeTailnetAddressForHost:host];
+    if ([host usesNativeTransport]) tailnetKnown = [AccioRoutes bureauNativeTailnetAddressForHost:host];
     report[@"host"] = @{@"name": host.name ?: @"", @"paired": @(host.pairState == PairStatePaired), @"state": @(host.state),
                         @"addr": masked, @"apps": @(host.appList.count),
                         @"lan": [lanKnown isKindOfClass:[NSArray class]] ? lanKnown : @[],
@@ -10432,7 +10429,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         if ([a hasPrefix:@"127.0.0.1:"]) {
             relayAddress = relayAddress ?: a;
         } else if (BureauIsPrivateIPv4(ip) && !BureauIsTailnetIPv4(ip) && !sameNetwork) {
-            sameNetwork = [DiscoveryWorker bureauIsOnPhoneNetwork:ip];
+            sameNetwork = [AccioRoutes bureauIsOnPhoneNetwork:ip];
             if (sameNetwork || lanAddress == nil) {
                 lanAddress = a;
             }
@@ -10560,7 +10557,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             MBTailscaleProbe(0);
             BureauDiagEvent(@"probe", @{@"on": @NO, @"ready_ms": @(probeReadyMs)});
         }
-        // Away from home the PC's home addresses are left out of the list (DiscoveryWorker): the
+        // Away from home the PC's home addresses are left out of the list (AccioRoutes): the
         // ones learnt there say the iPhone is on another network
         BOOL homeKnown = [lanKnown isKindOfClass:[NSArray class]] && lanKnown.count > 0;
         NSString *localR = lanAddress != nil ? (sameNetwork ? @"ok" : @"other_net") : (homeKnown ? @"other_net" : @"untested");
@@ -10804,7 +10801,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     _catalogueGeneration++;
     [[BureauCanal shared] stopAll];
     
-    [_discMan stopDiscovery];
+    [_discMan arreter];
 }
 
 // Accio PC: the main screen follows the phone (portrait or landscape)
@@ -10948,7 +10945,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     
     // when discovery stops, we must create a new instance because
     // you cannot restart an NSOperation when it is finished
-    [_discMan stopDiscovery];
+    [_discMan arreter];
     
     // Purge the box art cache
     [_boxArtCache removeAllObjects];
@@ -10985,7 +10982,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     }
 }
 
-- (void) updateAllHosts:(NSArray *)hosts {
+- (void) pcsTrouves:(NSArray *)hosts {
     // We must copy the array here because it could be modified
     // before our main thread dispatch happens.
     NSArray* hostsCopy = [NSArray arrayWithArray:hosts];
@@ -11047,7 +11044,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     @synchronized (hostList) {
         for (AccioHost *host in hostList) {
             if (!host.uuid.length || !host.serverCert.length || host.pairState != PairStatePaired) continue;
-            pcs[host.uuid] = @{@"addresses":[DiscoveryWorker bureauAddressesForHost:host] ?: @[], @"cert":host.serverCert};
+            pcs[host.uuid] = @{@"addresses":[AccioRoutes bureauAddressesForHost:host] ?: @[], @"cert":host.serverCert};
         }
     }
     [BureauCanal shared].onMessage = ^(NSString *key, NSDictionary *message) {
@@ -11070,7 +11067,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
                         [name isKindOfClass:NSString.class] && name.length) host.name = name;
                     host.nativeServerPin = pin;
                     host.nativePort = port;
-                    [DiscoveryWorker bureauLearnNativeRouteForHost:host state:message];
+                    [AccioRoutes bureauLearnNativeRouteForHost:host state:message];
                     // This is a transport hint tied to the existing TLS pin, never a new trust root.
                     [[NSUserDefaults standardUserDefaults] setObject:host.serverCert
                         forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];

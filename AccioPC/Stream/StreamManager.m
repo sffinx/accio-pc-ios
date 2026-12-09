@@ -11,7 +11,6 @@
 #import "AccioOutils.h"
 
 #import "StreamView.h"
-#import "HttpResponse.h"
 #import "../Utility/BureauCanal.h"
 #import "../Utility/BureauDiag.h"
 

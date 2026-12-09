@@ -16,7 +16,7 @@
 #import "AccioStore.h"
 #import "Connection.h"
 #import "AccioOutils.h"
-#import "DiscoveryWorker.h"
+#import "AccioRoutes.h"
 #import "RelativeTouchHandler.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauPalette.h"
@@ -4492,7 +4492,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     };
     add(self.streamConfig.host ?: @"");
     for (NSString *hostPort in self.streamConfig.bureauAddresses) {
-        if ([DiscoveryWorker bureauIsOnPhoneNetwork:[AccioAdresse hote:hostPort] ?: @""]) {
+        if ([AccioRoutes bureauIsOnPhoneNetwork:[AccioAdresse hote:hostPort] ?: @""]) {
             add(hostPort);
         }
     }

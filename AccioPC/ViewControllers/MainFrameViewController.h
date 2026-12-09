@@ -7,14 +7,12 @@
 //
 
 #import <UIKit/UIKit.h>
-#import "DiscoveryManager.h"
+#import "AccioDecouverte.h"
 #import "StreamConfiguration.h"
 #import "UIComputerView.h"
-#import "UIAppView.h"
-#import "AppAssetManager.h"
 #import "SWRevealViewController.h"
 
-@interface MainFrameViewController : UICollectionViewController <DiscoveryCallback, HostCallback, AppCallback, AppAssetCallback, NSURLConnectionDelegate, SWRevealViewControllerDelegate>
+@interface MainFrameViewController : UICollectionViewController <AccioDecouverteDelegue, HostCallback, NSURLConnectionDelegate, SWRevealViewControllerDelegate>
 
 @property (weak, nonatomic) IBOutlet UIBarButtonItem *settingsButton;
 @property (weak, nonatomic) IBOutlet UIBarButtonItem *upButton;
