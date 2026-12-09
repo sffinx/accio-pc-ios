@@ -8,11 +8,12 @@
 
 #import "Connection.h"
 #import "StreamConfiguration.h"
-#import "StreamView.h"
+#import "AccioVueFlux.h"
+#import "AccioManettes.h"
 
 #import <UIKit/UIKit.h>
 
-@interface StreamFrameViewController : UIViewController <ConnectionCallbacks, ControllerSupportDelegate, UserInteractionDelegate, UIScrollViewDelegate>
+@interface StreamFrameViewController : UIViewController <ConnectionCallbacks, AccioManettesDelegue, AccioVueFluxDelegue, UIScrollViewDelegate>
 @property (nonatomic) StreamConfiguration* streamConfig;
 
 -(void)updatePreferredDisplayMode:(BOOL)streamActive;

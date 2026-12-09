@@ -6563,7 +6563,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     
     // multiController must be set before calling getConnectedGamepadMask
     _streamConfig.multiController = streamSettings.multiController;
-    _streamConfig.gamepadMask = [ControllerSupport getConnectedGamepadMask:_streamConfig];
+    _streamConfig.gamepadMask = [AccioManettes masqueAuLancement:_streamConfig];
     
     // Probe for supported channel configurations
     int physicalOutputChannels = (int)[AVAudioSession sharedInstance].maximumOutputNumberOfChannels;

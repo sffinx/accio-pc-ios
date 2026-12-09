@@ -10,7 +10,7 @@
 #import "AccioIdentite.h"
 #import "AccioOutils.h"
 
-#import "StreamView.h"
+#import "AccioVueFlux.h"
 #import "../Utility/BureauCanal.h"
 #import "../Utility/BureauDiag.h"
 

@@ -12,12 +12,12 @@
 #import "MainFrameViewController.h"
 #import "VideoDecoderRenderer.h"
 #import "StreamManager.h"
-#import "ControllerSupport.h"
+#import "AccioManettes.h"
 #import "AccioStore.h"
 #import "Connection.h"
 #import "AccioOutils.h"
 #import "AccioRoutes.h"
-#import "RelativeTouchHandler.h"
+#import "AccioPaveTactile.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauPalette.h"
 #import "../Utility/BureauMotion.h"
@@ -1819,7 +1819,7 @@ static id BureauSheetBlock(id block) {
 #define BUREAU_TRAIL_MAX 128
 
 @implementation StreamFrameViewController {
-    ControllerSupport *_controllerSupport;
+    AccioManettes *_controllerSupport;
     StreamManager *_streamMan;
     AccioSettings *_settings;
     NSTimer *_inactivityTimer;
@@ -1831,7 +1831,7 @@ static id BureauSheetBlock(id block) {
     UILabel *_stageLabel;
     UILabel *_tipLabel;
     UIActivityIndicatorView *_spinner;
-    StreamView *_streamView;
+    AccioVueFlux *_streamView;
     UIScrollView *_scrollView;
     BOOL _userIsInteracting;
     CGSize _keyboardSize;
@@ -1975,11 +1975,11 @@ static id BureauSheetBlock(id block) {
     [_spinner startAnimating];
     _spinner.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2 - _stageLabel.frame.size.height - _spinner.frame.size.height);
     
-    _controllerSupport = [[ControllerSupport alloc] initWithConfig:self.streamConfig delegate:self];
+    _controllerSupport = [[AccioManettes alloc] initAvecConfig:self.streamConfig delegue:self];
     _inactivityTimer = nil;
     
-    _streamView = [[StreamView alloc] initWithFrame:self.view.frame];
-    [_streamView setupStreamView:_controllerSupport interactionDelegate:self config:self.streamConfig];
+    _streamView = [[AccioVueFlux alloc] initWithFrame:self.view.frame];
+    [_streamView preparer:self config:self.streamConfig];
     
     _exitSwipeRecognizer = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edgeSwiped)];
     _exitSwipeRecognizer.edges = UIRectEdgeLeft;
@@ -2040,7 +2040,7 @@ static id BureauSheetBlock(id block) {
     // Scroll and zoom in absolute touch mode.
     // Accio PC: also pinch-to-zoom in trackpad mode on iOS. There, two-finger
     // dragging stays the mouse wheel (no manual pan) and the zoomed view follows the
-    // cursor tracked by RelativeTouchHandler.
+    // cursor tracked by AccioPaveTactile.
     if (_settings.absoluteTouchMode || !TARGET_OS_TV) {
         BureauStreamScrollView *bureauScroll = [[BureauStreamScrollView alloc] initWithFrame:self.view.frame];
         bureauScroll.bureauNoBuiltInGestures = !_settings.absoluteTouchMode;
@@ -2070,12 +2070,12 @@ static id BureauSheetBlock(id block) {
             [_scrollView setMaximumZoomScale:10.0f];
         }
         
-        // Add StreamView inside a UIScrollView for absolute mode
+        // Add AccioVueFlux inside a UIScrollView for absolute mode
         [_scrollView addSubview:_streamView];
         [self.view addSubview:_scrollView];
     }
     else {
-        // Add StreamView directly in relative mode
+        // Add AccioVueFlux directly in relative mode
         [self.view addSubview:_streamView];
     }
     
@@ -2169,7 +2169,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     }
     CGPoint p = [_streamView convertPoint:_bureauViewCursor toView:_scrollView];
     // The desktop (picture without the black bars) in the scroll view's content
-    CGSize videoSize = [_streamView getVideoAreaSize];
+    CGSize videoSize = [_streamView tailleImage];
     CGRect video = CGRectMake((_streamView.bounds.size.width - videoSize.width) / 2,
                               (_streamView.bounds.size.height - videoSize.height) / 2,
                               videoSize.width, videoSize.height);
@@ -2324,7 +2324,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [self bureauStopWheelFling];
         [self bureauStopFollow];
         [self bureauFlushDataUsage];
-        [_controllerSupport cleanup];
+        [_controllerSupport arreter];
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         [_streamMan stopStream];
         if (_inactivityTimer != nil) {
@@ -2534,7 +2534,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
         [self->_streamView showOnScreenControls];
         
-        [self->_controllerSupport connectionEstablished];
+        [self->_controllerSupport connexionEtablie];
         
         if (self->_settings.statsOverlay) {
             self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
@@ -2745,25 +2745,25 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 - (void)rumble:(unsigned short)controllerNumber lowFreqMotor:(unsigned short)lowFreqMotor highFreqMotor:(unsigned short)highFreqMotor {
     AccioTrace(AccioInfo, @"Rumble on gamepad %d: %04x %04x", controllerNumber, lowFreqMotor, highFreqMotor);
     
-    [_controllerSupport rumble:controllerNumber lowFreqMotor:lowFreqMotor highFreqMotor:highFreqMotor];
+    [_controllerSupport vibrer:controllerNumber basse:lowFreqMotor haute:highFreqMotor];
 }
 
 - (void) rumbleTriggers:(uint16_t)controllerNumber leftTrigger:(uint16_t)leftTrigger rightTrigger:(uint16_t)rightTrigger {
     AccioTrace(AccioInfo, @"Trigger rumble on gamepad %d: %04x %04x", controllerNumber, leftTrigger, rightTrigger);
     
-    [_controllerSupport rumbleTriggers:controllerNumber leftTrigger:leftTrigger rightTrigger:rightTrigger];
+    [_controllerSupport vibrerGachettes:controllerNumber gauche:leftTrigger droite:rightTrigger];
 }
 
 - (void) setMotionEventState:(uint16_t)controllerNumber motionType:(uint8_t)motionType reportRateHz:(uint16_t)reportRateHz {
     AccioTrace(AccioInfo, @"Set motion state on gamepad %d: %02x %u Hz", controllerNumber, motionType, reportRateHz);
     
-    [_controllerSupport setMotionEventState:controllerNumber motionType:motionType reportRateHz:reportRateHz];
+    [_controllerSupport capteur:controllerNumber type:motionType frequence:reportRateHz];
 }
 
 - (void) setControllerLed:(uint16_t)controllerNumber r:(uint8_t)r g:(uint8_t)g b:(uint8_t)b {
     AccioTrace(AccioInfo, @"Set controller LED on gamepad %d: l%02x%02x%02x", controllerNumber, r, g, b);
     
-    [_controllerSupport setControllerLed:controllerNumber r:r g:g b:b];
+    [_controllerSupport couleur:controllerNumber rouge:r vert:g bleu:b];
 }
 
 - (void)connectionStatusUpdate:(int)status {
@@ -2997,25 +2997,25 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     // Dispose of any resources that can be recreated.
 }
 
-- (void)gamepadPresenceChanged {
+- (void)manettesChangees {
     if (@available(iOS 11.0, *)) {
         [self setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
 }
 
-- (void)mousePresenceChanged {
+- (void)sourisChangee {
     if (@available(iOS 14.0, *)) {
         [self setNeedsUpdateOfPrefersPointerLocked];
     }
 }
 
-- (void) streamExitRequested {
+- (void)sortieDemandee {
     AccioTrace(AccioInfo, @"Gamepad combo requested stream exit");
     
     [self returnToMainFrame];
 }
 
-- (void)userInteractionBegan {
+- (void)interactionCommencee {
     // Disable hiding home bar when user is interacting.
     // iOS will force it to be shown anyway, but it will
     // also discard our edges deferring system gestures unless
@@ -3026,7 +3026,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     }
 }
 
-- (void)userInteractionEnded {
+- (void)interactionTerminee {
     // Enable home bar hiding again if conditions allow
     _userIsInteracting = NO;
     if (@available(iOS 11.0, *)) {
@@ -3043,7 +3043,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (BOOL)prefersHomeIndicatorAutoHidden {
-    if ([_controllerSupport getConnectedGamepadCount] > 0 &&
+    if ([_controllerSupport nombre] > 0 &&
         [_streamView getCurrentOscState] == OnScreenControlsLevelOff &&
         _userIsInteracting == NO) {
         // Autohide the home bar when a gamepad is connected
@@ -4738,7 +4738,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [self bureauCheckOverlays];
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        CGSize area = [self->_streamView getVideoAreaSize];
+        CGSize area = [self->_streamView tailleImage];
         CGSize view = self->_streamView.bounds.size;
         CGSize video = self->_streamView.bureauVideoSize;
         BureauDiagEvent(@"stream", @{@"w": @(self.streamConfig.width), @"h": @(self.streamConfig.height),
