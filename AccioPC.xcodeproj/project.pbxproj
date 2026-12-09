@@ -27,6 +27,10 @@
 			isa = PBXBuildFile;
 			fileRef = 6F9D5A83321950EEAEAC9AA6 /* libavcodec.a */;
 		};
+		18430E1941B95490DE21B69A /* AccioToucherDirect.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = DE2737C7E728B3E734079591 /* AccioToucherDirect.m */;
+		};
 		19DDF3D54E2538DD06AA4D32 /* CoreData.framework in liens */ = {
 			isa = PBXBuildFile;
 			fileRef = AFAD13EFED86FFDF3432CE9D /* CoreData.framework */;
@@ -43,10 +47,6 @@
 			isa = PBXBuildFile;
 			fileRef = F358AEA32A2A0D4540F3B6C9 /* AccioOutils.m */;
 		};
-		21627756A47F82E84EF8A0C9 /* KeyboardInputField.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = F358175A4D80C72F4ECE2C08 /* KeyboardInputField.m */;
-		};
 		21837213621C138C100F8EC1 /* AccioHost.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 8C0CBC3FCF43B873D8110CFF /* AccioHost.m */;
@@ -54,10 +54,6 @@
 		22C643489FB81B42ABF76CB9 /* iPad.storyboard in ressources */ = {
 			isa = PBXBuildFile;
 			fileRef = 0EA9C105B80D242C542C9A51 /* iPad.storyboard */;
-		};
-		267C61C7DA40A7DCCA021A20 /* ControllerSupport.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = DDBEAB712904A8A984A3369C /* ControllerSupport.m */;
 		};
 		30AF08EE576F375ADD0912FB /* Launch Screen.xib in ressources */ = {
 			isa = PBXBuildFile;
@@ -67,17 +63,21 @@
 			isa = PBXBuildFile;
 			fileRef = CABE3EC986DE1AFF8B31D110 /* Journal.m */;
 		};
-		4178A3ABCBC53285A64E68A4 /* StreamView.m in sources */ = {
+		3C0AC3CD73A71302A33D5F6D /* AccioVueFlux.m in sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 4E537FFC33034DF5B3929B99 /* StreamView.m */;
+			fileRef = 9316B27BE5E0BB89FDCDC86E /* AccioVueFlux.m */;
 		};
-		445C9782F2E9BC758E9F03A9 /* AbsoluteTouchHandler.m in sources */ = {
+		3C9FFF82031DBC916C10DAC8 /* AccioClavier.m in sources */ = {
 			isa = PBXBuildFile;
-			fileRef = ADC3914AFE7AAD57699DDCE6 /* AbsoluteTouchHandler.m */;
+			fileRef = 8F28622B489BF56908ECD15C /* AccioClavier.m */;
 		};
 		4ADB8840136E4B369C588D59 /* libxml2.tbd in liens */ = {
 			isa = PBXBuildFile;
 			fileRef = 36BDF1567B5ED2EECCE9C979 /* libxml2.tbd */;
+		};
+		4F80C00C3E921045D7B24A59 /* AccioVibreur.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 998B4697CF175B2BB22B5AAA /* AccioVibreur.m */;
 		};
 		53352AD10B03A9DF172EFCCD /* SWRevealViewController.m in sources */ = {
 			isa = PBXBuildFile;
@@ -107,6 +107,10 @@
 			isa = PBXBuildFile;
 			fileRef = 47DEDD24E2E841733AC3E245 /* AccioSonde.m */;
 		};
+		76D4AE5E7237C3F9497C2190 /* AccioManettes.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 5F148680291C52EEC160661D /* AccioManettes.m */;
+		};
 		7907C78C5BAA2BAC84465387 /* StreamManager.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 90999039D33577EA9386303D /* StreamManager.m */;
@@ -135,10 +139,6 @@
 			isa = PBXBuildFile;
 			fileRef = 5FEAF6E2B27F375FAFE67E85 /* CoreFoundation.framework */;
 		};
-		976DADFC261C96C6A7EB3308 /* RelativeTouchHandler.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 0EB49190E5305BFD0DE477AD /* RelativeTouchHandler.m */;
-		};
 		9AA419ED6DD378371658B6CA /* VideoDecoderRenderer.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = C67A23FD1E79E2186141429B /* VideoDecoderRenderer.m */;
@@ -163,10 +163,6 @@
 			isa = PBXBuildFile;
 			fileRef = 3E6EB41898BD48A35483A836 /* StreamFrameViewController.m */;
 		};
-		BE7EF2E0D9F0438F8530F5B8 /* OnScreenControls.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 9AE2CE4D165487BD47876C1F /* OnScreenControls.m */;
-		};
 		BEAF02E1EB5E6A73ACEDA347 /* AccioReveil.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 74496BCA769B2D239BC71580 /* AccioReveil.m */;
@@ -175,9 +171,9 @@
 			isa = PBXBuildFile;
 			fileRef = 7C83FCD0D9BA321FBBC4B8D0 /* iPhone.storyboard */;
 		};
-		BFBFC74F8EAD241FDD9401C7 /* KeyboardSupport.m in sources */ = {
+		C43B317DC2F51C04595FA46C /* AccioPaveTactile.m in sources */ = {
 			isa = PBXBuildFile;
-			fileRef = BAD265CEF9ADC94297F61A6A /* KeyboardSupport.m */;
+			fileRef = A16E1A7D4464838C4BF8EB18 /* AccioPaveTactile.m */;
 		};
 		CA587D983BEAE178C3A8C74F /* libavutil.a in liens */ = {
 			isa = PBXBuildFile;
@@ -194,10 +190,6 @@
 		D7CF8F66ADF7FE7C7F181DB9 /* CoreGraphics.framework in liens */ = {
 			isa = PBXBuildFile;
 			fileRef = D7F7C9D2B266B2E84A9DA275 /* CoreGraphics.framework */;
-		};
-		DE66FE26526F34118C66CD70 /* HapticContext.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = BD01469886D0DB04F7CD6275 /* HapticContext.m */;
 		};
 		DECAE89F7D8AE6A3542F8010 /* libavformat.a in liens */ = {
 			isa = PBXBuildFile;
@@ -223,10 +215,6 @@
 			isa = PBXBuildFile;
 			fileRef = 32CA174CA0E42F2C8DCA261F /* AccioStore.m */;
 		};
-		FF7D12D0373FFE683DDD7562 /* Controller.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 78FDF6D33D5F985877DF47B0 /* Controller.m */;
-		};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -251,13 +239,6 @@
 			path = iPad.storyboard;
 			sourceTree = SOURCE_ROOT;
 		};
-		0EB49190E5305BFD0DE477AD /* RelativeTouchHandler.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = RelativeTouchHandler.m;
-			sourceTree = "<group>";
-		};
 		101CC1A44D7E964068DA0026 /* Foundation.framework */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = wrapper.framework;
@@ -279,18 +260,18 @@
 			path = UIComputerView.h;
 			sourceTree = "<group>";
 		};
+		14E7B7198D48FAC300DDA064 /* AccioToucherDirect.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioToucherDirect.h;
+			sourceTree = "<group>";
+		};
 		152C52DA3F7E6AA63AB8D264 /* AccioDecouverte.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioDecouverte.h;
-			sourceTree = "<group>";
-		};
-		158DEC7300B42BA05B66A745 /* KeyboardInputField.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = KeyboardInputField.h;
 			sourceTree = "<group>";
 		};
 		15965CB2BF3B449FB1A740FB /* AppDelegate.m */ = {
@@ -341,13 +322,6 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = StreamInput.h;
-			sourceTree = "<group>";
-		};
-		2487626CF35B6BC7A9D780F5 /* Controller.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = Controller.h;
 			sourceTree = "<group>";
 		};
 		2C97BC58D7EA215F55D697D8 /* BureauServices.m */ = {
@@ -434,25 +408,11 @@
 			path = AccioSonde.m;
 			sourceTree = "<group>";
 		};
-		499D18790C2BFADFDD7530AE /* RelativeTouchHandler.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = RelativeTouchHandler.h;
-			sourceTree = "<group>";
-		};
 		4A18CF3DA996B023BF72505E /* AccioStore.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioStore.h;
-			sourceTree = "<group>";
-		};
-		4E537FFC33034DF5B3929B99 /* StreamView.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = StreamView.m;
 			sourceTree = "<group>";
 		};
 		501D341731DDE08DFDBAE677 /* AccioHost.h */ = {
@@ -497,6 +457,13 @@
 			path = AccioSonde.h;
 			sourceTree = "<group>";
 		};
+		5F148680291C52EEC160661D /* AccioManettes.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioManettes.m;
+			sourceTree = "<group>";
+		};
 		5FEAF6E2B27F375FAFE67E85 /* CoreFoundation.framework */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = wrapper.framework;
@@ -511,25 +478,18 @@
 			path = BureauPalette.h;
 			sourceTree = "<group>";
 		};
+		65028430CE914BF8D54E9C11 /* AccioPaveTactile.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioPaveTactile.h;
+			sourceTree = "<group>";
+		};
 		691B39C50E47317B2E678CAA /* AccioIdentite.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioIdentite.h;
-			sourceTree = "<group>";
-		};
-		6CB45950595C205C90730E84 /* HapticContext.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = HapticContext.h;
-			sourceTree = "<group>";
-		};
-		6CBCF5548F7AB4AA54342A08 /* StreamView.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = StreamView.h;
 			sourceTree = "<group>";
 		};
 		6F9D5A83321950EEAEAC9AA6 /* libavcodec.a */ = {
@@ -546,13 +506,6 @@
 			path = AccioReveil.m;
 			sourceTree = "<group>";
 		};
-		78FDF6D33D5F985877DF47B0 /* Controller.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = Controller.m;
-			sourceTree = "<group>";
-		};
 		79AA8CA60DF688ECA35EF9C5 /* libavutil.a */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = archive.ar;
@@ -567,13 +520,6 @@
 			path = iPhone.storyboard;
 			sourceTree = SOURCE_ROOT;
 		};
-		806CC50058AEB0EE8410CB76 /* AbsoluteTouchHandler.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = AbsoluteTouchHandler.h;
-			sourceTree = "<group>";
-		};
 		80A4116DCD961E8F72F38BCD /* BureauMotion.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -586,6 +532,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
 			path = main.m;
+			sourceTree = "<group>";
+		};
+		818C852448C702FC3E0CE8F3 /* AccioVueFlux.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioVueFlux.h;
 			sourceTree = "<group>";
 		};
 		82A0418C83866C65E04A3E2A /* ComputerScrollView.h */ = {
@@ -616,11 +569,25 @@
 			path = Journal.h;
 			sourceTree = "<group>";
 		};
+		8F28622B489BF56908ECD15C /* AccioClavier.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioClavier.m;
+			sourceTree = "<group>";
+		};
 		90999039D33577EA9386303D /* StreamManager.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
 			path = StreamManager.m;
+			sourceTree = "<group>";
+		};
+		9316B27BE5E0BB89FDCDC86E /* AccioVueFlux.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioVueFlux.m;
 			sourceTree = "<group>";
 		};
 		9396D6554AC330C19091D603 /* BureauMessageCard.h */ = {
@@ -651,6 +618,13 @@
 			path = MainFrameViewController.m;
 			sourceTree = "<group>";
 		};
+		998B4697CF175B2BB22B5AAA /* AccioVibreur.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioVibreur.m;
+			sourceTree = "<group>";
+		};
 		9A44F8A3791DF0AF5E382642 /* AccioRoutes.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -658,11 +632,11 @@
 			path = AccioRoutes.h;
 			sourceTree = "<group>";
 		};
-		9AE2CE4D165487BD47876C1F /* OnScreenControls.m */ = {
+		A16E1A7D4464838C4BF8EB18 /* AccioPaveTactile.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
-			path = OnScreenControls.m;
+			path = AccioPaveTactile.m;
 			sourceTree = "<group>";
 		};
 		A5AA9877A1AD513D9B2148BB /* AccioSchema.m */ = {
@@ -706,20 +680,6 @@
 			path = Images.xcassets;
 			sourceTree = "<group>";
 		};
-		AD1ACC731847AF602240260E /* OnScreenControls.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = OnScreenControls.h;
-			sourceTree = "<group>";
-		};
-		ADC3914AFE7AAD57699DDCE6 /* AbsoluteTouchHandler.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = AbsoluteTouchHandler.m;
-			sourceTree = "<group>";
-		};
 		AE0A3E189829ADF391922553 /* SettingsViewController.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -748,20 +708,6 @@
 			path = AccioRoutes.m;
 			sourceTree = "<group>";
 		};
-		BAD265CEF9ADC94297F61A6A /* KeyboardSupport.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = KeyboardSupport.m;
-			sourceTree = "<group>";
-		};
-		BD01469886D0DB04F7CD6275 /* HapticContext.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = HapticContext.m;
-			sourceTree = "<group>";
-		};
 		BDDBC327A8927E5F1E5B14A8 /* AccioApp.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -775,6 +721,13 @@
 			name = "Launch Screen.xib";
 			path = "Launch Screen.xib";
 			sourceTree = SOURCE_ROOT;
+		};
+		C20144E216EC863B0FF9BF5C /* AccioVibreur.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioVibreur.h;
+			sourceTree = "<group>";
 		};
 		C67A23FD1E79E2186141429B /* VideoDecoderRenderer.m */ = {
 			isa = PBXFileReference;
@@ -831,13 +784,6 @@
 			path = System/Library/Frameworks/CoreGraphics.framework;
 			sourceTree = SDKROOT;
 		};
-		D9651D964580831D1325C079 /* KeyboardSupport.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = KeyboardSupport.h;
-			sourceTree = "<group>";
-		};
 		D9DB9016E749F32B0F8E58D9 /* AccioDecouverte.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -852,13 +798,6 @@
 			path = AccioVoisinage.h;
 			sourceTree = "<group>";
 		};
-		DC9452E19B0BDA99492DED72 /* ControllerSupport.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = ControllerSupport.h;
-			sourceTree = "<group>";
-		};
 		DD6004B3095D7D1C3493C23D /* Connection.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -866,11 +805,11 @@
 			path = Connection.h;
 			sourceTree = "<group>";
 		};
-		DDBEAB712904A8A984A3369C /* ControllerSupport.m */ = {
+		DE2737C7E728B3E734079591 /* AccioToucherDirect.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
-			path = ControllerSupport.m;
+			path = AccioToucherDirect.m;
 			sourceTree = "<group>";
 		};
 		E1B6884A9D0F34549DCD6456 /* AccioOutils.h */ = {
@@ -887,11 +826,25 @@
 			path = AccioSettings.h;
 			sourceTree = "<group>";
 		};
+		E51AC621CEB8CCD9AB514949 /* AccioClavier.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioClavier.h;
+			sourceTree = "<group>";
+		};
 		EA79C13F55C384918501B57B /* StreamConfiguration.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = StreamConfiguration.h;
+			sourceTree = "<group>";
+		};
+		EAB4B98FCC4BF47996B461B4 /* AccioManettes.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioManettes.h;
 			sourceTree = "<group>";
 		};
 		EC05EF8B67DFC3FFF690771C /* AccioCatalogue.m */ = {
@@ -928,13 +881,6 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
 			path = SettingsViewController.m;
-			sourceTree = "<group>";
-		};
-		F358175A4D80C72F4ECE2C08 /* KeyboardInputField.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = KeyboardInputField.m;
 			sourceTree = "<group>";
 		};
 		F358AEA32A2A0D4540F3B6C9 /* AccioOutils.m */ = {
@@ -1030,24 +976,18 @@
 		39CAB594E8DCEDD1737898D2 /* Input */ = {
 			isa = PBXGroup;
 			children = (
-				806CC50058AEB0EE8410CB76 /* AbsoluteTouchHandler.h */,
-				ADC3914AFE7AAD57699DDCE6 /* AbsoluteTouchHandler.m */,
-				2487626CF35B6BC7A9D780F5 /* Controller.h */,
-				78FDF6D33D5F985877DF47B0 /* Controller.m */,
-				DC9452E19B0BDA99492DED72 /* ControllerSupport.h */,
-				DDBEAB712904A8A984A3369C /* ControllerSupport.m */,
-				6CB45950595C205C90730E84 /* HapticContext.h */,
-				BD01469886D0DB04F7CD6275 /* HapticContext.m */,
-				158DEC7300B42BA05B66A745 /* KeyboardInputField.h */,
-				F358175A4D80C72F4ECE2C08 /* KeyboardInputField.m */,
-				D9651D964580831D1325C079 /* KeyboardSupport.h */,
-				BAD265CEF9ADC94297F61A6A /* KeyboardSupport.m */,
-				AD1ACC731847AF602240260E /* OnScreenControls.h */,
-				9AE2CE4D165487BD47876C1F /* OnScreenControls.m */,
-				499D18790C2BFADFDD7530AE /* RelativeTouchHandler.h */,
-				0EB49190E5305BFD0DE477AD /* RelativeTouchHandler.m */,
-				6CBCF5548F7AB4AA54342A08 /* StreamView.h */,
-				4E537FFC33034DF5B3929B99 /* StreamView.m */,
+				E51AC621CEB8CCD9AB514949 /* AccioClavier.h */,
+				8F28622B489BF56908ECD15C /* AccioClavier.m */,
+				EAB4B98FCC4BF47996B461B4 /* AccioManettes.h */,
+				5F148680291C52EEC160661D /* AccioManettes.m */,
+				65028430CE914BF8D54E9C11 /* AccioPaveTactile.h */,
+				A16E1A7D4464838C4BF8EB18 /* AccioPaveTactile.m */,
+				14E7B7198D48FAC300DDA064 /* AccioToucherDirect.h */,
+				DE2737C7E728B3E734079591 /* AccioToucherDirect.m */,
+				C20144E216EC863B0FF9BF5C /* AccioVibreur.h */,
+				998B4697CF175B2BB22B5AAA /* AccioVibreur.m */,
+				818C852448C702FC3E0CE8F3 /* AccioVueFlux.h */,
+				9316B27BE5E0BB89FDCDC86E /* AccioVueFlux.m */,
 			);
 			path = Input;
 			sourceTree = "<group>";
@@ -1299,15 +1239,12 @@
 				6BDB0C16B5336498E3F0B18F /* AccioProfil.m in sources */,
 				1C7ACACA950574BF68007629 /* AccioSchema.m in sources */,
 				FD6468D7F3EA9B17547E58CD /* AccioStore.m in sources */,
-				445C9782F2E9BC758E9F03A9 /* AbsoluteTouchHandler.m in sources */,
-				FF7D12D0373FFE683DDD7562 /* Controller.m in sources */,
-				267C61C7DA40A7DCCA021A20 /* ControllerSupport.m in sources */,
-				DE66FE26526F34118C66CD70 /* HapticContext.m in sources */,
-				21627756A47F82E84EF8A0C9 /* KeyboardInputField.m in sources */,
-				BFBFC74F8EAD241FDD9401C7 /* KeyboardSupport.m in sources */,
-				BE7EF2E0D9F0438F8530F5B8 /* OnScreenControls.m in sources */,
-				976DADFC261C96C6A7EB3308 /* RelativeTouchHandler.m in sources */,
-				4178A3ABCBC53285A64E68A4 /* StreamView.m in sources */,
+				3C9FFF82031DBC916C10DAC8 /* AccioClavier.m in sources */,
+				76D4AE5E7237C3F9497C2190 /* AccioManettes.m in sources */,
+				C43B317DC2F51C04595FA46C /* AccioPaveTactile.m in sources */,
+				18430E1941B95490DE21B69A /* AccioToucherDirect.m in sources */,
+				4F80C00C3E921045D7B24A59 /* AccioVibreur.m in sources */,
+				3C0AC3CD73A71302A33D5F6D /* AccioVueFlux.m in sources */,
 				8A9D25B68A88B3CA2F39A4B2 /* AccioCatalogue.m in sources */,
 				0EE6FF86F392371D83FFF529 /* AccioDecouverte.m in sources */,
 				BEAF02E1EB5E6A73ACEDA347 /* AccioReveil.m in sources */,
