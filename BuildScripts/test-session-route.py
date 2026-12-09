@@ -1,4 +1,4 @@
-"""Exécute le lancement et le routage iOS réels sans moteur Moonlight lié."""
+"""Exécute le lancement et le routage iOS réels sans moteur natif lié."""
 from pathlib import Path
 import subprocess
 import tempfile

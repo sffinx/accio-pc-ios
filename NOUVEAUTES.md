@@ -20,7 +20,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 ## 0.13.7-alpha
 
 - Sessions iOS exclusivement Punktfunk, avec conservation des gestes et des réglages actuels.
-- Retrait des anciens tests réseau Moonlight à la fermeture d'une session Punktfunk.
+- Retrait des anciens tests réseau à la fermeture d'une session Punktfunk.
 
 ## 0.13.6-alpha
 

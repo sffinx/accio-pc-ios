@@ -4064,7 +4064,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     [self bureauPasteText:text];
 }
 
-// The PC clipboard helper (mutual TLS, port = Sunshine HTTP port - 3), by every way to the PC:
+// The PC clipboard helper (mutual TLS, port = the PC's HTTP port - 3), by every way to the PC:
 // the stream's own address, then the home address when the iPhone is on that network, then the
 // relay of "Accès partout". They are tried at once (BureauHelperRace).
 - (NSArray<NSArray *> *)bureauHelperTargets {

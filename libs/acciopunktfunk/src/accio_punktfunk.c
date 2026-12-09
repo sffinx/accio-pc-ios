@@ -25,7 +25,7 @@ PunktfunkStatus AccioPunktfunkMousePosition(PunktfunkConnection *c,
                                           int16_t x, int16_t y,
                                           int16_t width, int16_t height) {
     if (width < 2 || height < 2) return PUNKTFUNK_STATUS_INVALID_ARG;
-    /* Moonlight transmet width-1 et height-1 : le dernier pixel atteint le bord. */
+    /* L'appelant transmet width-1 et height-1 : le dernier pixel atteint le bord. */
     PunktfunkInputEvent e = {0};
     e.kind = PUNKTFUNK_INPUT_KIND_MOUSE_MOVE_ABS;
     e.x = x;

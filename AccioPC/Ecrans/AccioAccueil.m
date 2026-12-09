@@ -6758,7 +6758,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     return BureauIPv4(ip, p) && p[0] == 100 && p[1] >= 64 && p[1] <= 127;
 }
 
-// Each paired PC's addresses on its home network: its own answer there (Sunshine's local
+// Each paired PC's addresses on its home network: its own answer there (the PC's local
 // address), or its endpoints seen by Tailscale while the relay reaches it. With Tailscale paused,
 // off or starting, the search finds it there when the iPhone is on that network (AccioRoutes).
 // Its Tailscale address is kept too: the list knows which PC the relay reaches.
@@ -6818,12 +6818,12 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     }
 }
 
-// Paired PCs get the relay address 127.0.0.1:<their Sunshine HTTP port>; their
+// Paired PCs get the relay address 127.0.0.1:<their HTTP port>; their
 // other addresses stay, so the Tailscale app (VPN) or the home network still work as well.
 - (void)bureauUseRelayAddress {
     @synchronized (hostList) {
         for (AccioHost *host in hostList) {
-            // Only PCs already paired with this phone; port = the PC's Sunshine HTTP port
+            // Only PCs already paired with this phone; port = the PC's HTTP port
             // (pairing state is only known once the PC answers, which needs the relay: the
             // certificate saved at pairing says it instead)
             if (host.serverCert == nil) {
@@ -8367,7 +8367,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     }
     done = YES;
     NSString *what = args[at + 1];
-    NSArray<NSString *> *names = @[@"PC Bureau", @"PC Salon", @"Portable de Sofiane", @"Mini PC du grenier"];
+    NSArray<NSString *> *names = @[@"PC Bureau", @"PC Salon", @"PC portable", @"Mini PC du grenier"];
     NSMutableArray<AccioHost *> *hosts = [NSMutableArray array];
     for (NSUInteger i = 0; i < names.count; i++) {
         AccioHost *host = [[AccioHost alloc] init];
