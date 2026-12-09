@@ -6,11 +6,11 @@
 
 // Only the surrounding platform and transport are substituted. The catalogue,
 // identity binding and response construction below come from production sources.
-#define Log(...) ((void)0)
+#define AccioTrace(...) ((void)0)
 #define BureauDiagEvent(...) ((void)0)
 enum { PairStateUnpaired, PairStatePaired };
 enum { StateOffline, StateOnline };
-@interface TemporaryHost : NSObject
+@interface AccioHost : NSObject
 @property(copy) NSString *uuid;
 @property(copy) NSData *serverCert;
 @property(copy) NSData *nativeServerPin;
@@ -26,19 +26,17 @@ enum { StateOffline, StateOnline };
 @property(copy) NSString *ipv6Address;
 - (BOOL)usesNativeTransport;
 @end
-@interface TemporaryApp : NSObject
+@interface AccioApp : NSObject
 @property(copy) NSString *id;
 @property(copy) NSString *name;
-@property(strong) TemporaryHost *host;
+@property(strong) AccioHost *host;
 @end
-@implementation TemporaryApp
+@implementation AccioApp
 @end
-@interface AppListResponse : NSObject
-@property NSInteger statusCode;
-@property(copy) NSString *statusMessage;
-- (instancetype)initWithAppList:(NSSet *)apps;
-- (NSSet *)getAppList;
-- (BOOL)isStatusOk;
+@interface AccioCatalogue : NSObject
+@property(readonly) NSSet *apps;
+@property(readonly, copy) NSString *erreur;
++ (AccioCatalogue *)duPC:(AccioHost *)host;
 @end
 static NSString *liveAddress;
 static NSData *liveCertificate;
@@ -56,43 +54,20 @@ static NSDictionary *liveState;
     return liveAddress.length && [certificate isEqual:liveCertificate] ? liveState : nil;
 }
 @end
-static NSUInteger historicalRequests;
-@interface HttpManager : NSObject
-- (instancetype)initWithHost:(TemporaryHost *)host;
-- (id)newAppListRequest;
-- (void)executeRequestSynchronously:(AppListResponse *)response;
+@interface AccioRoutes : NSObject
++ (NSDictionary *)bureauNativeRouteForHost:(AccioHost *)host;
++ (NSArray<NSString *> *)bureauAddressesForHost:(AccioHost *)host;
++ (NSArray<NSString *> *)bureauControlAddressesForHost:(AccioHost *)host;
++ (void)bureauLearnNativeRouteForHost:(AccioHost *)host state:(NSDictionary *)state;
++ (NSString *)bureauNativeTailnetAddressForHost:(AccioHost *)host;
 @end
-@implementation HttpManager
-- (instancetype)initWithHost:(TemporaryHost *)host { (void)host; return [super init]; }
-- (id)newAppListRequest { return nil; }
-- (void)executeRequestSynchronously:(AppListResponse *)response {
-    historicalRequests++;
-    response.statusCode = 200;
-}
-@end
-@interface HttpRequest : NSObject
-+ (AppListResponse *)requestForResponse:(AppListResponse *)response withUrlRequest:(id)request;
-@end
-@implementation HttpRequest
-+ (AppListResponse *)requestForResponse:(AppListResponse *)response withUrlRequest:(id)request {
-    (void)request;
-    return [response initWithAppList:[NSSet set]];
-}
-@end
-@interface ConnectionHelper : NSObject
-+ (AppListResponse *)getAppListForHost:(TemporaryHost *)host;
-@end
-@interface DiscoveryWorker : NSOperation {
+@interface AccioSonde : NSOperation {
     NSTimeInterval _nativeRouteSearchAt;
     NSUInteger _nativeRoutePeerOffset;
 }
-@property(strong) TemporaryHost *host;
+@property(strong) AccioHost *host;
 - (void)discoverNativeRoute;
 - (BOOL)discoverNativeHost;
-+ (NSArray<NSString *> *)bureauAddressesForHost:(TemporaryHost *)host;
-+ (NSArray<NSString *> *)bureauControlAddressesForHost:(TemporaryHost *)host;
-+ (void)bureauLearnNativeRouteForHost:(TemporaryHost *)host state:(NSDictionary *)state;
-+ (NSString *)bureauNativeTailnetAddressForHost:(TemporaryHost *)host;
 @end
 static BOOL nativeRelayReady;
 static int MBTailscaleNativeRoute(const char *key, const char *ip, int base) {
@@ -127,15 +102,15 @@ static int MBTailscaleNativeFinishProbe(const char *key, int base, int authentic
 static BOOL BureauRelayUp;
 static BOOL onLAN = YES;
 static BOOL BureauOnPhoneLAN(NSString *ip) { (void)ip; return onLAN; }
-@interface Utils : NSObject
-+ (unsigned short)addressPortStringToPort:(NSString *)address;
-+ (NSString *)addressAndPortToAddressPortString:(NSString *)address port:(unsigned short)port;
+@interface AccioAdresse : NSObject
++ (unsigned short)port:(NSString *)address;
++ (NSString *)avecHote:(NSString *)address port:(unsigned short)port;
 @end
-@implementation Utils
-+ (unsigned short)addressPortStringToPort:(NSString *)address {
+@implementation AccioAdresse
++ (unsigned short)port:(NSString *)address {
     return (unsigned short)[address componentsSeparatedByString:@":"].lastObject.intValue;
 }
-+ (NSString *)addressAndPortToAddressPortString:(NSString *)address port:(unsigned short)port {
++ (NSString *)avecHote:(NSString *)address port:(unsigned short)port {
     return [NSString stringWithFormat:@"%@:%u", address, port];
 }
 @end
@@ -143,7 +118,7 @@ static BOOL BureauOnPhoneLAN(NSString *ip) { (void)ip; return onLAN; }
 
 int main(void) {
     @autoreleasepool {
-        TemporaryHost *host = [TemporaryHost new];
+        AccioHost *host = [AccioHost new];
         host.uuid = NSUUID.UUID.UUIDString;
         host.serverCert = [@"pinned-test-identity" dataUsingEncoding:NSUTF8StringEncoding];
         host.nativeServerPin = [NSMutableData dataWithLength:32];
@@ -155,28 +130,27 @@ int main(void) {
         @try {
             [defaults setObject:host.serverCert forKey:key];
             assert([host usesNativeTransport]);
-            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
-            assert(historicalRequests == 0);
+            assert([AccioCatalogue duPC:host].apps == nil);
             liveAddress = @"127.0.0.1:48989";
             liveCertificate = host.serverCert;
             NSDictionary *transport = @{@"moteur":@"natif", @"protocole":@1, @"port":@48998,
                 @"empreinte":@"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"};
             liveState = @{@"type":@"pc.etat", @"diffusion":transport};
-            AppListResponse *fresh = [ConnectionHelper getAppListForHost:host];
-            assert(fresh.isStatusOk && fresh.getAppList.count == 1);
-            TemporaryApp *desktop = fresh.getAppList.anyObject;
+            AccioCatalogue *fresh = [AccioCatalogue duPC:host];
+            assert(fresh.apps.count == 1);
+            AccioApp *desktop = fresh.apps.anyObject;
             assert([desktop.name isEqual:@"Bureau"] && [desktop.id isEqual:@"1"]);
             desktop.id = @"custom-existing-id";
             desktop.name = @"Desktop";
             host.appList = [NSSet setWithObject:desktop];
-            assert([ConnectionHelper getAppListForHost:host].getAppList.anyObject == desktop);
+            assert([AccioCatalogue duPC:host].apps.anyObject == desktop);
             host.pairState = PairStateUnpaired;
-            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert([AccioCatalogue duPC:host].apps == nil);
             host.pairState = PairStatePaired;
             // A reloaded host has no native metadata until the new channel authenticates.
             host.nativeServerPin = nil;
             host.nativePort = 0;
-            assert([[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert([AccioCatalogue duPC:host].apps != nil);
             assert(host.nativeServerPin.length == 32 && host.nativePort == 48998);
             assert([host.activeAddress isEqual:liveAddress]);
             for (NSDictionary *invalid in @[@{}, @{@"port":@0}, @{@"port":@YES},
@@ -186,16 +160,15 @@ int main(void) {
                 if (invalid.count) [bad addEntriesFromDictionary:invalid];
                 else [bad removeAllObjects];
                 liveState = @{@"type":@"pc.etat", @"diffusion":bad};
-                assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+                assert([AccioCatalogue duPC:host].apps == nil);
             }
             liveState = nil;
-            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert([AccioCatalogue duPC:host].apps == nil);
             liveState = @{@"type":@"pc.etat", @"diffusion":transport};
             liveCertificate = [NSData data];
-            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert([AccioCatalogue duPC:host].apps == nil);
             liveCertificate = host.serverCert;
-            assert(historicalRequests == 0);
-            DiscoveryWorker *discovery = [DiscoveryWorker new];
+            AccioSonde *discovery = [AccioSonde new];
             discovery.host = host;
             host.nativeServerPin = nil;
             assert([discovery discoverNativeHost] && host.state == StateOffline);
@@ -210,49 +183,49 @@ int main(void) {
             [defaults setObject:@{host.uuid:@[@"192.0.2.10"]} forKey:@"MoonlightBureauLanIPs"];
             for (int relay = 0; relay < 2; relay++) {
                 BureauRelayUp = relay;
-                NSArray *routes = [DiscoveryWorker bureauAddressesForHost:host];
+                NSArray *routes = [AccioRoutes bureauAddressesForHost:host];
                 assert(([routes isEqual:@[@"192.0.2.10:52989"]]));
             }
             host.nativePort = 0; // Reloaded from Core Data, without live metadata.
-            assert(([[DiscoveryWorker bureauAddressesForHost:host] isEqual:@[@"192.0.2.10:52989"]]));
+            assert(([[AccioRoutes bureauAddressesForHost:host] isEqual:@[@"192.0.2.10:52989"]]));
             host.externalAddress = @"198.51.100.10:52989";
             liveAddress = host.externalAddress;
-            assert([[DiscoveryWorker bureauControlAddressesForHost:host].firstObject isEqual:liveAddress]);
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
+            assert([[AccioRoutes bureauControlAddressesForHost:host].firstObject isEqual:liveAddress]);
+            assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
             liveAddress = @"203.0.113.10:52989"; // A stale route cannot introduce a new candidate.
-            assert(![[DiscoveryWorker bureauControlAddressesForHost:host] containsObject:liveAddress]);
+            assert(![[AccioRoutes bureauControlAddressesForHost:host] containsObject:liveAddress]);
             host.address = @"127.0.0.1:48989";
             host.localAddress = @"192.0.2.10:52989";
             host.externalAddress = nil;
             liveAddress = nil;
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
+            assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
             NSMutableDictionary *nativeTransport = [transport mutableCopy];
             nativeTransport[@"port"] = @52998;
             NSDictionary *routedState = @{@"diffusion":nativeTransport, @"acces":@{@"adresse":@"100.64.0.10"}};
-            [DiscoveryWorker bureauLearnNativeRouteForHost:host state:routedState];
-            assert([[DiscoveryWorker bureauNativeTailnetAddressForHost:host] isEqual:@"100.64.0.10"]);
+            [AccioRoutes bureauLearnNativeRouteForHost:host state:routedState];
+            assert([[AccioRoutes bureauNativeTailnetAddressForHost:host] isEqual:@"100.64.0.10"]);
             nativeRelayReady = YES;
             NSString *nativeRelay = @"127.0.0.1:55003";
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
             BureauRelayUp = NO;
             // Readiness belongs to this PC, not the historical globally selected PC.
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
             nativeRelayReady = NO;
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
+            assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
             onLAN = NO;
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
             for (id invalidIP in @[@YES, @"192.168.1.1", @"100.128.0.1", @"100.64.0.1:123"]) {
-                [DiscoveryWorker bureauLearnNativeRouteForHost:host state:
+                [AccioRoutes bureauLearnNativeRouteForHost:host state:
                     @{@"diffusion":nativeTransport, @"acces":@{@"adresse":invalidIP}}];
-                assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+                assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
             }
-            [DiscoveryWorker bureauLearnNativeRouteForHost:host state:
+            [AccioRoutes bureauLearnNativeRouteForHost:host state:
                 @{@"diffusion":nativeTransport, @"acces":@{@"adresse":@""}}];
-            assert(![[DiscoveryWorker bureauAddressesForHost:host] containsObject:nativeRelay]);
-            [DiscoveryWorker bureauLearnNativeRouteForHost:host state:routedState];
-            assert([DiscoveryWorker bureauAddressesForHost:nil].count == 0);
-            assert([DiscoveryWorker bureauControlAddressesForHost:nil].count == 0);
-            assert([DiscoveryWorker bureauControlAddressesForHost:[TemporaryHost new]].count == 0);
+            assert(![[AccioRoutes bureauAddressesForHost:host] containsObject:nativeRelay]);
+            [AccioRoutes bureauLearnNativeRouteForHost:host state:routedState];
+            assert([AccioRoutes bureauAddressesForHost:nil].count == 0);
+            assert([AccioRoutes bureauControlAddressesForHost:nil].count == 0);
+            assert([AccioRoutes bureauControlAddressesForHost:[AccioHost new]].count == 0);
             // First remote connection with no route learned on LAN. Only the
             // peer authenticated with the paired certificate may become a route.
             NSString *routeKey = [@"AccioNativeRoute." stringByAppendingString:host.uuid];
@@ -262,48 +235,47 @@ int main(void) {
             host.nativeServerPin = nil;
             nativeRelayReady = NO;
             candidatePeers = @[@"100.64.0.9", @"100.64.0.10"];
-            DiscoveryWorker *cold = [DiscoveryWorker new];
+            AccioSonde *cold = [AccioSonde new];
             cold.host = host;
             assert([cold discoverNativeHost]);
             assert(probeCalls == 2 && rejectedProbes == 1 && adoptedProbes == 1);
             assert(host.state == StateOffline); // Route discovery is not pc.etat.
             assert([[defaults dictionaryForKey:routeKey][@"ip"] isEqual:@"100.64.0.10"]);
-            assert([[DiscoveryWorker bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
             [cold discoverNativeRoute];
             assert(probeCalls == 2); // No repeated scan within the backoff.
             [defaults removeObjectForKey:routeKey];
-            DiscoveryWorker *cancelled = [DiscoveryWorker new];
+            AccioSonde *cancelled = [AccioSonde new];
             cancelled.host = host;
             [cancelled cancel];
             [cancelled discoverNativeRoute];
             assert(probeCalls == 2);
             host.pairState = PairStateUnpaired;
-            DiscoveryWorker *unpaired = [DiscoveryWorker new];
+            AccioSonde *unpaired = [AccioSonde new];
             unpaired.host = host;
             [unpaired discoverNativeRoute];
             assert(probeCalls == 2);
             host.pairState = PairStatePaired;
             validProbeCertificate = NO;
-            DiscoveryWorker *wrongCertificate = [DiscoveryWorker new];
+            AccioSonde *wrongCertificate = [AccioSonde new];
             wrongCertificate.host = host;
             [wrongCertificate discoverNativeRoute];
             assert(probeCalls == 4 && adoptedProbes == 1 && ![defaults objectForKey:routeKey]);
             validProbeCertificate = YES;
             allowProbeAdoption = NO;
-            DiscoveryWorker *paused = [DiscoveryWorker new];
+            AccioSonde *paused = [AccioSonde new];
             paused.host = host;
             [paused discoverNativeRoute];
             assert(probeCalls == 6 && adoptedProbes == 1 && ![defaults objectForKey:routeKey]);
             candidatePeers = nil;
             allowProbeAdoption = YES;
-            [DiscoveryWorker bureauLearnNativeRouteForHost:host state:routedState];
+            [AccioRoutes bureauLearnNativeRouteForHost:host state:routedState];
             host.serverCert = [@"different-identity" dataUsingEncoding:NSUTF8StringEncoding];
             assert(![host usesNativeTransport]);
-            assert([DiscoveryWorker bureauNativeTailnetAddressForHost:host] == nil);
-            assert(![[DiscoveryWorker bureauAddressesForHost:host] containsObject:nativeRelay]);
+            assert([AccioRoutes bureauNativeTailnetAddressForHost:host] == nil);
+            assert(![[AccioRoutes bureauAddressesForHost:host] containsObject:nativeRelay]);
             assert(![discovery discoverNativeHost]);
-            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
-            assert(historicalRequests == 0);
+            assert([AccioCatalogue duPC:host].apps == nil);
             puts("Catalogue natif : identité, canal, cache et refus des anciens transports vérifiés.");
         } @finally {
             [defaults removeObjectForKey:key];

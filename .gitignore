@@ -1,10 +1,14 @@
-**/xcuserdata/
-**/*.xcscmblueprint
-**/xcschemes/*.xcscheme
-.DS_Store
-Build
-DerivedData
+# Xcode : réglages propres à chaque poste et schémas générés
+xcuserdata/
+*.xcscmblueprint
+*.xcscheme
+# Sorties de compilation
+Build/
+DerivedData/
+# Bibliothèques Rust compilées et en-tête généré
 libs/acciocode/target/
 libs/acciocode/lib/
 libs/acciopunktfunk/lib/
 libs/acciopunktfunk/include/punktfunk_core.h
+# macOS
+.DS_Store

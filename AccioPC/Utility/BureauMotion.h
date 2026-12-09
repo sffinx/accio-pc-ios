@@ -183,7 +183,7 @@ static inline void BureauPresentMessage(UIViewController *from, UIViewController
 
 // The stream screen tells the PC list where its hearth is, hides its controls while the session
 // opens from the PC's row, and says whether its fire flies back when the session ends
-// (BureauHearthAnimator in MainFrameViewController.m)
+// (BureauHearthAnimator in AccioAccueil.m)
 @protocol BureauHearthTransitionTarget <NSObject>
 - (CGRect)bureauHearthFrameInView:(UIView *)view;   // CGRectNull once the PC picture is there
 - (CGRect)bureauHearthPlaceInView:(UIView *)view;   // where it sits, also once the picture is there

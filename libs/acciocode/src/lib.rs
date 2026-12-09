@@ -328,7 +328,7 @@ mod tests {
     use std::net::TcpListener;
 
     /// PC simulé avec les mêmes primitives. L'essai contre le code du PC lui-même :
-    /// `verifier-code-manuel.ps1` (dossier « Client - Téléphone » du PC de Sofiane).
+    /// `verifier-code-manuel.ps1` (outil de vérification sur le PC).
     fn pc(code: &str, contenu: &[u8], lecture: &mut impl BufRead, ecriture: &mut impl Write) {
         let mut entete = String::new();
         lecture.read_line(&mut entete).expect("entête");

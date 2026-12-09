@@ -37,6 +37,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          # Historique complet : verifier-provenance.py passe git blame sur tout le dépôt
+          fetch-depth: 0
 
       - name: Version et nouveautés
         # Version publiée et texte « Quoi de neuf » : la première section de NOUVEAUTES.md. Refuse une
@@ -102,8 +104,17 @@ jobs:
       - name: Proportions vidéo et coordonnées de la souris
         run: python3 BuildScripts/test-video-geometry.py
 
+      - name: En-tête de séquence AV1 et boîte av1C
+        run: python3 BuildScripts/test-av1.py
+
       - name: Modes écran (capacités et choix par PC)
         run: python3 BuildScripts/test-screen-modes.py
+
+      - name: Base locale (données de la version 160)
+        run: python3 BuildScripts/test-donnees.py
+
+      - name: Identité TLS neuve
+        run: python3 BuildScripts/test-identite.py
 
       - name: Go (Tailscale intégré)
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -176,6 +187,21 @@ jobs:
           export DERIVED_FILE_DIR="$RUNNER_TEMP/accio-native-build"
           /bin/bash BuildScripts/Punktfunk/build.sh
 
+      - name: Licences et mentions des composants tiers
+        # Aucune GPL, LGPL ni AGPL dans l'IPA. Les textes de licence de tout ce qui est lié dans
+        # l'appli vont dans ComposantsTiers.txt, que « Package IPA » place dans l'appli.
+        env:
+          RUSTUP_TOOLCHAIN: 1.96.0
+        run: >-
+          python3 BuildScripts/verifier-licences.py --punktfunk "$RUNNER_TEMP/accio-punktfunk" --go
+          --toolchain 1.96.0 --mentions "$RUNNER_TEMP/ComposantsTiers.txt"
+
+      - name: Projet Xcode à jour
+        run: python3 BuildScripts/generer-projet.py --verifier
+
+      - name: Provenance du code
+        run: python3 BuildScripts/verifier-provenance.py | tail -40
+
       # Le SDK dépend de sa recette épinglée, pas du code UIKit compilé ensuite.
       - name: Conserver le SDK natif compilé
         if: steps.cache_natif.outputs.cache-hit != 'true'
@@ -191,10 +217,16 @@ jobs:
       - name: Build Release (iphoneos, non signé)
         run: |
           set -o pipefail
-          xcodebuild -project AccioPC.xcodeproj -scheme AccioPC -configuration Release \
+          # Toutes les erreurs en une compilation, pas seulement celles du premier fichier en échec.
+          defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+          if ! xcodebuild -project AccioPC.xcodeproj -scheme AccioPC -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
-            build 2>&1 | tee build.log | tail -200
+            build 2>&1 | tee build.log | tail -200; then
+            echo "Erreurs du compilateur :"
+            grep -E "(error|fatal error):" build.log | sed "s#${GITHUB_WORKSPACE}/##g" | sort -u
+            exit 1
+          fi
           # Only the last 200 lines are shown above: the warnings of the compiler, earlier in the log,
           # did not show when the build succeeded. They are listed here, once each.
           echo "Avertissements du compilateur :"
@@ -206,12 +238,15 @@ jobs:
           test -n "$APP"
           mkdir Payload
           cp -R "$APP" Payload/
+          # Mentions des composants tiers, dans l'appli sans écran pour les afficher
+          cp "$RUNNER_TEMP/ComposantsTiers.txt" "Payload/$(basename "$APP")/"
           # Numéro de build = numéro de run : SideStore exige qu'il corresponde au buildVersion de la source
           PLIST="Payload/$(basename "$APP")/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$PLIST"
           # Version de NOUVEAUTES.md (0.x.y-alpha), une par publication
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$PLIST"
           zip -qry AccioPC.ipa Payload
+          unzip -l AccioPC.ipa 'Payload/*.app/ComposantsTiers.txt'
           ls -l AccioPC.ipa
           shasum -a 256 AccioPC.ipa
 

@@ -1,0 +1,6 @@
+// En-tête importé avant chaque fichier source de l’appli.
+
+#ifdef __OBJC__
+#import <UIKit/UIKit.h>
+#import "Journal.h"
+#endif

@@ -2,10 +2,7 @@
 #import <Foundation/Foundation.h>
 #import "../../AccioPC/Network/BureauNativeDiscovery.h"
 #define CHECK(v) do { if (!(v)) { fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #v); exit(1); } } while (0)
-@interface Utils : NSObject
-+ (NSData *)hexToBytes:(NSString *)hex;
-+ (NSString *)addressAndPortToAddressPortString:(NSString *)address port:(unsigned short)port;
-@end
+#import "AccioOutils.h"
 #include "association-under-test.inc"
 
 int main(void) {

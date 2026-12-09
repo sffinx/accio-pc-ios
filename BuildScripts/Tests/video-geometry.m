@@ -19,20 +19,21 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
 - (void)layoutSubviews {}
 @end
 
-@interface StreamView : ViewBase {
-    float streamAspectRatio;
+@interface AccioVueFlux : ViewBase {
+    float _proportions;
 }
 @property CGRect bounds;
 @property (strong) CALayer *layer;
 @property (readonly) CGSize bureauVideoSize;
 @property unsigned layouts;
 - (void)bureauSetVideoSize:(CGSize)size;
-- (CGSize)getVideoAreaSize;
-- (CGPoint)adjustCoordinatesForVideoArea:(CGPoint)point;
+- (CGSize)tailleImage;
+- (CGRect)cadreImage;
+- (CGPoint)pointDansImage:(CGPoint)point;
 - (void)setNeedsLayout;
 - (void)layoutIfNeeded;
 @end
-@implementation StreamView
+@implementation AccioVueFlux
 - (void)setNeedsLayout { self.layouts++; }
 - (void)layoutIfNeeded { [self layoutSubviews]; }
 #include "view-under-test.inc"
@@ -40,10 +41,10 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
 
 @interface Renderer : NSObject {
 @public
-    StreamView *_view;
+    AccioVueFlux *_vue;
     BOOL _nativeConnection;
-    CMVideoFormatDescriptionRef formatDesc;
-    float _streamAspectRatio;
+    CMVideoFormatDescriptionRef _description;
+    float _proportions;
 }
 - (void)bureauApplyNativeVideoGeometry;
 @end
@@ -52,10 +53,10 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
 @end
 
 static void format(Renderer *renderer, int width, int height, NSDictionary *extensions) {
-    if (renderer->formatDesc) CFRelease(renderer->formatDesc);
-    renderer->formatDesc = NULL;
+    if (renderer->_description) CFRelease(renderer->_description);
+    renderer->_description = NULL;
     OSStatus status = CMVideoFormatDescriptionCreate(kCFAllocatorDefault, kCMVideoCodecType_HEVC,
-        width, height, (__bridge CFDictionaryRef)extensions, &renderer->formatDesc);
+        width, height, (__bridge CFDictionaryRef)extensions, &renderer->_description);
     NSCAssert(status == noErr, @"Format synthétique CoreMedia refusé");
     [renderer bureauApplyNativeVideoGeometry];
 }
@@ -64,8 +65,8 @@ static void near(CGFloat actual, CGFloat expected) {
     NSCAssert(fabs(actual - expected) < 0.001, @"Géométrie incorrecte : %.6f != %.6f", actual, expected);
 }
 
-static void checkArea(StreamView *view, CGSize expected) {
-    CGSize area = [view getVideoAreaSize];
+static void checkArea(AccioVueFlux *view, CGSize expected) {
+    CGSize area = [view tailleImage];
     near(area.width, expected.width);
     near(area.height, expected.height);
     CALayer *picture = view.layer.sublayers.firstObject;
@@ -74,21 +75,21 @@ static void checkArea(StreamView *view, CGSize expected) {
     near(picture.position.x, CGRectGetMidX(view.bounds));
     near(picture.position.y, CGRectGetMidY(view.bounds));
     // Both the physical mouse and absolute touch use these existing coordinates.
-    CGPoint first = [view adjustCoordinatesForVideoArea:CGPointMake(-100, -100)];
-    CGPoint last = [view adjustCoordinatesForVideoArea:CGPointMake(10000, 10000)];
+    CGPoint first = [view pointDansImage:CGPointMake(-100, -100)];
+    CGPoint last = [view pointDansImage:CGPointMake(10000, 10000)];
     near(first.x, 0); near(first.y, 0);
     near(last.x, expected.width); near(last.y, expected.height);
 }
 
 int main(void) {
     @autoreleasepool {
-        StreamView *view = [StreamView new];
+        AccioVueFlux *view = [AccioVueFlux new];
         view.bounds = CGRectMake(0, 0, 814, 410);
         view.layer = [CALayer layer];
         [view.layer addSublayer:[AVSampleBufferDisplayLayer layer]];
         [view bureauSetVideoSize:CGSizeMake(2442, 1230)];
         Renderer *renderer = [Renderer new];
-        renderer->_view = view;
+        renderer->_vue = view;
         renderer->_nativeConnection = YES;
         [renderer bureauApplyNativeVideoGeometry]; // No format yet.
         NSCAssert(events == 0, @"Format absent pris en compte");
@@ -96,7 +97,7 @@ int main(void) {
         // The reported build 152 failure: requested phone mode, actual 16:9 desktop.
         format(renderer, 2560, 1440, nil);
         checkArea(view, CGSizeMake(410 * 16.0 / 9.0, 410));
-        near(renderer->_streamAspectRatio, 16.0 / 9.0);
+        near(renderer->_proportions, 16.0 / 9.0);
         NSCAssert(events == 1, @"Changement non enregistré");
         unsigned layouts = view.layouts;
         [renderer bureauApplyNativeVideoGeometry];
@@ -151,7 +152,7 @@ int main(void) {
         renderer->_nativeConnection = NO;
         format(renderer, 1920, 1080, nil);
         near(view.bureauVideoSize.width / view.bureauVideoSize.height, 1.25);
-        CFRelease(renderer->formatDesc);
+        CFRelease(renderer->_description);
         puts("Géométrie validée : écran réel, rotation, zoom, pointeur, recadrage et pixels.");
     }
     return 0;

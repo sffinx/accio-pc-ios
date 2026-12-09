@@ -1,0 +1,8 @@
+9eb7f78e680258e33e5a63daa1d6a52f316c900c # Isoler le projet AccioPC et retirer la bibliothèque réseau historique
+78f8c53142b46b5062d2765783cfd508b128c21f # Nettoyer les noms iOS et rétablir les parcours natifs sans perdre les réglages
+5e33fb1cd5e6497c681b0524ea40d05ce4343d01 # Actualiser les en-têtes Accio PC sans changer le code ni les attributions
+7dca9a0f921363de22cc8330df9ca7f9dee9dbf7 # Renommer mécaniquement les appels vers les nouvelles pièces
+1d9f5bf0d583827659db71ad19c3ac8e351aabd2 # Renommer mécaniquement les appels vers les nouvelles pièces réseau
+8e687594cd6f41f8abc0438d68b39208ccb831cf # Renommer mécaniquement les appels vers les nouvelles pièces d'entrée
+10a6840d633b5d6795186935be8696a5f10b479f # Renommer mécaniquement les appels vers la nouvelle diffusion
+4d461c9fedc0c24bd56ff658b9a5ff76180d1e53 # Renommer mécaniquement les références aux écrans réécrits

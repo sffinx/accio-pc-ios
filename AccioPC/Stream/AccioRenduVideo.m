@@ -1,0 +1,451 @@
+#include "../Compatibility/InstallationIdentity.h"
+#import "../Stream/StreamInput.h"
+#import "AccioRenduVideo.h"
+#import "AccioConnexion.h"
+#import "AccioAV1.h"
+#import "../Utility/BureauDiag.h"
+#import "AccioVueFlux.h"
+
+#include <stdatomic.h>
+
+// H.264 and HEVC arrive in Annex B (00 00 01 before each unit); the decoder wants each unit
+// preceded by its length on 4 bytes instead.
+enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
+
+@implementation AccioRenduVideo {
+    AccioVueFlux *_vue;
+    id<AccioSessionDelegue> _delegue;
+    float _proportions;
+    BOOL _imageReguliere;
+    AVSampleBufferDisplayLayer *_couche;
+    CADisplayLink *_horloge;
+    int _format;
+    int _imagesParSeconde;
+    NSMutableArray<NSData *> *_parametres;   // SPS, PPS and VPS of the coming full picture
+    CMVideoFormatDescriptionRef _description;
+    NSData *_maitrise;                        // HDR mastering display colour volume
+    NSData *_lumiere;                         // HDR content light level
+    // Accio PC: back from the background, the picture restarts from a fresh layer
+    BOOL bureauResetPending;
+    PunktfunkConnection *_nativeConnection;
+    uint64_t _nativePtsOrigin;
+    BOOL _nativeHasPts;
+    atomic_int _nativeStatus;
+    atomic_bool _nativeHdr;
+    PunktfunkHostTiming _nativeTiming[64];
+    unsigned _nativeTimingCount;
+    unsigned _nativeTimingNext;
+}
+
+- (instancetype)initAvecVue:(AccioVueFlux *)vue delegue:(id<AccioSessionDelegue>)delegue
+                 proportions:(float)proportions imageReguliere:(BOOL)imageReguliere {
+    self = [super init];
+    if (self) {
+        _vue = vue;
+        _delegue = delegue;
+        _proportions = proportions;
+        _imageReguliere = imageReguliere;
+        _parametres = [NSMutableArray array];
+        [self nouvelleCouche];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [self oublierDescription];
+}
+
+- (void)oublierDescription {
+    if (_description) CFRelease(_description);
+    _description = NULL;
+}
+
+// A fresh layer, hidden until the next full picture so the loading screen stays visible.
+// Its size keeps the PC's proportions itself: the aspect gravity would follow the pixel aspect
+// written in the bitstream, and the touch positions computed by AccioVueFlux would drift.
+- (void)nouvelleCouche {
+    AVSampleBufferDisplayLayer *couche = [AVSampleBufferDisplayLayer new];
+    couche.backgroundColor = UIColor.blackColor.CGColor;
+    CGRect cadre = _vue.bounds;
+    CGSize taille = cadre.size;
+    if (taille.width > taille.height * _proportions) {
+        taille.width = taille.height * _proportions;
+    } else {
+        taille.height = taille.width / _proportions;
+    }
+    couche.bounds = (CGRect){CGPointZero, taille};
+    couche.position = CGPointMake(CGRectGetMidX(cadre), CGRectGetMidY(cadre));
+    couche.videoGravity = AVLayerVideoGravityResize;
+    couche.hidden = YES;
+    if (_couche) {
+        [_vue.layer replaceSublayer:_couche with:couche];
+    } else {
+        [_vue.layer addSublayer:couche];
+    }
+    _couche = couche;
+    [self oublierDescription];
+}
+
+- (void)preparerFormat:(int)format imagesParSeconde:(int)imagesParSeconde {
+    _format = format;
+    _imagesParSeconde = imagesParSeconde;
+}
+
+- (void)demarrer {
+    float rythme = _imagesParSeconde;
+    _horloge = [CADisplayLink displayLinkWithTarget:self selector:@selector(afficher:)];
+    _horloge.preferredFrameRateRange = CAFrameRateRangeMake(rythme, rythme, rythme);
+    [_horloge addToRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauRequestVideoReset)
+                                               name:AccioKeyVideoReset object:nil];
+}
+
+- (void)arreter {
+    [_horloge invalidate];
+    _horloge = nil;
+    [NSNotificationCenter.defaultCenter removeObserver:self name:AccioKeyVideoReset object:nil];
+}
+
+- (void)bureauApplyNativeVideoGeometry {
+    if (!_nativeConnection || !_description) return;
+    // A mirrored desktop may keep its own mode instead of the requested phone mode.
+    // Use the bitstream's presentation size, including clean aperture and pixel aspect.
+    CGSize size = CMVideoFormatDescriptionGetPresentationDimensions(_description, YES, YES);
+    if (!isfinite(size.width) || !isfinite(size.height) || size.width <= 0 || size.height <= 0) return;
+    _proportions = (float)(size.width / size.height);
+    if (!CGSizeEqualToSize(size, _vue.bureauVideoSize)) {
+        BureauDiagEvent(@"native_video_size", @{@"w": @(size.width), @"h": @(size.height)});
+        [_vue bureauSetVideoSize:size];
+    }
+}
+
+- (void)bureauRequestVideoReset {
+    bureauResetPending = YES;
+}
+
+- (void)setNativeConnection:(PunktfunkConnection *)connection {
+    NSAssert([NSThread isMainThread], @"Raccordement vidéo hors du fil principal");
+    _nativeConnection = connection;
+    _nativeHasPts = NO;
+    atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_OK);
+    atomic_store(&_nativeHdr, false);
+    _nativeTimingCount = _nativeTimingNext = 0;
+}
+
+- (PunktfunkStatus)nativeStatus { return (PunktfunkStatus)atomic_load(&_nativeStatus); }
+- (BOOL)nativeHdr { return atomic_load(&_nativeHdr); }
+
+// Match the capture stamp exactly; an absent timing never becomes a made-up latency.
+- (uint32_t)nativeHostTime:(uint64_t)pts {
+    PunktfunkHostTiming timing;
+    for (unsigned i = 0; i < 64; ++i) {
+        if (punktfunk_connection_next_host_timing(_nativeConnection, &timing, 0) != PUNKTFUNK_STATUS_OK) break;
+        _nativeTiming[_nativeTimingNext] = timing;
+        _nativeTimingNext = (_nativeTimingNext + 1) % 64;
+        if (_nativeTimingCount < 64) ++_nativeTimingCount;
+    }
+    for (unsigned i = 0; i < _nativeTimingCount; ++i) {
+        if (_nativeTiming[i].pts_ns == pts) return _nativeTiming[i].host_us;
+    }
+    return 0;
+}
+
+- (void)updateNativeHdr {
+    uint8_t transfer = 0;
+    punktfunk_connection_color_info(_nativeConnection, NULL, &transfer, NULL, NULL, NULL);
+    BOOL hdr = transfer == 16 || transfer == 18;
+    if (hdr != atomic_load(&_nativeHdr)) {
+        atomic_store(&_nativeHdr, hdr);
+        if (!hdr) {
+            _maitrise = nil;
+            _lumiere = nil;
+        }
+        AccioTrace(AccioInfo, @"HDR %@", hdr ? @"actif" : @"inactif");
+    }
+    PunktfunkHdrMeta metadata;
+    while (punktfunk_connection_next_hdr_meta(_nativeConnection, &metadata, 0) == PUNKTFUNK_STATUS_OK) {
+        if (!hdr) continue;
+        uint8_t mastering[24], light[4];
+        AccioPunktfunkHdrBytes(&metadata, mastering, light);
+        NSData *mdcv = metadata.display_primaries_x[0] && metadata.max_display_mastering_luminance
+            ? [NSData dataWithBytes:mastering length:sizeof(mastering)] : nil;
+        NSData *cll = metadata.max_cll && metadata.max_fall
+            ? [NSData dataWithBytes:light length:sizeof(light)] : nil;
+        BOOL changed = !((mdcv == _maitrise || [mdcv isEqualToData:_maitrise]) &&
+                         (cll == _lumiere || [cll isEqualToData:_lumiere]));
+        _maitrise = mdcv;
+        _lumiere = cll;
+        if (changed) punktfunk_connection_request_keyframe(_nativeConnection);
+    }
+}
+
+- (BOOL)submitNextVideoFrame {
+    if (_nativeConnection) {
+        if ([self nativeStatus] != PUNKTFUNK_STATUS_OK) return NO;
+        PunktfunkFrame frame = {0};
+        PunktfunkStatus status = punktfunk_connection_next_au(_nativeConnection, &frame, 0);
+        if (status == PUNKTFUNK_STATUS_NO_FRAME) return NO;
+        if (status != PUNKTFUNK_STATUS_OK) {
+            atomic_store(&_nativeStatus, status);
+            return NO;
+        }
+        uint8_t codec = 0;
+        if (punktfunk_connection_codec(_nativeConnection, &codec) != PUNKTFUNK_STATUS_OK) {
+            atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_BAD_PACKET);
+            return NO;
+        }
+        if (!_nativeHasPts) {
+            _nativePtsOrigin = frame.pts_ns;
+            _nativeHasPts = YES;
+        }
+        uint64_t pts = frame.pts_ns >= _nativePtsOrigin ? (frame.pts_ns - _nativePtsOrigin) / 1000 : 0;
+        [self updateNativeHdr];
+        if (AccioSoumettreImage(self, &frame, codec, pts, [self nativeHostTime:frame.pts_ns]) == ACCIO_IMAGE_CLE_DEMANDEE) {
+            punktfunk_connection_request_keyframe(_nativeConnection);
+        }
+        return YES;
+    }
+    return NO;
+}
+
+- (uint32_t)pendingVideoFrames {
+    if (_nativeConnection) {
+        uint32_t count = 0;
+        punktfunk_connection_pending_video_frames(_nativeConnection, &count);
+        return count;
+    }
+    return 0;
+}
+
+// Every waiting picture goes to the decoder at each refresh. With regular pictures, one stays
+// in reserve against network jitter, at the cost of one picture of delay; not when the screen
+// refreshes slower than the PC sends (low power mode, accessibility, heat).
+- (void)afficher:(CADisplayLink *)horloge {
+    while ([self submitNextVideoFrame]) {
+        if (!_imageReguliere) continue;
+        double rafraichissement = 1 / (horloge.targetTimestamp - horloge.timestamp);
+        if (rafraichissement >= _imagesParSeconde * 0.9f && [self pendingVideoFrames] == 1) break;
+    }
+}
+
+- (CMVideoFormatDescriptionRef)descriptionParametres {
+    NSUInteger nombre = _parametres.count;
+    const uint8_t *pointeurs[MAX(nombre, 1)];
+    size_t tailles[MAX(nombre, 1)];
+    for (NSUInteger i = 0; i < nombre; i++) {
+        pointeurs[i] = _parametres[i].bytes;
+        tailles[i] = _parametres[i].length;
+    }
+    CMVideoFormatDescriptionRef description = NULL;
+    OSStatus etat;
+    if (_format & ACCIO_FORMATS_H264) {
+        etat = CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault, nombre, pointeurs,
+            tailles, AccioTailleLongueur, &description);
+    } else {
+        NSMutableDictionary *extensions = [NSMutableDictionary dictionary];
+        extensions[(__bridge NSString *)kCMFormatDescriptionExtension_ContentLightLevelInfo] = _lumiere;
+        extensions[(__bridge NSString *)kCMFormatDescriptionExtension_MasteringDisplayColorVolume] = _maitrise;
+        etat = CMVideoFormatDescriptionCreateFromHEVCParameterSets(kCFAllocatorDefault, nombre, pointeurs,
+            tailles, AccioTailleLongueur, (__bridge CFDictionaryRef)extensions, &description);
+    }
+    [_parametres removeAllObjects];   // only now: the pointers above live in these objects
+    if (etat != noErr) {
+        AccioTrace(AccioErreur, @"Paramètres vidéo refusés : %d", (int)etat);
+        return NULL;
+    }
+    return description;
+}
+
+static NSString *AccioCle(CFStringRef cle) { return (__bridge NSString *)cle; }
+
+// Colour codes of the AV1 specification (6.4.2) known to the decoder.
+static CFStringRef AccioValeur(uint8_t code, const CFStringRef *const *table, size_t taille) {
+    return code < taille && table[code] ? *table[code] : NULL;
+}
+
+static const CFStringRef *const AccioPrimaires[] = {
+    [1] = &kCMFormatDescriptionColorPrimaries_ITU_R_709_2,
+    [6] = &kCMFormatDescriptionColorPrimaries_SMPTE_C,
+    [9] = &kCMFormatDescriptionColorPrimaries_ITU_R_2020,
+};
+static const CFStringRef *const AccioTransferts[] = {
+    [1] = &kCMFormatDescriptionTransferFunction_ITU_R_709_2,
+    [6] = &kCMFormatDescriptionTransferFunction_ITU_R_709_2,
+    [7] = &kCMFormatDescriptionTransferFunction_SMPTE_240M_1995,
+    [8] = &kCMFormatDescriptionTransferFunction_Linear,
+    [14] = &kCMFormatDescriptionTransferFunction_ITU_R_2020,
+    [15] = &kCMFormatDescriptionTransferFunction_ITU_R_2020,
+    [16] = &kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ,
+    [17] = &kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG,
+};
+static const CFStringRef *const AccioMatrices[] = {
+    [1] = &kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
+    [6] = &kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4,
+    [7] = &kCMFormatDescriptionYCbCrMatrix_SMPTE_240M_1995,
+    [9] = &kCMFormatDescriptionYCbCrMatrix_ITU_R_2020,
+};
+static const CFStringRef *const AccioChromas[] = {
+    [1] = &kCMFormatDescriptionChromaLocation_Left,
+    [2] = &kCMFormatDescriptionChromaLocation_TopLeft,
+};
+#define AccioNombre(table) (sizeof(table) / sizeof((table)[0]))
+
+// AV1 has no parameter sets: the description comes from the sequence header of the picture.
+- (CMVideoFormatDescriptionRef)descriptionAV1:(const uint8_t *)donnees longueur:(size_t)longueur {
+    NSMutableData *boite = [NSMutableData dataWithLength:longueur + 4];
+    AccioSequenceAV1 s;
+    size_t taille = AccioLireAV1(donnees, longueur, &s, boite.mutableBytes, boite.length);
+    if (!taille) {
+        AccioTrace(AccioErreur, @"AV1 : en-tête de séquence absent ou illisible");
+        return NULL;
+    }
+    boite.length = taille;
+    NSMutableDictionary *extensions = [NSMutableDictionary dictionary];
+    extensions[AccioCle(kCMFormatDescriptionExtension_FormatName)] = @"av01";
+    extensions[AccioCle(kCMFormatDescriptionExtension_Depth)] = @24;   // YCbCr without alpha
+    struct { CFStringRef cle; uint8_t code; const CFStringRef *const *table; size_t taille; } couleurs[] = {
+        {kCMFormatDescriptionExtension_ColorPrimaries, s.primaires, AccioPrimaires, AccioNombre(AccioPrimaires)},
+        {kCMFormatDescriptionExtension_TransferFunction, s.transfert, AccioTransferts, AccioNombre(AccioTransferts)},
+        {kCMFormatDescriptionExtension_YCbCrMatrix, s.matrice, AccioMatrices, AccioNombre(AccioMatrices)},
+        {kCMFormatDescriptionExtension_ChromaLocationTopField, s.positionChroma, AccioChromas, AccioNombre(AccioChromas)},
+    };
+    for (size_t i = 0; i < AccioNombre(couleurs); i++) {
+        CFStringRef valeur = AccioValeur(couleurs[i].code, couleurs[i].table, couleurs[i].taille);
+        if (valeur) {
+            extensions[AccioCle(couleurs[i].cle)] = (__bridge NSString *)valeur;
+        } else {
+            AccioTrace(AccioAlerte, @"AV1 : %@ %d non pris en charge", AccioCle(couleurs[i].cle), couleurs[i].code);
+        }
+    }
+    extensions[AccioCle(kCMFormatDescriptionExtension_FullRangeVideo)] = @(s.pleineGamme);
+    extensions[AccioCle(kCMFormatDescriptionExtension_FieldCount)] = @1;   // progressive
+    extensions[AccioCle(kCMFormatDescriptionExtension_ContentLightLevelInfo)] = _lumiere;
+    extensions[AccioCle(kCMFormatDescriptionExtension_MasteringDisplayColorVolume)] = _maitrise;
+    extensions[AccioCle(kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms)] = @{@"av1C": boite};
+    extensions[@"BitsPerComponent"] = @(s.profondeur);
+    CMVideoFormatDescriptionRef description = NULL;
+    OSStatus etat = CMVideoFormatDescriptionCreate(kCFAllocatorDefault, kCMVideoCodecType_AV1,
+        (int32_t)s.largeur, (int32_t)s.hauteur, (__bridge CFDictionaryRef)extensions, &description);
+    if (etat != noErr) {
+        AccioTrace(AccioErreur, @"AV1 : description refusée : %d", (int)etat);
+        return NULL;
+    }
+    return description;
+}
+
+// The whole picture, ready for the decoder. Takes ownership of donnees in every case.
+- (CMSampleBufferRef)echantillon:(unsigned char *)donnees longueur:(size_t)longueur
+                    presentation:(uint64_t)presentationUs {
+    CMBlockBufferRef bloc = NULL, image = NULL;
+    CMSampleBufferRef echantillon = NULL;
+    OSStatus etat = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, donnees, longueur,
+        kCFAllocatorMalloc, NULL, 0, longueur, 0, &bloc);
+    if (etat != noErr) {
+        free(donnees);
+        AccioTrace(AccioErreur, @"Image vidéo non allouée : %d", (int)etat);
+        return NULL;
+    }
+    if (_format & (ACCIO_FORMATS_H264 | ACCIO_FORMATS_HEVC)) {
+        etat = CMBlockBufferCreateEmpty(kCFAllocatorDefault, 0, 0, &image);
+        size_t debut = SIZE_MAX;
+        for (size_t i = 0; etat == noErr && i + AccioCodeDebut < longueur; i++) {
+            if (donnees[i] || donnees[i + 1] || donnees[i + 2] != 1) continue;
+            if (debut != SIZE_MAX) [self ajouterUnite:image bloc:bloc debut:debut + AccioCodeDebut fin:i];
+            debut = i;
+        }
+        if (etat == noErr && debut != SIZE_MAX) {
+            [self ajouterUnite:image bloc:bloc debut:debut + AccioCodeDebut fin:longueur];
+        }
+    } else {
+        image = (CMBlockBufferRef)CFRetain(bloc);
+    }
+    if (etat == noErr) {
+        CMSampleTimingInfo temps = {kCMTimeInvalid, CMTimeMake((int64_t)presentationUs, 1000000), kCMTimeInvalid};
+        etat = CMSampleBufferCreateReady(kCFAllocatorDefault, image, _description, 1, 1, &temps, 0, NULL,
+                                         &echantillon);
+    }
+    if (etat != noErr) AccioTrace(AccioErreur, @"Image vidéo non préparée : %d", (int)etat);
+    if (image) CFRelease(image);
+    CFRelease(bloc);
+    return etat == noErr ? echantillon : NULL;
+}
+
+// One unit [debut, fin) of the data block, after its length on 4 bytes (big endian).
+// A unit that cannot be added is skipped; the decoder reports the damage on its own.
+- (void)ajouterUnite:(CMBlockBufferRef)image bloc:(CMBlockBufferRef)bloc debut:(size_t)debut fin:(size_t)fin {
+    uint32_t taille = (uint32_t)(fin - debut);
+    uint8_t longueur[AccioTailleLongueur] = {taille >> 24, taille >> 16, taille >> 8, taille};
+    size_t position = CMBlockBufferGetDataLength(image);
+    OSStatus etat = CMBlockBufferAppendMemoryBlock(image, NULL, AccioTailleLongueur, kCFAllocatorDefault,
+                                                   NULL, 0, AccioTailleLongueur, 0);
+    if (etat == noErr) etat = CMBlockBufferReplaceDataBytes(longueur, image, position, AccioTailleLongueur);
+    if (etat == noErr) etat = CMBlockBufferAppendBufferReference(image, bloc, debut, taille, 0);
+    if (etat != noErr) AccioTrace(AccioErreur, @"Unité vidéo ignorée : %d", (int)etat);
+}
+
+- (int)soumettre:(unsigned char *)donnees longueur:(int)longueur type:(int)type
+           image:(const AccioVideoFrame *)image {
+    BOOL complete = image->frameType == ACCIO_IMAGE_CLE;
+    if (type != ACCIO_DONNEES_IMAGE) {
+        // Parameter sets matter only before a full picture, which then rebuilds the description.
+        if (complete && longueur > 3) {
+            int codeDebut = donnees[2] == 1 ? 3 : 4;
+            [_parametres addObject:[NSData dataWithBytes:donnees + codeDebut length:longueur - codeDebut]];
+        }
+        return ACCIO_IMAGE_ACCEPTEE;
+    }
+    if (complete) {
+        // The parameter sets came before; the whole picture is in this one buffer.
+        [self oublierDescription];
+        if (_format & ACCIO_FORMATS_AV1) {
+            _description = [self descriptionAV1:donnees longueur:(size_t)longueur];
+        } else if (_format & (ACCIO_FORMATS_H264 | ACCIO_FORMATS_HEVC)) {
+            _description = [self descriptionParametres];
+        } else {
+            abort();
+        }
+    }
+    if (!_description) {
+        // Nothing can be decoded before the next full picture.
+        free(donnees);
+        return ACCIO_IMAGE_CLE_DEMANDEE;
+    }
+    if (complete) [self bureauApplyNativeVideoGeometry];
+    // Accio PC: while the app was in the background iOS paused the decoder. It then
+    // ignores new frames until flushed (requiresFlushToResumeDecoding), and the frames missed
+    // meanwhile break the chain of partial updates: only the parts of the PC screen that
+    // changed were redrawn, windows looked wrong until the app was restarted. A fresh layer
+    // and a full picture (IDR) fix both.
+    BOOL bureauFlushNeeded = _couche.requiresFlushToResumeDecoding;
+    if (bureauResetPending || bureauFlushNeeded) {
+        AccioTrace(AccioInfo, @"Accio PC: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
+        BureauDiagEvent(@"vreset", @{@"bg": @(bureauResetPending), @"flush": @(bureauFlushNeeded)});
+        if (bureauFlushNeeded && !bureauResetPending) {
+            BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause hors arrière-plan (couche vidéo recréée).");
+        }
+        bureauResetPending = NO;
+        [self nouvelleCouche];
+        free(donnees);
+        return ACCIO_IMAGE_CLE_DEMANDEE;
+    }
+    if (_couche.status == AVQueuedSampleBufferRenderingStatusFailed) {
+        // The decoder stopped: a fresh layer (main thread here) and a full picture restart it.
+        AccioTrace(AccioErreur, @"Display layer rendering failed: %@", _couche.error);
+        BureauDiagAnomaly(@"decoder_failed", [NSString stringWithFormat:@"Décodage vidéo en échec : %@", _couche.error.localizedDescription ?: @"?"]);
+        [self nouvelleCouche];
+        free(donnees);
+        return ACCIO_IMAGE_CLE_DEMANDEE;
+    }
+    CMSampleBufferRef echantillon = [self echantillon:donnees longueur:(size_t)longueur
+                                         presentation:image->presentationTimeUs];
+    if (!echantillon) return ACCIO_IMAGE_CLE_DEMANDEE;
+    [_couche enqueueSampleBuffer:echantillon];
+    CFRelease(echantillon);
+    if (complete) {
+        _couche.hidden = NO;
+        [_delegue premiereImage];
+    }
+    return ACCIO_IMAGE_ACCEPTEE;
+}
+
+@end

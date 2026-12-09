@@ -4,8 +4,8 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-view = (root / "AccioPC/Input/StreamView.m").read_text(encoding="utf-8")
-renderer = (root / "AccioPC/Stream/VideoDecoderRenderer.m").read_text(encoding="utf-8")
+view = (root / "AccioPC/Input/AccioVueFlux.m").read_text(encoding="utf-8")
+renderer = (root / "AccioPC/Stream/AccioRenduVideo.m").read_text(encoding="utf-8")
 
 
 def method(source, signature):
@@ -13,12 +13,12 @@ def method(source, signature):
     return source[start:source.index("\n}", start) + 2] + "\n"
 
 
-assert "if (du->frameType == FRAME_TYPE_IDR) [self bureauApplyNativeVideoGeometry];" in renderer
+assert "if (complete) [self bureauApplyNativeVideoGeometry];" in renderer
 with tempfile.TemporaryDirectory(prefix="accio-video-geometry-") as temporary:
     work = Path(temporary)
     (work / "view-under-test.inc").write_text("".join(method(view, signature) for signature in [
-        "- (void)bureauSetVideoSize:", "- (void)layoutSubviews", "- (CGSize) getVideoAreaSize",
-        "- (CGPoint) adjustCoordinatesForVideoArea:",
+        "- (void)bureauSetVideoSize:", "- (void)layoutSubviews", "- (CGSize)tailleImage", "- (CGRect)cadreImage",
+        "- (CGPoint)pointDansImage:",
     ]), encoding="utf-8")
     (work / "renderer-under-test.inc").write_text(
         method(renderer, "- (void)bureauApplyNativeVideoGeometry"), encoding="utf-8")

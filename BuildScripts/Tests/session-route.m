@@ -9,14 +9,14 @@ typedef struct { uint16_t active; } AccioPunktfunkPads;
 enum { PUNKTFUNK_STATUS_OK = 0, PUNKTFUNK_STATUS_CLOSED = -10 };
 #include "route-under-test.inc"
 
-@interface StreamConfiguration : NSObject
+@interface AccioParametresSession : NSObject
 @property uint16_t nativePort;
 @property(copy) NSString *nativeRelayKey;
-@property(copy) NSData *serverCert;
+@property(copy) NSData *certificat;
 @property(copy) NSString *bureauScreenMode;
 @property NSNumber *bureauScreenVersion;
 @end
-@implementation StreamConfiguration
+@implementation AccioParametresSession
 @end
 static NSDictionary *screenReply;
 static unsigned screenRequests;
@@ -36,47 +36,47 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) { (void)name; 
 @end
 @interface Callbacks : NSObject
 @property(copy) NSString *failure;
-- (void)launchFailed:(NSString *)message;
+- (void)sessionRefusee:(NSString *)message;
 @end
 @implementation Callbacks
-- (void)launchFailed:(NSString *)message { self.failure = message; }
+- (void)sessionRefusee:(NSString *)message { self.failure = message; }
 @end
-@interface StreamManager : NSOperation {
+@interface AccioSession : NSOperation {
 @public
-    StreamConfiguration *_config;
-    Callbacks *_callbacks;
+    AccioParametresSession *_config;
+    Callbacks *_delegue;
     unsigned starts;
 }
 - (void)startConnection;
 @end
-@implementation StreamManager
+@implementation AccioSession
 #include "launch-under-test.inc"
 - (void)startConnection { ++starts; }
 @end
 
-static NSLock *initLock;
-@interface Connection : NSOperation {
+@interface AccioConnexion : NSOperation {
 @public
     atomic_bool _nativeStop;
     unsigned starts;
 }
-- (void)terminate;
++ (NSLock *)verrou;
 - (void)runNativeConnection;
 @end
-@implementation Connection
+@implementation AccioConnexion
++ (NSLock *)verrou { static NSLock *verrou; if (!verrou) verrou = [NSLock new]; return verrou; }
 #include "connection-under-test.inc"
 - (void)runNativeConnection { ++starts; }
 @end
 
-static StreamManager *Manager(uint16_t port) {
-    StreamManager *manager = [StreamManager new];
-    manager->_config = [StreamConfiguration new];
+static AccioSession *Manager(uint16_t port) {
+    AccioSession *manager = [AccioSession new];
+    manager->_config = [AccioParametresSession new];
     manager->_config.nativePort = port;
     manager->_config.nativeRelayKey = @"pc";
-    manager->_config.serverCert = [@"pin" dataUsingEncoding:NSUTF8StringEncoding];
+    manager->_config.certificat = [@"pin" dataUsingEncoding:NSUTF8StringEncoding];
     manager->_config.bureauScreenMode = @"eteint";
     manager->_config.bureauScreenVersion = @1;
-    manager->_callbacks = [Callbacks new];
+    manager->_delegue = [Callbacks new];
     return manager;
 }
 
@@ -84,45 +84,46 @@ int main(void) {
     @autoreleasepool {
         // No HTTP, RTSP or Li* symbol is available in this executable.
         screenReply = @{@"type":@"ecran.choix", @"choix":@"eteint", @"mode":@"eteint", @"version":@1};
-        StreamManager *native = Manager(52998);
+        AccioSession *native = Manager(52998);
         [native main];
-        assert(native->starts == 1 && native->_callbacks.failure == nil);
-        StreamManager *old = Manager(0);
+        assert(native->starts == 1 && native->_delegue.failure == nil);
+        AccioSession *old = Manager(0);
         [old main];
-        assert(old->starts == 0 && old->_callbacks.failure.length > 0);
-        StreamManager *cancelled = Manager(52998);
+        assert(old->starts == 0 && old->_delegue.failure.length > 0);
+        AccioSession *cancelled = Manager(52998);
         [cancelled cancel];
         [cancelled main];
-        assert(cancelled->starts == 0 && cancelled->_callbacks.failure == nil);
+        assert(cancelled->starts == 0 && cancelled->_delegue.failure == nil);
         assert(screenRequests == 1);
         for (NSString *mode in @[@"eteint", @"cote", @"meme", @"telquel"]) {
-            StreamManager *chosen = Manager(52998);
+            AccioSession *chosen = Manager(52998);
             chosen->_config.bureauScreenMode = mode;
             screenReply = @{@"type":@"ecran.choix", @"choix":mode, @"mode":mode, @"version":@1};
             [chosen main];
-            assert(chosen->starts == 1 && !chosen->_callbacks.failure);
+            assert(chosen->starts == 1 && !chosen->_delegue.failure);
         }
         for (NSDictionary *rejected in @[@{}, @{@"type":@"erreur"},
             @{@"type":@"ecran.choix", @"choix":@"eteint", @"mode":@"telquel", @"version":@1},
             @{@"type":@"ecran.choix", @"choix":@"eteint", @"mode":@"eteint", @"version":@2},
             @{@"type":@"ecran.choix", @"choix":@"eteint", @"mode":@"eteint", @"version":@1, @"ignore":@YES}]) {
             screenReply = rejected;
-            StreamManager *refused = Manager(52998);
+            AccioSession *refused = Manager(52998);
             [refused main];
-            assert(refused->starts == 0 && refused->_callbacks.failure.length);
+            assert(refused->starts == 0 && refused->_delegue.failure.length);
         }
         screenReply = nil;
-        StreamManager *timeout = Manager(52998);
+        AccioSession *timeout = Manager(52998);
         [timeout main];
-        assert(timeout->starts == 0 && timeout->_callbacks.failure.length);
+        assert(timeout->starts == 0 && timeout->_delegue.failure.length);
 
-        initLock = [NSLock new];
-        Connection *connection = [Connection new];
+        AccioConnexion *connection = [AccioConnexion new];
         atomic_init(&connection->_nativeStop, false);
         [connection main];
         assert(connection->starts == 1);
-        [connection terminate];
-        [connection terminate];
+        assert([[AccioConnexion verrou] tryLock]);
+        [[AccioConnexion verrou] unlock];
+        [connection arreter];
+        [connection arreter];
         assert(atomic_load(&connection->_nativeStop));
 
         __block unsigned calls = 0;

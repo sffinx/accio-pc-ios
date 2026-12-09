@@ -4,25 +4,30 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-host = (root / "AccioPC/Database/TemporaryHost.m").read_text(encoding="utf-8")
-hint = host[host.index("- (BOOL)usesNativeTransport {"):host.index("- (NSUInteger)hash {")]
-helper = (root / "AccioPC/Network/ConnectionHelper.m").read_text(encoding="utf-8")
-helper = helper[helper.index("@implementation ConnectionHelper"):]
-response = (root / "AccioPC/Network/AppListResponse.m").read_text(encoding="utf-8")
-initializer = response[response.index("- (instancetype)initWithAppList:"):response.index("- (NSSet*) getAppList")]
-discovery = (root / "AccioPC/Network/DiscoveryWorker.m").read_text(encoding="utf-8")
-addresses = discovery[discovery.index('+ (void)bureauLearnNativeRouteForHost:'):discovery.index('- (NSArray*) getHostAddressList')]
-discovery = discovery[discovery.index("- (void)discoverNativeRoute {"):discovery.index("@end", discovery.index("- (void)discoverNativeRoute {"))]
-utils = (root / "AccioPC/Utility/Utils.m").read_text(encoding="utf-8")
-transport = utils[utils.index("NSData *BureauNativePin("):utils.index("static NSTimeInterval BureauCanalNow(")]
+
+
+def source(path):
+    return (root / path).read_text(encoding="utf-8")
+
+
+def segment(text, start, end="@end"):
+    first = text.index(start)
+    return text[first:text.index(end, first)]
+
+
+host = source("AccioPC/Donnees/AccioHost.m")
+hint = segment(host, "- (BOOL)usesNativeTransport {", "- (NSUInteger)hash {")
+catalogue = segment(source("AccioPC/Network/AccioCatalogue.m"), "@implementation AccioCatalogue")
+routes = segment(source("AccioPC/Network/AccioRoutes.m"), "+ (void)bureauLearnNativeRouteForHost:")
+probe = segment(source("AccioPC/Network/AccioSonde.m"), "- (void)discoverNativeRoute {")
+transport = segment(source("AccioPC/Utility/BureauServices.m"), "NSData *BureauNativePin(",
+                    "static NSTimeInterval BureauCanalNow(")
 with tempfile.TemporaryDirectory(prefix="accio-catalogue-") as temporary:
     work = Path(temporary)
     (work / "catalogue-under-test.inc").write_text(
-        "@implementation TemporaryHost\n" + hint + "@end\n"
-        "@implementation AppListResponse { NSMutableSet *_appList; }\n" + initializer +
-        "- (NSSet *)getAppList { return _appList; }\n"
-        "- (BOOL)isStatusOk { return self.statusCode == 200; }\n@end\n" + transport + helper +
-        "\n@implementation DiscoveryWorker\n" + addresses + discovery + "@end\n",
+        "@implementation AccioHost\n" + hint + "@end\n" + transport + catalogue + "@end\n"
+        "@implementation AccioRoutes\n" + routes + "@end\n"
+        "@implementation AccioSonde\n" + probe + "@end\n",
         encoding="utf-8")
     executable = work / "test-catalogue"
     subprocess.run(["clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",

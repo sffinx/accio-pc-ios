@@ -9,7 +9,7 @@
 //  Definitive actions (remove, sign out) and text entry stay iOS alerts; information that asks
 //  for nothing stays a short message (check mark, capsule).
 //  Header only (not in the Xcode project): import it by relative path. Implemented once, in
-//  MainFrameViewController.m.
+//  AccioAccueil.m.
 //
 
 #import <UIKit/UIKit.h>
