@@ -187,6 +187,15 @@ jobs:
           export DERIVED_FILE_DIR="$RUNNER_TEMP/accio-native-build"
           /bin/bash BuildScripts/Punktfunk/build.sh
 
+      - name: Licences et mentions des composants tiers
+        # Aucune GPL, LGPL ni AGPL dans l'IPA. Les textes de licence de tout ce qui est lié dans
+        # l'appli vont dans ComposantsTiers.txt, que « Package IPA » place dans l'appli.
+        env:
+          RUSTUP_TOOLCHAIN: 1.96.0
+        run: >-
+          python3 BuildScripts/verifier-licences.py --punktfunk "$RUNNER_TEMP/accio-punktfunk" --go
+          --toolchain 1.96.0 --mentions "$RUNNER_TEMP/ComposantsTiers.txt"
+
       - name: Projet Xcode à jour
         run: python3 BuildScripts/generer-projet.py --verifier
 
@@ -229,12 +238,15 @@ jobs:
           test -n "$APP"
           mkdir Payload
           cp -R "$APP" Payload/
+          # Mentions des composants tiers, dans l'appli sans écran pour les afficher
+          cp "$RUNNER_TEMP/ComposantsTiers.txt" "Payload/$(basename "$APP")/"
           # Numéro de build = numéro de run : SideStore exige qu'il corresponde au buildVersion de la source
           PLIST="Payload/$(basename "$APP")/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$PLIST"
           # Version de NOUVEAUTES.md (0.x.y-alpha), une par publication
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$PLIST"
           zip -qry AccioPC.ipa Payload
+          unzip -l AccioPC.ipa 'Payload/*.app/ComposantsTiers.txt'
           ls -l AccioPC.ipa
           shasum -a 256 AccioPC.ipa
 
