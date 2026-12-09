@@ -1,0 +1,438 @@
+// Accio PC: the native session runs on its own operation; the pictures are counted here per
+// second for the diagnostic and the cursor delay.
+#import "AccioConnexion.h"
+#import "StreamInput.h"
+#import "AccioOutils.h"
+#import "AccioSon.h"
+#import "../Utility/BureauDiag.h"
+#import "TailscaleBridge.h"
+
+#include "StreamTypes.h"
+#include <os/lock.h>
+#include <stdatomic.h>
+#include <limits.h>
+#include <math.h>
+#include <unistd.h>
+
+static atomic_bool bureauAudioMuted;
+static _Atomic unsigned long long bureauReceivedBytes;
+
+void BureauSetAudioMuted(bool muted) {
+    atomic_store(&bureauAudioMuted, muted);
+}
+
+unsigned long long BureauTakeReceivedBytes(void) {
+    return atomic_exchange(&bureauReceivedBytes, 0);
+}
+
+static PunktfunkConnection *nativeInput;
+static AccioPunktfunkPads nativePads;
+static unsigned nativePointerReports;
+static int nativePointerStatus;
+
+static NSLock *InputLock(void) {
+    static NSLock *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSLock new]; });
+    return lock;
+}
+
+// Detaching waits for the current input call before the session frees its handle.
+static void SelectInput(PunktfunkConnection *connection) {
+    [InputLock() lock];
+    nativeInput = connection;
+    nativePointerReports = 0;
+    nativePointerStatus = PUNKTFUNK_STATUS_OK;
+    memset(&nativePads, 0, sizeof(nativePads));
+    [InputLock() unlock];
+}
+
+static int RouteInput(int (^native)(PunktfunkConnection *)) {
+    [InputLock() lock];
+    int result = nativeInput ? native(nativeInput) : PUNKTFUNK_STATUS_CLOSED;
+    [InputLock() unlock];
+    return result;
+}
+
+int AccioSendMouseMoveEvent(short dx, short dy) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkMouseMove(c, dx, dy); });
+}
+int AccioSendMousePositionEvent(short x, short y, short width, short height) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        int status = AccioPunktfunkMousePosition(c, x, y, width, height);
+        // First pointer send and status changes only, bounded per connection.
+        // No coordinates, keystrokes or clipboard contents enter the diagnostic.
+        if (nativePointerReports < 4 && (!nativePointerReports || status != nativePointerStatus)) {
+            BureauDiagEvent(@"pointer_native", @{@"status": @(status), @"width": @(width), @"height": @(height)});
+            ++nativePointerReports;
+        }
+        nativePointerStatus = status;
+        return status;
+    });
+}
+int AccioSendMouseButtonEvent(char action, int button) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        if (button < 1 || button > 5) return PUNKTFUNK_STATUS_INVALID_ARG;
+        return AccioPunktfunkMouseButton(c, (uint8_t)action, (uint8_t)button);
+    });
+}
+int AccioSendHighResScrollEvent(short amount) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, amount, false); });
+}
+int AccioSendHighResHScrollEvent(short amount) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, amount, true); });
+}
+int AccioSendScrollEvent(signed char clicks) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), false); });
+}
+int AccioSendHScrollEvent(signed char clicks) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), true); });
+}
+int AccioSendKeyboardEvent2(short key, char action, char modifiers, char flags) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        return AccioPunktfunkKeyboard(c, (uint16_t)key, (uint8_t)action, (uint8_t)modifiers, (uint8_t)flags);
+    });
+}
+int AccioSendKeyboardEvent(short key, char action, char modifiers) {
+    return AccioSendKeyboardEvent2(key, action, modifiers, 0);
+}
+int AccioSendUtf8TextEvent(const char *text, unsigned int length) {
+    return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkText(c, text, length); });
+}
+void AccioRequestIdrFrame(void) {
+    RouteInput(^int(PunktfunkConnection *c) { return punktfunk_connection_request_keyframe(c); });
+}
+int AccioSendMultiControllerEvent(short number, short mask, int buttons,
+    unsigned char lt, unsigned char rt, short lx, short ly, short rx, short ry) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        if (number < 0 || number >= 16) return PUNKTFUNK_STATUS_INVALID_ARG;
+        return AccioPunktfunkPadState(c, &nativePads, (uint8_t)number, (uint16_t)mask,
+            (uint32_t)buttons, lt, rt, lx, ly, rx, ry);
+    });
+}
+int AccioSendControllerArrivalEvent(uint8_t number, uint16_t mask, uint8_t type,
+    uint32_t buttons, uint16_t capabilities) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        return AccioPunktfunkPadArrival(c, &nativePads, number, mask);
+    });
+}
+
+// These paths had no active transport in the native client. Keep their explicit
+// unsupported result until conversion and device tests are completed.
+int AccioSendControllerMotionEvent(uint8_t pad, uint8_t type, float x, float y, float z) {
+    return LI_ERR_UNSUPPORTED;
+}
+int AccioSendControllerBatteryEvent(uint8_t pad, uint8_t state, uint8_t percent) {
+    return LI_ERR_UNSUPPORTED;
+}
+int AccioSendControllerTouchEvent(uint8_t pad, uint8_t event, uint32_t finger, float x, float y, float pressure) {
+    return LI_ERR_UNSUPPORTED;
+}
+uint32_t AccioGetHostFeatureFlags(void) { return 0; }
+int AccioSendPenEvent(uint8_t event, uint8_t tool, uint8_t buttons, float x, float y,
+    float pressure, float major, float minor, uint16_t rotation, uint8_t tilt) {
+    return LI_ERR_UNSUPPORTED;
+}
+
+// The window in progress becomes the published one after a full second.
+static os_unfair_lock verrouImages = OS_UNFAIR_LOCK_INIT;
+static AccioFenetreVideo fenetreEnCours, fenetreFinie;
+static int derniereImage;
+
+static void AccioRepartirImages(void) {
+    os_unfair_lock_lock(&verrouImages);
+    derniereImage = 0;
+    fenetreEnCours = fenetreFinie = (AccioFenetreVideo){0};
+    os_unfair_lock_unlock(&verrouImages);
+}
+
+static void AccioCompterImage(int numero, uint16_t traitementPC) {
+    CFTimeInterval maintenant = CACurrentMediaTime();
+    os_unfair_lock_lock(&verrouImages);
+    if (derniereImage) {
+        if (maintenant - fenetreEnCours.debut >= 1) {
+            fenetreEnCours.fin = maintenant;
+            fenetreFinie = fenetreEnCours;
+            fenetreEnCours = (AccioFenetreVideo){.debut = maintenant};
+        }
+        int sautees = numero - (derniereImage + 1);
+        fenetreEnCours.perdues += sautees;
+        fenetreEnCours.images += sautees;
+    } else {
+        fenetreEnCours.debut = maintenant;
+    }
+    derniereImage = numero;
+    if (traitementPC) {
+        fenetreEnCours.mesurees++;
+        fenetreEnCours.traitementPC += traitementPC;
+    }
+    fenetreEnCours.recues++;
+    fenetreEnCours.images++;
+    os_unfair_lock_unlock(&verrouImages);
+}
+
+int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uint8_t codec,
+                        uint64_t presentationUs, uint32_t hostUs) {
+    if (!frame || frame->len > INT_MAX) return DR_NEED_IDR;
+    size_t cursor = 0, length = 0, pictureLength = 0;
+    const uint8_t *part = NULL;
+    enum AccioVideoPart type;
+    PunktfunkStatus status;
+    while ((status = AccioPunktfunkNextVideoPart(frame, codec, &cursor, &part, &length, &type)) == PUNKTFUNK_STATUS_OK) {
+        if (type == ACCIO_VIDEO_PICTURE) pictureLength += length;
+    }
+    if (status != PUNKTFUNK_STATUS_NO_FRAME || !pictureLength) return DR_NEED_IDR;
+    unsigned char *picture = malloc(pictureLength);
+    if (!picture) return DR_NEED_IDR;
+    AccioVideoFrame unit = {0};
+    unit.frameNumber = (int)(frame->frame_index + 1);
+    unit.frameType = (frame->flags & PUNKTFUNK_FLAG_SOF) ? FRAME_TYPE_IDR : FRAME_TYPE_PFRAME;
+    unit.fullLength = (int)frame->len;
+    unit.presentationTimeUs = presentationUs;
+    unit.receiveTimeUs = frame->received_ns / 1000;
+    unit.enqueueTimeUs = unit.receiveTimeUs;
+    unit.frameHostProcessingLatency = (uint16_t)MIN(UINT16_MAX, hostUs / 100);
+    atomic_fetch_add(&bureauReceivedBytes, (unsigned long long)frame->len);
+    AccioCompterImage(unit.frameNumber, unit.frameHostProcessingLatency);
+    cursor = 0;
+    size_t written = 0;
+    while (AccioPunktfunkNextVideoPart(frame, codec, &cursor, &part, &length, &type) == PUNKTFUNK_STATUS_OK) {
+        if (type == ACCIO_VIDEO_PICTURE) {
+            memcpy(picture + written, part, length);
+            written += length;
+        } else {
+            int result = [rendu soumettre:(unsigned char *)part longueur:(int)length
+                                     type:(int)type image:&unit];
+            if (result != DR_OK) { free(picture); return result; }
+        }
+    }
+    return [rendu soumettre:picture longueur:(int)pictureLength
+                       type:BUFFER_TYPE_PICDATA image:&unit];
+}
+
+@implementation AccioConnexion {
+    AccioParametresSession *_nativeConfig;
+    atomic_bool _nativeStop;
+    AccioRenduVideo *_rendu;
+    id<AccioSessionDelegue> _delegue;
+    atomic_int _format;
+}
+
+// One session at a time: the next one waits until the previous transport is closed.
++ (NSLock *)verrou {
+    static NSLock *verrou;
+    static dispatch_once_t une;
+    dispatch_once(&une, ^{ verrou = [NSLock new]; });
+    return verrou;
+}
+
+- (instancetype)initAvecParametres:(AccioParametresSession *)parametres rendu:(AccioRenduVideo *)rendu
+                           delegue:(id<AccioSessionDelegue>)delegue {
+    self = [super init];
+    if (self) {
+        _nativeConfig = parametres;
+        _rendu = rendu;
+        _delegue = delegue;
+        atomic_init(&_nativeStop, false);
+        atomic_init(&_format, 0);
+    }
+    return self;
+}
+
+- (void)main {
+    NSLock *verrou = [AccioConnexion verrou];
+    [verrou lock];
+    [self runNativeConnection];
+    [verrou unlock];
+}
+
+- (void)arreter {
+    atomic_store(&_nativeStop, true);
+}
+
+- (BOOL)fenetreVideo:(AccioFenetreVideo *)fenetre {
+    os_unfair_lock_lock(&verrouImages);
+    BOOL complete = fenetreFinie.fin != 0;
+    if (complete) *fenetre = fenetreFinie;
+    os_unfair_lock_unlock(&verrouImages);
+    return complete;
+}
+
+// Shown in the diagnostic: codec, 4:4:4 sampling, then SDR or HDR for 10 bits.
+- (NSString *)nomCodec {
+    int format = atomic_load(&_format);
+    NSString *nom;
+    if (format & VIDEO_FORMAT_MASK_H264) {
+        nom = @"H.264";
+    } else if (format & VIDEO_FORMAT_MASK_H265) {
+        nom = (format & VIDEO_FORMAT_MASK_10BIT) ? @"HEVC Main 10" : @"HEVC";
+    } else if (format & VIDEO_FORMAT_MASK_AV1) {
+        nom = (format & VIDEO_FORMAT_MASK_10BIT) ? @"AV1 10-bit" : @"AV1";
+    } else {
+        return @"UNKNOWN";
+    }
+    if (format & VIDEO_FORMAT_MASK_10BIT) nom = [nom stringByAppendingString:_rendu.nativeHdr ? @" HDR" : @" SDR"];
+    BOOL complet = format & (VIDEO_FORMAT_H264_HIGH8_444 | VIDEO_FORMAT_H265_REXT8_444 | VIDEO_FORMAT_H265_REXT10_444 |
+                             VIDEO_FORMAT_AV1_HIGH8_444 | VIDEO_FORMAT_AV1_HIGH10_444);
+    return complet ? [nom stringByAppendingString:@" (4:4:4)"] : nom;
+}
+
+- (BOOL)getRttMillis:(double *)rtt variance:(double *)variance {
+    [InputLock() lock];
+    BOOL available = nativeInput && AccioPunktfunkRttMillis(nativeInput, rtt);
+    [InputLock() unlock];
+    if (available) *variance = NAN;
+    return available;
+}
+
+// This operation owns the transport until every media consumer has stopped.
+- (void)runNativeConnection {
+    SelectInput(NULL);
+    PunktfunkStatus status = PUNKTFUNK_STATUS_INVALID_ARG;
+    AccioParametresSession *config = _nativeConfig;
+    AccioRenduVideo *rendu = _rendu;
+    NSString *host = [AccioAdresse hote:config.hote];
+    if (!host.length || config.nativeServerPin.length != 32 || !config.nativeClientCertificate.length ||
+        !config.nativeClientKey.length || config.largeur < 2 || config.hauteur < 2 ||
+        config.imagesParSeconde < 1 || config.debit < 1) {
+        [_delegue sessionFermee:status];
+        return;
+    }
+    PunktfunkConnectOpts options = {0};
+    options.struct_size = sizeof(options);
+    options.host = host.UTF8String;
+    options.port = config.nativePort;
+    if ([host isEqual:@"127.0.0.1"]) {
+        options.port = MBTailscaleNativeMediaPort(config.nativeRelayKey.UTF8String,
+            [AccioAdresse port:config.hote], config.nativePort);
+        if (!options.port) {
+            [_delegue sessionFermee:PUNKTFUNK_STATUS_INVALID_ARG];
+            return;
+        }
+    }
+    options.pin_sha256 = config.nativeServerPin.bytes;
+    options.client_cert_pem = config.nativeClientCertificate.UTF8String;
+    options.client_key_pem = config.nativeClientKey.UTF8String;
+    options.width = config.largeur;
+    options.height = config.hauteur;
+    options.refresh_hz = config.imagesParSeconde;
+    options.bitrate_kbps = config.debit;
+    options.timeout_ms = 15000;
+    options.audio_channels = CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(config.audio);
+    options.gamepad = PUNKTFUNK_GAMEPAD_XBOX360;
+    options.video_caps = PUNKTFUNK_VIDEO_CAP_HOST_TIMING;
+    int formats = config.formatsVideo;
+    if (formats & VIDEO_FORMAT_MASK_H264) options.video_codecs |= PUNKTFUNK_CODEC_H264;
+    if (formats & VIDEO_FORMAT_MASK_H265) options.video_codecs |= PUNKTFUNK_CODEC_HEVC;
+    if (formats & VIDEO_FORMAT_MASK_AV1) options.video_codecs |= PUNKTFUNK_CODEC_AV1;
+    options.preferred_codec = (options.video_codecs & PUNKTFUNK_CODEC_AV1) ? PUNKTFUNK_CODEC_AV1 :
+        ((options.video_codecs & PUNKTFUNK_CODEC_HEVC) ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_H264);
+    if (formats & VIDEO_FORMAT_MASK_10BIT) options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT | PUNKTFUNK_VIDEO_CAP_HDR;
+    if (atomic_load(&_nativeStop)) return;
+    PunktfunkConnection *connection = AccioPunktfunkOpen(&options, &status);
+    if (!connection) {
+        if (!atomic_load(&_nativeStop)) [_delegue sessionFermee:status];
+        return;
+    }
+
+    BOOL videoStarted = NO;
+    AccioSon *son = nil;
+    uint8_t codec = 0, depth = 0, chroma = 0, channels = 0;
+    uint32_t width = 0, height = 0, rate = 0, sampleRate = 0;
+    uint16_t frameUs = 0;
+    int format = 0;
+    if (punktfunk_connection_codec(connection, &codec) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_color_info(connection, NULL, NULL, NULL, NULL, &depth) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_chroma_format(connection, &chroma) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_mode(connection, &width, &height, &rate) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_audio_channels(connection, &channels) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_audio_sample_rate(connection, &sampleRate) != PUNKTFUNK_STATUS_OK ||
+        punktfunk_connection_audio_frame_us(connection, &frameUs) != PUNKTFUNK_STATUS_OK) {
+        status = PUNKTFUNK_STATUS_BAD_PACKET;
+        goto cleanup;
+    }
+    if (chroma == 1) {
+        if (codec == PUNKTFUNK_CODEC_H264 && depth == 8) format = VIDEO_FORMAT_H264;
+        if (codec == PUNKTFUNK_CODEC_HEVC) format = depth == 10 ? VIDEO_FORMAT_H265_MAIN10 : VIDEO_FORMAT_H265;
+        if (codec == PUNKTFUNK_CODEC_AV1) format = depth == 10 ? VIDEO_FORMAT_AV1_MAIN10 : VIDEO_FORMAT_AV1_MAIN8;
+    }
+    if (!format || !(formats & format) || !width || width > INT_MAX || !height || height > INT_MAX ||
+        !rate || rate > INT_MAX || (channels != 2 && channels != 6 && channels != 8) ||
+        !sampleRate || sampleRate > INT_MAX || !frameUs || (depth != 8 && depth != 10)) {
+        status = PUNKTFUNK_STATUS_UNSUPPORTED;
+        goto cleanup;
+    }
+    son = [[AccioSon alloc] initAvecFrequence:sampleRate canaux:channels
+        imagesParTampon:(uint32_t)MAX(1, MIN(UINT16_MAX, (uint64_t)sampleRate * frameUs / 1000000))];
+    if (!son) {
+        status = PUNKTFUNK_STATUS_IO;
+        goto cleanup;
+    }
+    if (atomic_load(&_nativeStop)) goto cleanup;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [rendu preparerFormat:format imagesParSeconde:(int)rate];
+        AccioRepartirImages();
+        atomic_store(&self->_format, format);
+        [rendu setNativeConnection:connection];
+        [rendu demarrer];
+    });
+    videoStarted = YES;
+    SelectInput(connection);
+    [_delegue sessionOuverte];
+    uint64_t frameBytes = MAX(1, (uint64_t)sampleRate * frameUs / 1000000) * channels * sizeof(float);
+    while (!atomic_load(&_nativeStop)) {
+        @autoreleasepool {
+            status = [rendu nativeStatus];
+            if (status != PUNKTFUNK_STATUS_OK) break;
+            // Same callbacks and amplitudes as the current controller implementation.
+            // The native policy expires remote leases and emits the corresponding stop.
+            for (unsigned i = 0; i < 32; ++i) {
+                uint16_t pad = 0, low = 0, high = 0, left = 0, right = 0;
+                uint32_t backstop = 0;
+                status = punktfunk_connection_next_rumble_cmd2(connection, &pad, &low, &high,
+                    &left, &right, &backstop, 0);
+                if (status == PUNKTFUNK_STATUS_NO_FRAME) { status = PUNKTFUNK_STATUS_OK; break; }
+                if (status != PUNKTFUNK_STATUS_OK) break;
+                if (pad >= 16) { status = PUNKTFUNK_STATUS_BAD_PACKET; break; }
+                [_delegue vibrationManette:pad basse:low haute:high];
+                [_delegue vibrationGachettes:pad gauche:left droite:right];
+            }
+            if (status != PUNKTFUNK_STATUS_OK) break;
+            PunktfunkAudioPcm pcm = {0};
+            status = punktfunk_connection_next_audio_pcm(connection, &pcm, 10);
+            if (status == PUNKTFUNK_STATUS_NO_FRAME) continue;
+            if (status != PUNKTFUNK_STATUS_OK) break;
+            atomic_fetch_add(&bureauReceivedBytes, pcm.encoded_bytes);
+            uint32_t pendingMs = 0;
+            punktfunk_connection_pending_audio_ms(connection, &pendingMs);
+            if (atomic_load(&bureauAudioMuted) || pendingMs > 30) continue;
+            uint64_t bytes = (uint64_t)pcm.frame_count * pcm.channels * sizeof(float);
+            if (!pcm.samples || pcm.channels != channels || !bytes || bytes > UINT32_MAX) {
+                status = PUNKTFUNK_STATUS_BAD_PACKET;
+                break;
+            }
+            while (!atomic_load(&_nativeStop) && [son octetsEnAttente] / frameBytes > 10) usleep(1000);
+            if (!atomic_load(&_nativeStop) && ![son ajouter:pcm.samples octets:(uint32_t)bytes]) {
+                status = PUNKTFUNK_STATUS_IO;
+                break;
+            }
+        }
+    }
+cleanup:
+    SelectInput(NULL);
+    if (videoStarted) for (uint16_t pad = 0; pad < 16; ++pad) {
+        [_delegue vibrationManette:pad basse:0 haute:0];
+        [_delegue vibrationGachettes:pad gauche:0 droite:0];
+    }
+    if (videoStarted) dispatch_sync(dispatch_get_main_queue(), ^{
+        [rendu arreter];
+        [rendu setNativeConnection:NULL];
+    });
+    [son fermer];
+    // Transport loss keeps the PC session available, as with the existing engine.
+    // An explicit disconnect uses the companion's authenticated quit command.
+    AccioPunktfunkClose(connection, false);
+    if (!atomic_load(&_nativeStop)) [_delegue sessionFermee:status];
+}
+
+@end

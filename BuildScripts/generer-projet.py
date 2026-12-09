@@ -28,12 +28,7 @@ SOURCES_EXTERNES = [
 # Ressources hors du dossier de l'appli.
 RESSOURCES_EXTERNES = ["Launch Screen.xib", "iPhone.storyboard", "iPad.storyboard"]
 # Bibliothèques statiques fournies dans le dépôt, liées à l'appli.
-ARCHIVES = [
-    "libs/FFmpeg/lib/iOS/libavcodec.a",
-    "libs/FFmpeg/lib/iOS/libavformat.a",
-    "libs/FFmpeg/lib/iOS/libavutil.a",
-    "libs/SDL2/lib/iOS/libSDL2.a",
-]
+ARCHIVES = []
 # Bibliothèques du système liées explicitement (les autres viennent des modules Clang).
 SYSTEME = [
     "System/Library/Frameworks/CoreData.framework",
@@ -42,7 +37,6 @@ SYSTEME = [
     "System/Library/Frameworks/CoreMotion.framework",
     "System/Library/Frameworks/Foundation.framework",
     "System/Library/Frameworks/UIKit.framework",
-    "usr/lib/libxml2.tbd",
 ]
 PAQUETS = {"BuildScripts/OpenSSL": ["OpenSSL"]}
 
@@ -120,10 +114,8 @@ def bibliotheques(plateforme):
     """Dossiers de bibliothèques et options d'édition de liens pour iphoneos ou le simulateur."""
     appareil = plateforme == "iphoneos"
     # Simulateur : le pont Tailscale y est remplacé par un module vide (captures.yml).
-    dossiers = ["SDL2/lib/iOS", "FFmpeg/lib/iOS", "tsbridge/lib/iOS", "acciocode/lib/iOS",
-                "acciopunktfunk/lib/iphoneos"] if appareil else [
-                "SDL2/lib/iOS-Sim", "FFmpeg/lib/iOS-Sim", "tsbridge/lib/iOS-Sim", "acciocode/lib/iOS-Sim",
-                "acciopunktfunk/lib/iphonesimulator"]
+    dossiers = ["tsbridge/lib/iOS", "acciocode/lib/iOS", "acciopunktfunk/lib/iphoneos"] if appareil else [
+                "tsbridge/lib/iOS-Sim", "acciocode/lib/iOS-Sim", "acciopunktfunk/lib/iphonesimulator"]
     liens = (["-ltsbridge", "-lacciocode"] if appareil else []) + ["-lpunktfunk_ffi", "-lresolv"]
     cadres = ["Security", "CoreFoundation", "SystemConfiguration", "Network"] if appareil else [
         "Security", "SystemConfiguration"]
@@ -146,7 +138,6 @@ def reglages_cible(config):
         "HEADER_SEARCH_PATHS": [
             "$(inherited)",
             "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include",
-            "$(SDKROOT)/usr/include/libxml2/**",
             "$(PROJECT_DIR)/libs/**",
             "$(PROJECT_DIR)/AccioPC/Stream",
         ],

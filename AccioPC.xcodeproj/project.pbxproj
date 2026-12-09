@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		05D1D2A70411FCE27A068174 /* Lancement.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A24779A255ECDC289DFA07BB /* Lancement.m */;
+		};
 		0ECFC126A0BDCFDC4365B605 /* AccioVoisinage.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 1973F3431325AC8084B18A34 /* AccioVoisinage.m */;
@@ -18,14 +22,6 @@
 		105427CBA586A7C3AB678D7F /* Foundation.framework in liens */ = {
 			isa = PBXBuildFile;
 			fileRef = 101CC1A44D7E964068DA0026 /* Foundation.framework */;
-		};
-		1397A06D747C742DA061EDB1 /* main.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 80C014EDC69A7E12260259D2 /* main.m */;
-		};
-		15BFE6C4DCA27430D1C4B168 /* libavcodec.a in liens */ = {
-			isa = PBXBuildFile;
-			fileRef = 6F9D5A83321950EEAEAC9AA6 /* libavcodec.a */;
 		};
 		18430E1941B95490DE21B69A /* AccioToucherDirect.m in sources */ = {
 			isa = PBXBuildFile;
@@ -71,10 +67,6 @@
 			isa = PBXBuildFile;
 			fileRef = 8F28622B489BF56908ECD15C /* AccioClavier.m */;
 		};
-		4ADB8840136E4B369C588D59 /* libxml2.tbd in liens */ = {
-			isa = PBXBuildFile;
-			fileRef = 36BDF1567B5ED2EECCE9C979 /* libxml2.tbd */;
-		};
 		4F80C00C3E921045D7B24A59 /* AccioVibreur.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 998B4697CF175B2BB22B5AAA /* AccioVibreur.m */;
@@ -111,17 +103,9 @@
 			isa = PBXBuildFile;
 			fileRef = 5F148680291C52EEC160661D /* AccioManettes.m */;
 		};
-		7907C78C5BAA2BAC84465387 /* StreamManager.m in sources */ = {
+		7B6D74DFD453CF2854E207C0 /* AccioConnexion.m in sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 90999039D33577EA9386303D /* StreamManager.m */;
-		};
-		79EC8E343D9AF4444DD31225 /* Connection.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = EEF1945AFE86B4047C7CFF6D /* Connection.m */;
-		};
-		7C9144C2D28296460C6CAF51 /* StreamConfiguration.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 50FB8230A02DE8AA202A3CEC /* StreamConfiguration.m */;
+			fileRef = 6D224CF54C264D94F3B22B27 /* AccioConnexion.m */;
 		};
 		7E6812E68F2A2B18477002FB /* CoreMotion.framework in liens */ = {
 			isa = PBXBuildFile;
@@ -139,9 +123,9 @@
 			isa = PBXBuildFile;
 			fileRef = 5FEAF6E2B27F375FAFE67E85 /* CoreFoundation.framework */;
 		};
-		9AA419ED6DD378371658B6CA /* VideoDecoderRenderer.m in sources */ = {
+		8FD1E395E5746114B6C79D13 /* AccioRenduVideo.m in sources */ = {
 			isa = PBXBuildFile;
-			fileRef = C67A23FD1E79E2186141429B /* VideoDecoderRenderer.m */;
+			fileRef = 01FFB7D57EF6641DBCC99190 /* AccioRenduVideo.m */;
 		};
 		A33F36C633B8603F9981F49A /* AccioIdentite.m in sources */ = {
 			isa = PBXBuildFile;
@@ -159,6 +143,10 @@
 			isa = PBXBuildFile;
 			fileRef = B4A6AA78AB320B36DBD1BFA0 /* AccioRoutes.m */;
 		};
+		AC49D3582963DA8BC0DF3AFC /* AccioSession.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 4184791E2322895154317AC8 /* AccioSession.m */;
+		};
 		BB1633923A3B1C102548226E /* StreamFrameViewController.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 3E6EB41898BD48A35483A836 /* StreamFrameViewController.m */;
@@ -171,13 +159,13 @@
 			isa = PBXBuildFile;
 			fileRef = 7C83FCD0D9BA321FBBC4B8D0 /* iPhone.storyboard */;
 		};
+		BF778CCFBF9F41230184AE49 /* AccioSon.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 84CDEAD66CA7D11F98279E14 /* AccioSon.m */;
+		};
 		C43B317DC2F51C04595FA46C /* AccioPaveTactile.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = A16E1A7D4464838C4BF8EB18 /* AccioPaveTactile.m */;
-		};
-		CA587D983BEAE178C3A8C74F /* libavutil.a in liens */ = {
-			isa = PBXBuildFile;
-			fileRef = 79AA8CA60DF688ECA35EF9C5 /* libavutil.a */;
 		};
 		CB60035E2E15516C77AF3F65 /* BureauServices.m in sources */ = {
 			isa = PBXBuildFile;
@@ -191,25 +179,25 @@
 			isa = PBXBuildFile;
 			fileRef = D7F7C9D2B266B2E84A9DA275 /* CoreGraphics.framework */;
 		};
-		DECAE89F7D8AE6A3542F8010 /* libavformat.a in liens */ = {
-			isa = PBXBuildFile;
-			fileRef = 018345FA46AEDF1A48B38784 /* libavformat.a */;
-		};
 		E2945425859C256470172370 /* ComputerScrollView.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 93E3A6B6E338B29CE830770A /* ComputerScrollView.m */;
+		};
+		EB748610BF73ADEB0A89BAD5 /* AccioAV1.c in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 92243264AF88BC381B135740 /* AccioAV1.c */;
 		};
 		EE901A420575F2AF2BEE32E9 /* MainFrameViewController.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 94F95DEEC1A5FA5E215DC665 /* MainFrameViewController.m */;
 		};
+		F320E28BC6C52E57EFF3BFA3 /* AccioParametresSession.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 4B2CA60A9ADBFCF7D1343B3C /* AccioParametresSession.m */;
+		};
 		F8964BCAE7F053536DEFAEEA /* UIComputerView.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 122421E348B0BD6819287939 /* UIComputerView.m */;
-		};
-		FD43887A5CF69EE6DAB85AB1 /* libSDL2.a in liens */ = {
-			isa = PBXBuildFile;
-			fileRef = D1B590EE452595BA28270781 /* libSDL2.a */;
 		};
 		FD6468D7F3EA9B17547E58CD /* AccioStore.m in sources */ = {
 			isa = PBXBuildFile;
@@ -218,12 +206,19 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		018345FA46AEDF1A48B38784 /* libavformat.a */ = {
+		01FFB7D57EF6641DBCC99190 /* AccioRenduVideo.m */ = {
 			isa = PBXFileReference;
-			lastKnownFileType = archive.ar;
-			name = libavformat.a;
-			path = libs/FFmpeg/lib/iOS/libavformat.a;
-			sourceTree = SOURCE_ROOT;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioRenduVideo.m;
+			sourceTree = "<group>";
+		};
+		08CCD76DDED82AC03E78C21E /* AccioSessionDelegue.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioSessionDelegue.h;
+			sourceTree = "<group>";
 		};
 		0953773F758D51D9A3F52C22 /* BureauAssociation.h */ = {
 			isa = PBXFileReference;
@@ -281,6 +276,13 @@
 			path = AppDelegate.m;
 			sourceTree = "<group>";
 		};
+		17CD0C60BF6EC4177B426AD6 /* AccioConnexion.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioConnexion.h;
+			sourceTree = "<group>";
+		};
 		188CE8E0C69069D123978C06 /* AppDelegate.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -295,11 +297,11 @@
 			path = AccioVoisinage.m;
 			sourceTree = "<group>";
 		};
-		1E989E9B87A76D682A86932E /* StreamManager.h */ = {
+		1ABE3E9177453164FB3FD820 /* AccioParametresSession.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
-			path = StreamManager.h;
+			path = AccioParametresSession.h;
 			sourceTree = "<group>";
 		};
 		1F46DA74E3C3FCDF6E093B5D /* Prefixe.pch */ = {
@@ -324,6 +326,13 @@
 			path = StreamInput.h;
 			sourceTree = "<group>";
 		};
+		251378CACEA84F0C7345E46C /* AccioSession.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioSession.h;
+			sourceTree = "<group>";
+		};
 		2C97BC58D7EA215F55D697D8 /* BureauServices.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -344,13 +353,6 @@
 			lastKnownFileType = sourcecode.c.objc;
 			path = AccioStore.m;
 			sourceTree = "<group>";
-		};
-		36BDF1567B5ED2EECCE9C979 /* libxml2.tbd */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = "sourcecode.text-based-dylib-definition";
-			name = libxml2.tbd;
-			path = usr/lib/libxml2.tbd;
-			sourceTree = SDKROOT;
 		};
 		3770C4FC47620028EA9A8CAE /* CoreMotion.framework */ = {
 			isa = PBXFileReference;
@@ -378,6 +380,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioReveil.h;
+			sourceTree = "<group>";
+		};
+		4184791E2322895154317AC8 /* AccioSession.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioSession.m;
 			sourceTree = "<group>";
 		};
 		43A5A977F7EEA1670158C116 /* AccioCatalogue.h */ = {
@@ -415,6 +424,13 @@
 			path = AccioStore.h;
 			sourceTree = "<group>";
 		};
+		4B2CA60A9ADBFCF7D1343B3C /* AccioParametresSession.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioParametresSession.m;
+			sourceTree = "<group>";
+		};
 		501D341731DDE08DFDBAE677 /* AccioHost.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -422,18 +438,18 @@
 			path = AccioHost.h;
 			sourceTree = "<group>";
 		};
-		50FB8230A02DE8AA202A3CEC /* StreamConfiguration.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = StreamConfiguration.m;
-			sourceTree = "<group>";
-		};
 		516DAFAAF26531D7B6D15E30 /* AccioApp.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioApp.h;
+			sourceTree = "<group>";
+		};
+		58D73B5E43679866BA4E870A /* AccioAV1.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioAV1.h;
 			sourceTree = "<group>";
 		};
 		5929187594E8CD07AA5849F7 /* StreamFrameViewController.h */ = {
@@ -492,12 +508,12 @@
 			path = AccioIdentite.h;
 			sourceTree = "<group>";
 		};
-		6F9D5A83321950EEAEAC9AA6 /* libavcodec.a */ = {
+		6D224CF54C264D94F3B22B27 /* AccioConnexion.m */ = {
 			isa = PBXFileReference;
-			lastKnownFileType = archive.ar;
-			name = libavcodec.a;
-			path = libs/FFmpeg/lib/iOS/libavcodec.a;
-			sourceTree = SOURCE_ROOT;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioConnexion.m;
+			sourceTree = "<group>";
 		};
 		74496BCA769B2D239BC71580 /* AccioReveil.m */ = {
 			isa = PBXFileReference;
@@ -505,13 +521,6 @@
 			lastKnownFileType = sourcecode.c.objc;
 			path = AccioReveil.m;
 			sourceTree = "<group>";
-		};
-		79AA8CA60DF688ECA35EF9C5 /* libavutil.a */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = archive.ar;
-			name = libavutil.a;
-			path = libs/FFmpeg/lib/iOS/libavutil.a;
-			sourceTree = SOURCE_ROOT;
 		};
 		7C83FCD0D9BA321FBBC4B8D0 /* iPhone.storyboard */ = {
 			isa = PBXFileReference;
@@ -527,13 +536,6 @@
 			path = BureauMotion.h;
 			sourceTree = "<group>";
 		};
-		80C014EDC69A7E12260259D2 /* main.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = main.m;
-			sourceTree = "<group>";
-		};
 		818C852448C702FC3E0CE8F3 /* AccioVueFlux.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -546,6 +548,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = ComputerScrollView.h;
+			sourceTree = "<group>";
+		};
+		84CDEAD66CA7D11F98279E14 /* AccioSon.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioSon.m;
 			sourceTree = "<group>";
 		};
 		87C804BFACBEF8F6F89A116E /* BureauFire.h */ = {
@@ -576,11 +585,11 @@
 			path = AccioClavier.m;
 			sourceTree = "<group>";
 		};
-		90999039D33577EA9386303D /* StreamManager.m */ = {
+		92243264AF88BC381B135740 /* AccioAV1.c */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = StreamManager.m;
+			lastKnownFileType = sourcecode.c.c;
+			path = AccioAV1.c;
 			sourceTree = "<group>";
 		};
 		9316B27BE5E0BB89FDCDC86E /* AccioVueFlux.m */ = {
@@ -639,6 +648,13 @@
 			path = AccioPaveTactile.m;
 			sourceTree = "<group>";
 		};
+		A24779A255ECDC289DFA07BB /* Lancement.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = Lancement.m;
+			sourceTree = "<group>";
+		};
 		A5AA9877A1AD513D9B2148BB /* AccioSchema.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -667,17 +683,17 @@
 			path = BureauCanal.h;
 			sourceTree = "<group>";
 		};
-		A9E3B7A2D0D47D085B94D9E7 /* ConnectionCallbacks.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = ConnectionCallbacks.h;
-			sourceTree = "<group>";
-		};
 		ACAF3FE200D28E114FAD693D /* Images.xcassets */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = folder.assetcatalog;
 			path = Images.xcassets;
+			sourceTree = "<group>";
+		};
+		ACE3F695645B50A238A6298A /* AccioSon.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioSon.h;
 			sourceTree = "<group>";
 		};
 		AE0A3E189829ADF391922553 /* SettingsViewController.h */ = {
@@ -722,18 +738,18 @@
 			path = "Launch Screen.xib";
 			sourceTree = SOURCE_ROOT;
 		};
+		C1A70B29488C744B57649096 /* AccioRenduVideo.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioRenduVideo.h;
+			sourceTree = "<group>";
+		};
 		C20144E216EC863B0FF9BF5C /* AccioVibreur.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioVibreur.h;
-			sourceTree = "<group>";
-		};
-		C67A23FD1E79E2186141429B /* VideoDecoderRenderer.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = VideoDecoderRenderer.m;
 			sourceTree = "<group>";
 		};
 		C74D4086206988D85005FD09 /* AccioPC-Info.plist */ = {
@@ -748,20 +764,6 @@
 			lastKnownFileType = sourcecode.c.objc;
 			path = Journal.m;
 			sourceTree = "<group>";
-		};
-		CEF469DC76F6BB1EFB686456 /* VideoDecoderRenderer.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = VideoDecoderRenderer.h;
-			sourceTree = "<group>";
-		};
-		D1B590EE452595BA28270781 /* libSDL2.a */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = archive.ar;
-			name = libSDL2.a;
-			path = libs/SDL2/lib/iOS/libSDL2.a;
-			sourceTree = SOURCE_ROOT;
 		};
 		D7049AADCDBEEAE4E4E96398 /* AccioPC.app */ = {
 			isa = PBXFileReference;
@@ -798,13 +800,6 @@
 			path = AccioVoisinage.h;
 			sourceTree = "<group>";
 		};
-		DD6004B3095D7D1C3493C23D /* Connection.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = Connection.h;
-			sourceTree = "<group>";
-		};
 		DE2737C7E728B3E734079591 /* AccioToucherDirect.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -831,13 +826,6 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioClavier.h;
-			sourceTree = "<group>";
-		};
-		EA79C13F55C384918501B57B /* StreamConfiguration.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = StreamConfiguration.h;
 			sourceTree = "<group>";
 		};
 		EAB4B98FCC4BF47996B461B4 /* AccioManettes.h */ = {
@@ -868,13 +856,6 @@
 			name = accio_punktfunk.c;
 			path = libs/acciopunktfunk/src/accio_punktfunk.c;
 			sourceTree = SOURCE_ROOT;
-		};
-		EEF1945AFE86B4047C7CFF6D /* Connection.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = Connection.m;
-			sourceTree = "<group>";
 		};
 		F0C3E1707503F83C26DD2ADF /* SettingsViewController.m */ = {
 			isa = PBXFileReference;
@@ -918,17 +899,12 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				15BFE6C4DCA27430D1C4B168 /* libavcodec.a in liens */,
-				DECAE89F7D8AE6A3542F8010 /* libavformat.a in liens */,
-				CA587D983BEAE178C3A8C74F /* libavutil.a in liens */,
-				FD43887A5CF69EE6DAB85AB1 /* libSDL2.a in liens */,
 				19DDF3D54E2538DD06AA4D32 /* CoreData.framework in liens */,
 				8DEB53E86C81991CEBC793CC /* CoreFoundation.framework in liens */,
 				D7CF8F66ADF7FE7C7F181DB9 /* CoreGraphics.framework in liens */,
 				7E6812E68F2A2B18477002FB /* CoreMotion.framework in liens */,
 				105427CBA586A7C3AB678D7F /* Foundation.framework in liens */,
 				6B9105D75BB02E93952406FD /* UIKit.framework in liens */,
-				4ADB8840136E4B369C588D59 /* libxml2.tbd in liens */,
 				55D197E2F0B90A9401FEE57C /* OpenSSL in liens */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1032,6 +1008,7 @@
 				D472FE89DD88768B969980C7 /* Donnees */,
 				ACAF3FE200D28E114FAD693D /* Images.xcassets */,
 				39CAB594E8DCEDD1737898D2 /* Input */,
+				A24779A255ECDC289DFA07BB /* Lancement.m */,
 				C69F20254CF1B8467B466F5C /* Network */,
 				1F46DA74E3C3FCDF6E093B5D /* Prefixe.pch */,
 				F51E0B6973D03B4FABA82ED0 /* Stream */,
@@ -1039,7 +1016,6 @@
 				122421E348B0BD6819287939 /* UIComputerView.m */,
 				550B84D290C933187FEAD833 /* Utility */,
 				17D8B8EC11555FE06462E8BB /* ViewControllers */,
-				80C014EDC69A7E12260259D2 /* main.m */,
 			);
 			path = AccioPC;
 			sourceTree = "<group>";
@@ -1093,17 +1069,12 @@
 		F1102588BB63593F2251A4A7 /* Bibliothèques */ = {
 			isa = PBXGroup;
 			children = (
-				6F9D5A83321950EEAEAC9AA6 /* libavcodec.a */,
-				018345FA46AEDF1A48B38784 /* libavformat.a */,
-				79AA8CA60DF688ECA35EF9C5 /* libavutil.a */,
-				D1B590EE452595BA28270781 /* libSDL2.a */,
 				AFAD13EFED86FFDF3432CE9D /* CoreData.framework */,
 				5FEAF6E2B27F375FAFE67E85 /* CoreFoundation.framework */,
 				D7F7C9D2B266B2E84A9DA275 /* CoreGraphics.framework */,
 				3770C4FC47620028EA9A8CAE /* CoreMotion.framework */,
 				101CC1A44D7E964068DA0026 /* Foundation.framework */,
 				93F3FBF8E1B0C90A1650313C /* UIKit.framework */,
-				36BDF1567B5ED2EECCE9C979 /* libxml2.tbd */,
 			);
 			name = "Bibliothèques";
 			sourceTree = "<group>";
@@ -1121,18 +1092,22 @@
 		F51E0B6973D03B4FABA82ED0 /* Stream */ = {
 			isa = PBXGroup;
 			children = (
-				DD6004B3095D7D1C3493C23D /* Connection.h */,
-				EEF1945AFE86B4047C7CFF6D /* Connection.m */,
-				A9E3B7A2D0D47D085B94D9E7 /* ConnectionCallbacks.h */,
-				EA79C13F55C384918501B57B /* StreamConfiguration.h */,
-				50FB8230A02DE8AA202A3CEC /* StreamConfiguration.m */,
+				92243264AF88BC381B135740 /* AccioAV1.c */,
+				58D73B5E43679866BA4E870A /* AccioAV1.h */,
+				17CD0C60BF6EC4177B426AD6 /* AccioConnexion.h */,
+				6D224CF54C264D94F3B22B27 /* AccioConnexion.m */,
+				1ABE3E9177453164FB3FD820 /* AccioParametresSession.h */,
+				4B2CA60A9ADBFCF7D1343B3C /* AccioParametresSession.m */,
+				C1A70B29488C744B57649096 /* AccioRenduVideo.h */,
+				01FFB7D57EF6641DBCC99190 /* AccioRenduVideo.m */,
+				251378CACEA84F0C7345E46C /* AccioSession.h */,
+				4184791E2322895154317AC8 /* AccioSession.m */,
+				08CCD76DDED82AC03E78C21E /* AccioSessionDelegue.h */,
+				ACE3F695645B50A238A6298A /* AccioSon.h */,
+				84CDEAD66CA7D11F98279E14 /* AccioSon.m */,
 				23881C6B8792976D1EBDA1E3 /* StreamInput.h */,
-				1E989E9B87A76D682A86932E /* StreamManager.h */,
-				90999039D33577EA9386303D /* StreamManager.m */,
 				A660692CEC6C8AEC728D0B72 /* StreamTypes.h */,
 				EC0C5F6E28736ED90D5C9A79 /* TailscaleBridge.h */,
-				CEF469DC76F6BB1EFB686456 /* VideoDecoderRenderer.h */,
-				C67A23FD1E79E2186141429B /* VideoDecoderRenderer.m */,
 			);
 			path = Stream;
 			sourceTree = "<group>";
@@ -1245,16 +1220,19 @@
 				18430E1941B95490DE21B69A /* AccioToucherDirect.m in sources */,
 				4F80C00C3E921045D7B24A59 /* AccioVibreur.m in sources */,
 				3C0AC3CD73A71302A33D5F6D /* AccioVueFlux.m in sources */,
+				05D1D2A70411FCE27A068174 /* Lancement.m in sources */,
 				8A9D25B68A88B3CA2F39A4B2 /* AccioCatalogue.m in sources */,
 				0EE6FF86F392371D83FFF529 /* AccioDecouverte.m in sources */,
 				BEAF02E1EB5E6A73ACEDA347 /* AccioReveil.m in sources */,
 				A99F40167E3243F1AC91FDF3 /* AccioRoutes.m in sources */,
 				73ECE32B18B911B3348ADBE0 /* AccioSonde.m in sources */,
 				0ECFC126A0BDCFDC4365B605 /* AccioVoisinage.m in sources */,
-				79EC8E343D9AF4444DD31225 /* Connection.m in sources */,
-				7C9144C2D28296460C6CAF51 /* StreamConfiguration.m in sources */,
-				7907C78C5BAA2BAC84465387 /* StreamManager.m in sources */,
-				9AA419ED6DD378371658B6CA /* VideoDecoderRenderer.m in sources */,
+				EB748610BF73ADEB0A89BAD5 /* AccioAV1.c in sources */,
+				7B6D74DFD453CF2854E207C0 /* AccioConnexion.m in sources */,
+				F320E28BC6C52E57EFF3BFA3 /* AccioParametresSession.m in sources */,
+				8FD1E395E5746114B6C79D13 /* AccioRenduVideo.m in sources */,
+				AC49D3582963DA8BC0DF3AFC /* AccioSession.m in sources */,
+				BF778CCFBF9F41230184AE49 /* AccioSon.m in sources */,
 				F8964BCAE7F053536DEFAEEA /* UIComputerView.m in sources */,
 				1F4CBF57A1C03511961A55F8 /* AccioOutils.m in sources */,
 				CB60035E2E15516C77AF3F65 /* BureauServices.m in sources */,
@@ -1264,7 +1242,6 @@
 				53352AD10B03A9DF172EFCCD /* SWRevealViewController.m in sources */,
 				1C49072025736A02085A56B0 /* SettingsViewController.m in sources */,
 				BB1633923A3B1C102548226E /* StreamFrameViewController.m in sources */,
-				1397A06D747C742DA061EDB1 /* main.m in sources */,
 				82005AE5F254F5944C1992AC /* accio_punktfunk.c in sources */,
 				6E2A5C5E20E510E962884A06 /* X1Kit.swift in sources */,
 			);
@@ -1345,7 +1322,6 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include,
-					"$(SDKROOT)/usr/include/libxml2/**",
 					"$(PROJECT_DIR)/libs/**",
 					"$(PROJECT_DIR)/AccioPC/Stream",
 				);
@@ -1358,16 +1334,12 @@
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/libs/SDL2/lib/iOS",
-					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS",
 					"$(PROJECT_DIR)/libs/tsbridge/lib/iOS",
 					"$(PROJECT_DIR)/libs/acciocode/lib/iOS",
 					"$(PROJECT_DIR)/libs/acciopunktfunk/lib/iphoneos",
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/libs/SDL2/lib/iOS-Sim",
-					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/tsbridge/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/acciocode/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/acciopunktfunk/lib/iphonesimulator",
@@ -1422,7 +1394,6 @@
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include,
-					"$(SDKROOT)/usr/include/libxml2/**",
 					"$(PROJECT_DIR)/libs/**",
 					"$(PROJECT_DIR)/AccioPC/Stream",
 				);
@@ -1435,16 +1406,12 @@
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/libs/SDL2/lib/iOS",
-					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS",
 					"$(PROJECT_DIR)/libs/tsbridge/lib/iOS",
 					"$(PROJECT_DIR)/libs/acciocode/lib/iOS",
 					"$(PROJECT_DIR)/libs/acciopunktfunk/lib/iphoneos",
 				);
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
-					"$(PROJECT_DIR)/libs/SDL2/lib/iOS-Sim",
-					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/tsbridge/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/acciocode/lib/iOS-Sim",
 					"$(PROJECT_DIR)/libs/acciopunktfunk/lib/iphonesimulator",

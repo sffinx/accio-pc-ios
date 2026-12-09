@@ -1,0 +1,35 @@
+// Accio PC: one native session with a PC, from the transport to the last stopped consumer.
+#import <Foundation/Foundation.h>
+#import <QuartzCore/QuartzCore.h>
+
+#import "AccioParametresSession.h"
+#import "AccioRenduVideo.h"
+#import "AccioSessionDelegue.h"
+
+// One complete second of pictures (the one before the second in progress).
+typedef struct {
+    CFTimeInterval debut;
+    CFTimeInterval fin;
+    int images;            // received and lost
+    int recues;
+    int perdues;           // numbers skipped by the network
+    int mesurees;          // pictures with a processing time measured by the PC
+    int traitementPC;      // sum of these times, in 0.1 ms
+} AccioFenetreVideo;
+
+void BureauSetAudioMuted(bool muted);
+unsigned long long BureauTakeReceivedBytes(void);
+
+// Splits one access unit into its parameter sets and picture for the renderer, and counts it.
+int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uint8_t codec,
+                        uint64_t presentationUs, uint32_t hostUs);
+
+@interface AccioConnexion : NSOperation
+- (instancetype)initAvecParametres:(AccioParametresSession *)parametres rendu:(AccioRenduVideo *)rendu
+                           delegue:(id<AccioSessionDelegue>)delegue;
+// Any thread; the session stops without reporting sessionFermee.
+- (void)arreter;
+- (BOOL)fenetreVideo:(AccioFenetreVideo *)fenetre;
+- (NSString *)nomCodec;
+- (BOOL)getRttMillis:(double *)rtt variance:(double *)variance;
+@end
