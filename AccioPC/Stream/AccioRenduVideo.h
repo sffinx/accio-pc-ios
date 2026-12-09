@@ -13,7 +13,7 @@
 // proportions: width / height requested from the PC, until the bitstream gives its own.
 - (instancetype)initAvecVue:(AccioVueFlux *)vue delegue:(id<AccioSessionDelegue>)delegue
                  proportions:(float)proportions imageReguliere:(BOOL)imageReguliere;
-// Main thread, before demarrer: VIDEO_FORMAT_* chosen by the PC and its picture rate.
+// Main thread, before demarrer: ACCIO_FORMAT_* chosen by the PC and its picture rate.
 - (void)preparerFormat:(int)format imagesParSeconde:(int)imagesParSeconde;
 - (void)demarrer;
 - (void)arreter;
