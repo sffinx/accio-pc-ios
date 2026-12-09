@@ -7,12 +7,10 @@
 //
 
 #import "AppDelegate.h"
-#if !TARGET_OS_TV
 #import "Stream/TailscaleBridge.h"
 #import "MainFrameViewController.h"
 #import "Utility/BureauDiag.h"
 #import "Utility/BureauPalette.h"
-#endif
 
 @implementation AppDelegate
 
@@ -22,14 +20,9 @@
 
 static NSOperationQueue* mainQueue;
 
-#if TARGET_OS_TV
-static NSString* DB_NAME = @"Moonlight_tvOS.bin";
-#else
 static NSString* DB_NAME = @"Limelight_iOS.sqlite";
-#endif
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-#if !TARGET_OS_TV
     BureauDiagInstall();
     // Accio PC: one accent colour (OKLCH hue 158, light/dark) for the whole interface
     self.window.tintColor = BureauAccent();
@@ -47,8 +40,6 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
         MBTailscaleStart((char *)tsDir.fileSystemRepresentation, (char *)"iphone-moonlight-bureau", (char *)"pc-maison", 48984, 49010);
     }
     [MainFrameViewController bureauStartNetworkWatch];
-#endif
-#if !TARGET_OS_TV
     UIApplicationShortcutItem* shortcut = [launchOptions valueForKey:UIApplicationLaunchOptionsShortcutItemKey];
     if (shortcut != nil && [shortcut.type isEqualToString:@"BureauQuit"]) {
         [MainFrameViewController bureauCancelResume];
@@ -64,11 +55,9 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
         // calling performActionForShortcutItem for the same action
         return NO;
     }
-#endif
     return YES;
 }
 
-#if !TARGET_OS_TV
 - (void)application:(UIApplication *)application performActionForShortcutItem:(UIApplicationShortcutItem *)shortcutItem completionHandler:(void (^)(BOOL succeeded))completionHandler {
     if ([shortcutItem.type isEqualToString:@"BureauQuit"]) {
         [MainFrameViewController bureauCancelResume];
@@ -79,7 +68,6 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     _pcUuidToLoad = (NSString*)[shortcutItem.userInfo objectForKey:@"UUID"] ?: @"*";
     _shortcutCompletionHandler = completionHandler;
 }
-#endif
 
 - (void)applicationWillResignActive:(UIApplication *)application
 {
@@ -105,14 +93,12 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 
 - (void)applicationWillTerminate:(UIApplication *)application
 {
-#if !TARGET_OS_TV
     // Moonlight Bureau: app swiped away from the app switcher. iOS sends this to an app that is
     // running in the background (ours keeps running with background audio), not to a suspended
     // one. Option "Fermer la session sur le PC": ask the PC to close it (a few seconds at most).
     if ([[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauQuitOnKill"]) {
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauWillTerminate" object:nil];
     }
-#endif
     // Saves changes in the application's managed object context before the application terminates.
     [self saveContext];
 }
@@ -130,10 +116,6 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
                 Log(LOG_E, @"Critical database error: %@, %@", error, [error userInfo]);
             }
             
-#if TARGET_OS_TV
-            NSData* dbData = [NSData dataWithContentsOfURL:[[[[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask] lastObject] URLByAppendingPathComponent:DB_NAME]];
-            [[NSUserDefaults standardUserDefaults] setObject:dbData forKey:DB_NAME];
-#endif
         }];
     }
 }
@@ -182,13 +164,7 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
                              [NSNumber numberWithBool:YES], NSInferMappingModelAutomaticallyOption, nil];
     NSString* storeType;
     
-#if TARGET_OS_TV
-    // Use a binary store for tvOS since we will need exclusive access to the file
-    // to serialize into NSUserDefaults.
-    storeType = NSBinaryStoreType;
-#else
     storeType = NSSQLiteStoreType;
-#endif
     
     // We must ensure the persistent store is ready to opened
     [self preparePersistentStore];
@@ -220,45 +196,14 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     // Delete the file on disk
     [[NSFileManager defaultManager] removeItemAtURL:[self getStoreURL] error:nil];
     
-#if TARGET_OS_TV
-    // Also delete the copy in the NSUserDefaults on tvOS
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:DB_NAME];
-#endif
 }
 
 - (void) preparePersistentStore
 {
-#if TARGET_OS_TV
-    // On tvOS, we may need to inflate the DB from NSUserDefaults
-    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-    NSString *cacheDirectory = [paths objectAtIndex:0];
-    NSString *dbPath = [cacheDirectory stringByAppendingPathComponent:DB_NAME];
-    
-    // Always prefer the on disk version
-    if (![[NSFileManager defaultManager] fileExistsAtPath:dbPath]) {
-        // If that is unavailable, inflate it from NSUserDefaults
-        NSData* data = [[NSUserDefaults standardUserDefaults] dataForKey:DB_NAME];
-        if (data != nil) {
-            Log(LOG_I, @"Inflating database from NSUserDefaults");
-            [data writeToFile:dbPath atomically:YES];
-        }
-        else {
-            Log(LOG_I, @"No database on disk or in NSUserDefaults");
-        }
-    }
-    else {
-        Log(LOG_I, @"Using cached database");
-    }
-#endif
 }
 
 - (NSURL*) getStoreURL {
-#if TARGET_OS_TV
-    // We use the cache folder to store our database on tvOS
-    return [[[[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask] lastObject] URLByAppendingPathComponent:DB_NAME];
-#else
     return [[self applicationDocumentsDirectory] URLByAppendingPathComponent:DB_NAME];
-#endif
 }
 
 @end

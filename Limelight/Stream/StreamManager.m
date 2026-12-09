@@ -24,17 +24,6 @@
 #include <errno.h>
 
 // Accio PC: what failed, then the PC's code (its own text is English; it stays in the log)
-#if TARGET_OS_TV
-static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
-    if (resp.statusCode < 0 || resp.statusCode == EHOSTDOWN) {
-        return [NSString stringWithFormat:@"Le PC ne répond pas. (code %ld)", (long)resp.statusCode];
-    }
-    if (resp.statusCode == 401) {
-        return @"Cet iPhone n'est plus appairé au PC. Appaire-le de nouveau.";
-    }
-    return [NSString stringWithFormat:@"%@ (code %ld)", what, (long)resp.statusCode];
-}
-#endif
 
 @implementation StreamManager {
     StreamConfiguration* _config;
@@ -49,16 +38,11 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     _config = config;
     _renderView = view;
     _callbacks = callbacks;
-#if TARGET_OS_TV
-    _config.riKey = [Utils randomBytes:16];
-    _config.riKeyId = arc4random();
-#endif
     return self;
 }
 
 - (void)main {
     if (self.cancelled) return;
-#if !TARGET_OS_TV
     if (!_config.nativePort) {
         [_callbacks launchFailed:@"Mets à jour le compagnon sur ce PC pour ouvrir une session."];
         return;
@@ -77,68 +61,6 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     }
     BureauDiagEvent(@"screen_confirmed", @{@"mode":_config.bureauScreenMode});
     [self startConnection];
-#else
-    [CryptoManager generateKeyPairUsingSSL];
-    
-    HttpManager* hMan = [[HttpManager alloc] initWithAddress:_config.host httpsPort:_config.httpsPort
-                                                     serverCert:_config.serverCert];
-    
-    ServerInfoResponse* serverInfoResp = [[ServerInfoResponse alloc] init];
-    [hMan executeRequestSynchronously:[HttpRequest requestForResponse:serverInfoResp withUrlRequest:[hMan newServerInfoRequest:false]
-                                       fallbackError:401 fallbackRequest:[hMan newHttpServerInfoRequest]]];
-    NSString* pairStatus = [serverInfoResp getStringTag:@"PairStatus"];
-    NSString* appversion = [serverInfoResp getStringTag:@"appversion"];
-    NSString* gfeVersion = [serverInfoResp getStringTag:@"GfeVersion"];
-    NSString* serverState = [serverInfoResp getStringTag:@"state"];
-    if (![serverInfoResp isStatusOk]) {
-        Log(LOG_E, @"Failed serverinfo: %ld %@", (long)serverInfoResp.statusCode, serverInfoResp.statusMessage);
-        [_callbacks launchFailed:BureauLaunchError(@"Le PC a refusé la connexion.", serverInfoResp)];
-        return;
-    }
-    else if (pairStatus == NULL || appversion == NULL || serverState == NULL) {
-        [_callbacks launchFailed:@"Le PC ne répond pas."];
-        return;
-    }
-    
-    if (![pairStatus isEqualToString:@"1"]) {
-        // Not paired
-        [_callbacks launchFailed:@"Cet iPhone n'est plus appairé au PC. Appaire-le de nouveau."];
-        return;
-    }
-    
-    // Only perform this check on GFE (as indicated by MJOLNIR in state value)
-    if ((_config.width > 4096 || _config.height > 4096) && [serverState containsString:@"MJOLNIR"]) {
-        // Pascal added support for 8K HEVC encoding support. Maxwell 2 could encode HEVC but only up to 4K.
-        // We can't directly identify Pascal, but we can look for HEVC Main10 which was added in the same generation.
-        NSString* codecSupport = [serverInfoResp getStringTag:@"ServerCodecModeSupport"];
-        if (codecSupport == nil || !([codecSupport intValue] & 0x200)) {
-            [_callbacks launchFailed:@"La carte graphique du PC ne diffuse pas au-delà de la 4K."];
-            return;
-        }
-    }
-    
-    // Populate the config's version fields from serverinfo
-    _config.appVersion = appversion;
-    _config.gfeVersion = gfeVersion;
-    
-    // resumeApp and launchApp handle calling launchFailed
-    NSString* sessionUrl;
-    if ([serverState hasSuffix:@"_SERVER_BUSY"]) {
-        // App already running, resume it
-        if (![self resumeApp:hMan receiveSessionUrl:&sessionUrl]) {
-            return;
-        }
-    } else {
-        // Start app
-        if (![self launchApp:hMan receiveSessionUrl:&sessionUrl]) {
-            return;
-        }
-    }
-    
-    // Populate RTSP session URL from launch/resume response
-    _config.rtspSessionUrl = sessionUrl;
-    [self startConnection];
-#endif
 }
 
 - (void)startConnection {
@@ -158,45 +80,6 @@ static NSString *BureauLaunchError(NSString *what, HttpResponse *resp) {
     [_connection terminate];
 }
 
-#if TARGET_OS_TV
-- (BOOL) launchApp:(HttpManager*)hMan receiveSessionUrl:(NSString**)sessionUrl {
-    HttpResponse* launchResp = [[HttpResponse alloc] init];
-    [hMan executeRequestSynchronously:[HttpRequest requestForResponse:launchResp withUrlRequest:[hMan newLaunchOrResumeRequest:@"launch" config:_config]]];
-    NSString *gameSession = [launchResp getStringTag:@"gamesession"];
-    if (![launchResp isStatusOk]) {
-        [_callbacks launchFailed:BureauLaunchError(@"Le PC n'a pas ouvert la session.", launchResp)];
-        Log(LOG_E, @"Failed Launch Response: %@", launchResp.statusMessage);
-        return FALSE;
-    } else if (gameSession == NULL || [gameSession isEqualToString:@"0"]) {
-        [_callbacks launchFailed:@"Le PC n'a pas pu lancer l'appli."];
-        Log(LOG_E, @"Failed to parse game session");
-        return FALSE;
-    }
-    
-    *sessionUrl = [launchResp getStringTag:@"sessionUrl0"];
-    return TRUE;
-}
-
-- (BOOL) resumeApp:(HttpManager*)hMan receiveSessionUrl:(NSString**)sessionUrl {
-    HttpResponse* resumeResp = [[HttpResponse alloc] init];
-    [hMan executeRequestSynchronously:[HttpRequest requestForResponse:resumeResp withUrlRequest:[hMan newLaunchOrResumeRequest:@"resume" config:_config]]];
-    NSString* resume = [resumeResp getStringTag:@"resume"];
-    if (![resumeResp isStatusOk]) {
-        [_callbacks launchFailed:BureauLaunchError(@"Le PC n'a pas repris la session.", resumeResp)];
-        Log(LOG_E, @"Failed Resume Response: %@", resumeResp.statusMessage);
-        return FALSE;
-    } else if (resume == NULL || [resume isEqualToString:@"0"]) {
-        [_callbacks launchFailed:@"Le PC n'a pas pu reprendre la session."];
-        Log(LOG_E, @"Failed to parse resume response");
-        return FALSE;
-    }
-    
-    *sessionUrl = [resumeResp getStringTag:@"sessionUrl0"];
-    return TRUE;
-}
-
-// Moonlight Bureau diagnostic: figures of the last second (frame rate, received, lost, latency)
-#endif
 - (NSDictionary*) bureauDiagStats {
     video_stats_t stats;
     if (!_connection || ![_connection getVideoStats:&stats]) {

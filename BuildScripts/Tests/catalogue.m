@@ -301,9 +301,9 @@ int main(void) {
             assert([DiscoveryWorker bureauNativeTailnetAddressForHost:host] == nil);
             assert(![[DiscoveryWorker bureauAddressesForHost:host] containsObject:nativeRelay]);
             assert(![discovery discoverNativeHost]);
-            assert([[ConnectionHelper getAppListForHost:host] isStatusOk]);
-            assert(historicalRequests == 1);
-            puts("Catalogue natif : identité, canal, cache et transport historique vérifiés.");
+            assert(![[ConnectionHelper getAppListForHost:host] isStatusOk]);
+            assert(historicalRequests == 0);
+            puts("Catalogue natif : identité, canal, cache et refus des anciens transports vérifiés.");
         } @finally {
             [defaults removeObjectForKey:key];
             [defaults removeObjectForKey:[@"AccioNativeRoute." stringByAppendingString:host.uuid]];

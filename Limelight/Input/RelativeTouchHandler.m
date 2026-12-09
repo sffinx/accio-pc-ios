@@ -12,12 +12,7 @@
 
 #include <Limelight.h>
 
-#if TARGET_OS_TV
-static const int REFERENCE_WIDTH = 1280;
-static const int REFERENCE_HEIGHT = 720;
-#endif
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: the trackpad cursor is tracked here and sent as an absolute position,
 // so the zoomed view can follow it and its speed doesn't depend on the host resolution.
 // As in Chrome Remote Desktop's trackpad mode (remoting/client/input/trackpad_input_strategy.cc:
@@ -48,10 +43,8 @@ static const CGFloat FLING_TIME_CONSTANT_MS = 180.0;
 static const CGFloat FLING_MIN_SPEED = 0.01;        // points per ms
 static const CGFloat FLING_MIN_DISPLACEMENT = 20.0; // points
 static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be moving when lifted
-#endif
 
 @implementation RelativeTouchHandler {
-#if !TARGET_OS_TV
     CGPoint cursorLocation;
     BOOL cursorKnown;
     CGRect cursorArea;                 // video area the cursor position refers to
@@ -79,17 +72,12 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     // jumped.
     UITouch *trackedTouch;
     BOOL singleLocked;
-#endif
     CGPoint touchLocation, originalLocation;
     BOOL touchMoved;
     BOOL isDragging;
     NSTimer* dragTimer;
     NSUInteger peakTouchCount;
     
-#if TARGET_OS_TV
-    UIGestureRecognizer* remotePressRecognizer;
-    UIGestureRecognizer* remoteLongPressRecognizer;
-#endif
     
     StreamView* view;
 }
@@ -98,21 +86,10 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     self = [self init];
     self->view = view;
     
-#if TARGET_OS_TV
-    remotePressRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(remoteButtonPressed:)];
-    remotePressRecognizer.allowedPressTypes = @[@(UIPressTypeSelect)];
-    
-    remoteLongPressRecognizer = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(remoteButtonLongPressed:)];
-    remoteLongPressRecognizer.allowedPressTypes = @[@(UIPressTypeSelect)];
-    
-    [self->view addGestureRecognizer:remotePressRecognizer];
-    [self->view addGestureRecognizer:remoteLongPressRecognizer];
-#endif
     
     return self;
 }
 
-#if !TARGET_OS_TV
 - (void)bureauSyncCursor {
     [self moveCursorByX:0 y:0];
 }
@@ -194,9 +171,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
                                                         object:nil
                                                       userInfo:@{@"point": [NSValue valueWithCGPoint:cursorLocation]}];
 }
-#endif
 
-#if !TARGET_OS_TV
 - (void)bureauMoveWithTouch:(UITouch *)touch {
         CGPoint currentLocation = [touch locationInView:view];
         // Finger movement measured in window coordinates, then divided by the zoom (as
@@ -238,7 +213,6 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
             [self moveCursorByX:dx y:dy];
         }
 }
-#endif
 
 - (BOOL)isConfirmedMove:(CGPoint)currentPoint from:(CGPoint)originalPoint {
     // Movements of greater than 5 pixels are considered confirmed
@@ -249,14 +223,11 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     if (!touchMoved && !isDragging){
         isDragging = true;
         AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
-#if !TARGET_OS_TV
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragStarted" object:nil];
-#endif
     }
 }
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
-#if !TARGET_OS_TV
     if (singleLocked && [[event allTouches] count] > [touches count]) {
         BureauDiagEvent(@"touch_2nd", nil);
         return;
@@ -266,8 +237,6 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         BureauTrackpadSingleFingerLock = NO;
         trackedTouch = [touches count] == 1 ? [touches anyObject] : nil;
     }
-#endif
-#if !TARGET_OS_TV
     // Like iOS lists: a tap on something still moving stops it, without clicking
     if ([[event allTouches] count] == [touches count]) {
         NSMutableDictionary *info = [NSMutableDictionary dictionary];
@@ -277,30 +246,23 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     [self stopFling];
     velocity = CGPointZero;
     lastMoveTime = CACurrentMediaTime();
-#endif
-#if !TARGET_OS_TV
     if ([[event allTouches] count] == [touches count]) {
         multiTouchSequence = NO; // first finger(s) of a new gesture
     }
     if ([[event allTouches] count] >= 2) {
         multiTouchSequence = YES;
     }
-#endif
-#if !TARGET_OS_TV
     if ([[event allTouches] count] == [touches count]) {
         firstTouchTime = CACurrentMediaTime();
         heldMove = CGPointZero;
         cursorStarted = NO;
     }
-#endif
     touchMoved = false;
     peakTouchCount = [[event allTouches] count];
     if ([[event allTouches] count] == 1) {
         UITouch *touch = [[event allTouches] anyObject];
         originalLocation = touchLocation = [touch locationInView:view];
-#if !TARGET_OS_TV
         screenOriginal = screenTouch = [touch locationInView:nil];
-#endif
         if (!isDragging) {
             dragTimer = [NSTimer scheduledTimerWithTimeInterval:0.650
                                                      target:self
@@ -320,7 +282,6 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
 }
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
-#if !TARGET_OS_TV
     if (singleLocked) {
         if (trackedTouch != nil && [touches containsObject:trackedTouch]) {
             [self bureauMoveWithTouch:trackedTouch];
@@ -339,40 +300,12 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         }
         return;
     }
-#endif
     if ([[event allTouches] count] == 1) {
-#if TARGET_OS_TV
-        UITouch *touch = [[event allTouches] anyObject];
-        CGPoint currentLocation = [touch locationInView:view];
-        
-        if (touchLocation.x != currentLocation.x ||
-            touchLocation.y != currentLocation.y)
-        {
-            int deltaX = (currentLocation.x - touchLocation.x) * (REFERENCE_WIDTH / view.bounds.size.width);
-            int deltaY = (currentLocation.y - touchLocation.y) * (REFERENCE_HEIGHT / view.bounds.size.height);
-            
-            if (deltaX != 0 || deltaY != 0) {
-                AccioSendMouseMoveEvent(deltaX, deltaY);
-                touchLocation = currentLocation;
-                
-                // If we've moved far enough to confirm this wasn't just human/machine error,
-                // mark it as such.
-                if ([self isConfirmedMove:touchLocation from:originalLocation]) {
-                    touchMoved = true;
-                }
-            }
-        }
-#endif
     } else if ([[event allTouches] count] == 2) {
         CGPoint firstLocation = [[[[event allTouches] allObjects] objectAtIndex:0] locationInView:view];
         CGPoint secondLocation = [[[[event allTouches] allObjects] objectAtIndex:1] locationInView:view];
         
         CGPoint avgLocation = CGPointMake((firstLocation.x + secondLocation.x) / 2, (firstLocation.y + secondLocation.y) / 2);
-#if TARGET_OS_TV
-        if (touchLocation.y != avgLocation.y) {
-            AccioSendHighResScrollEvent((avgLocation.y - touchLocation.y) * 10);
-        }
-#endif
         // Moonlight Bureau (iOS): the wheel is sent by StreamFrameViewController (bureauWheel:),
         // measured on screen so it does not depend on the zoom.
 
@@ -387,7 +320,6 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
 }
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
-#if !TARGET_OS_TV
     BOOL lastFingers = [[event allTouches] count] == [touches count];
     if (singleLocked && !lastFingers) {
         // Another finger lifted: nothing. The tracked finger lifted first: the other one,
@@ -416,37 +348,28 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         }
         trackedTouch = nil;
     }
-#endif
     [dragTimer invalidate];
     dragTimer = nil;
-#if !TARGET_OS_TV
     // Very quick one-finger flick (lifted before CURSOR_HOLD): send what was held back. A tap
     // (finger within CURSOR_SLOP) does not move the cursor: the click lands where it is.
     if (!multiTouchSequence && touchMoved && !cursorStarted && (heldMove.x != 0 || heldMove.y != 0)) {
         [self moveCursorByX:heldMove.x y:heldMove.y];
     }
     heldMove = CGPointZero;
-#endif
-#if !TARGET_OS_TV
     if (!isDragging && touchMoved && peakTouchCount == 1 && [[event allTouches] count] == [touches count] &&
         CACurrentMediaTime() - lastMoveTime < FLING_MAX_IDLE) {
         [self startFlingWithVelocity:velocity];
     }
-#endif
-#if !TARGET_OS_TV
     if (touchStoppedFling && !isDragging) {
         if ([[event allTouches] count] == [touches count]) {
             touchStoppedFling = NO;
         }
         touchMoved = true; // no click for this touch
     }
-#endif
     if (isDragging) {
         isDragging = false;
         AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-#if !TARGET_OS_TV
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragEnded" object:nil];
-#endif
     } else if (!touchMoved) {
         if (peakTouchCount == 2) {
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
@@ -483,9 +406,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         [activeSet unionSet:[event allTouches]];
         [activeSet minusSet:touches];
         touchLocation = [[activeSet anyObject] locationInView:view];
-#if !TARGET_OS_TV
         screenTouch = [[activeSet anyObject] locationInView:nil];
-#endif
         
         // Mark this touch as moved so we don't send a left mouse click if the user
         // right clicks without moving their other finger.
@@ -494,47 +415,20 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
-#if !TARGET_OS_TV
     if ([[event allTouches] count] == [touches count]) {
         singleLocked = NO;
         BureauTrackpadSingleFingerLock = NO;
         trackedTouch = nil;
     }
-#endif
     [dragTimer invalidate];
     dragTimer = nil;
     if (isDragging) {
         isDragging = false;
         AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-#if !TARGET_OS_TV
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragEnded" object:nil];
-#endif
     }
     peakTouchCount = 0;
 }
 
-#if TARGET_OS_TV
-- (void)remoteButtonPressed:(id)sender {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-        Log(LOG_D, @"Sending left mouse button press");
-        
-        // Mark this as touchMoved to avoid a duplicate press on touch up
-        self->touchMoved = true;
-        
-        AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
-        
-        // Wait 100 ms to simulate a real button press
-        usleep(100 * 1000);
-            
-        AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-    });
-}
-- (void)remoteButtonLongPressed:(id)sender {
-    Log(LOG_D, @"Holding left mouse button");
-    
-    isDragging = true;
-    AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
-}
-#endif
 
 @end

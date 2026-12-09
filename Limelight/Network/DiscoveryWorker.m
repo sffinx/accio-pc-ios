@@ -8,9 +8,6 @@
 
 #import "DiscoveryWorker.h"
 #import "Utils.h"
-#import "HttpManager.h"
-#import "ServerInfoResponse.h"
-#import "HttpRequest.h"
 #import "DataManager.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauCanal.h"
@@ -88,7 +85,6 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 
 // This metadata never replaces a trust root. A certificate change invalidates it.
 + (void)bureauLearnNativeRouteForHost:(TemporaryHost *)host state:(NSDictionary *)state {
-#if !TARGET_OS_TV
     unsigned short port = BureauNativePort(state[@"diffusion"]);
     if (!host.uuid.length || !host.serverCert.length || host.pairState != PairStatePaired || port <= 12) return;
     NSDictionary *access = state[@"acces"];
@@ -106,7 +102,6 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     if (![route isEqual:[NSUserDefaults.standardUserDefaults dictionaryForKey:key]]) {
         [NSUserDefaults.standardUserDefaults setObject:route forKey:key];
     }
-#endif
 }
 
 + (NSDictionary *)bureauNativeRouteForHost:(TemporaryHost *)host {
@@ -138,7 +133,6 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
             [Utils addressPortStringToPort:host.localAddress ?: host.address]);
     NSString *nativeRelay = nil;
     BOOL relayUp = BureauRelayUp;
-#if !TARGET_OS_TV
     if (nativeRoute && [nativeRoute[@"ip"] isKindOfClass:NSString.class]) {
         int base = MBTailscaleNativeRoute(host.uuid.UTF8String, [nativeRoute[@"ip"] UTF8String], nativeBase);
         if (base > 0) nativeRelay = [Utils addressAndPortToAddressPortString:@"127.0.0.1" port:base];
@@ -146,7 +140,6 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     } else if (host.uuid.length) {
         MBTailscaleNativeForget(host.uuid.UTF8String);
     }
-#endif
 
     if (host.localAddress != nil) {
         [array addObject:host.localAddress];
@@ -241,64 +234,11 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
 
 - (void) discoverHost {
     if ([self discoverNativeHost]) return;
-    BOOL receivedResponse = NO;
-    NSArray *addresses = [self getHostAddressList];
-    
-    Log(LOG_D, @"%@ has %d unique addresses", _host.name, [addresses count]);
-    
-    // Give the PC 2 tries to respond before declaring it offline if we've seen it before.
-    // If this is an unknown PC, update the status after 1 attempt to get the UI refreshed quickly.
-    for (int i = 0; i < (_host.state == StateUnknown ? 1 : 2); i++) {
-        for (NSString *address in addresses) {
-            if (self.cancelled) {
-                // Get out without updating the status because
-                // it might not have finished checking the various
-                // addresses
-                return;
-            }
-            
-            NSTimeInterval started = [NSProcessInfo processInfo].systemUptime;
-            ServerInfoResponse* serverInfoResp = [self requestInfoAtAddress:address cert:_host.serverCert];
-            // A native announcement may arrive while the historical HTTP request is pending.
-            if ([self discoverNativeHost]) return;
-            receivedResponse = [self checkResponse:serverInfoResp];
-            if (BureauDiagEnabled()) {
-                double ms = ([NSProcessInfo processInfo].systemUptime - started) * 1000;
-                BureauDiagStat(receivedResponse ? @"disc_ok_ms" : @"disc_fail_ms", ms);
-                // Not in the first 15 s: Tailscale is still starting then (expected wait)
-                if (receivedResponse && ms > 3000 && BureauDiagUptime() > 15) {
-                    BureauDiagAnomaly(@"disc_slow", [NSString stringWithFormat:@"Recherche du PC lente : %.0f ms pour une réponse.", ms]);
-                }
-            }
-            if (receivedResponse) {
-                _host.activeAddress = address;
-                [serverInfoResp populateHost:_host];
-                
-                // Update the database using the response
-                DataManager *dataManager = [[DataManager alloc] init];
-                [dataManager updateHost:_host];
-                break;
-            }
-        }
-        
-        if (receivedResponse) {
-            Log(LOG_D, @"Received serverinfo response on try %d", i);
-            break;
-        }
-    }
-
-    if ([self discoverNativeHost]) return;
-    _host.state = receivedResponse ? StateOnline : StateOffline;
+    _host.state = StateOffline;
     _host.bureauCheckedAt = [NSProcessInfo processInfo].systemUptime;
-    if (receivedResponse) {
-        Log(LOG_D, @"Received response from: %@\n{\n\t address:%@ \n\t localAddress:%@ \n\t externalAddress:%@ \n\t ipv6Address:%@ \n\t uuid:%@ \n\t mac:%@ \n\t pairState:%d \n\t online:%d \n\t activeAddress:%@ \n}", _host.name, _host.address, _host.localAddress, _host.externalAddress, _host.ipv6Address, _host.uuid, _host.mac, _host.pairState, _host.state, _host.activeAddress);
-    }
 }
 
-// Runs on the discovery worker, never on the UI thread. A cold installation or
-// a PC joining Tailscale after the phone left home must not require another LAN visit.
 - (void)discoverNativeRoute {
-#if !TARGET_OS_TV
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     if (self.cancelled || (_nativeRouteSearchAt && now - _nativeRouteSearchAt < 10) ||
         _host.pairState != PairStatePaired || ![_host usesNativeTransport]) return;
@@ -336,7 +276,6 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
         });
         break;
     }
-#endif
 }
 
 // A native PC has no GameStream serverinfo. Reachability follows the pinned Accio channel.
@@ -349,27 +288,6 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     if (ready) _host.activeAddress = address;
     _host.bureauCheckedAt = [NSProcessInfo processInfo].systemUptime;
     return YES;
-}
-
-- (ServerInfoResponse*) requestInfoAtAddress:(NSString*)address cert:(NSData*)cert {
-    HttpManager* hMan = [[HttpManager alloc] initWithAddress:address httpsPort:0 serverCert:cert];
-    ServerInfoResponse* response = [[ServerInfoResponse alloc] init];
-    [hMan executeRequestSynchronously:[HttpRequest requestForResponse:response
-                                                       withUrlRequest:[hMan newServerInfoRequest:true]
-                                       fallbackError:401 fallbackRequest:[hMan newHttpServerInfoRequest]]];
-    return response;
-}
-
-- (BOOL) checkResponse:(ServerInfoResponse*)response {
-    if ([response isStatusOk]) {
-        // If the response is from a different host then do not update this host
-        if ((_host.uuid == nil || [[response getStringTag:TAG_UNIQUE_ID] isEqualToString:_host.uuid])) {
-            return YES;
-        } else {
-            Log(LOG_I, @"Received response from incorrect host: %@ expected: %@", [response getStringTag:TAG_UNIQUE_ID], _host.uuid);
-        }
-    }
-    return NO;
 }
 
 @end

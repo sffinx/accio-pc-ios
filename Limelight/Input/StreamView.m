@@ -53,9 +53,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                   config:(StreamConfiguration*)streamConfig {
     self->interactionDelegate = interactionDelegate;
     self->streamAspectRatio = (float)streamConfig.width / (float)streamConfig.height;
-#if !TARGET_OS_TV
     _bureauVideoSize = CGSizeMake(streamConfig.width, streamConfig.height);
-#endif
     
     TemporarySettings* settings = [[[DataManager alloc] init] getSettings];
     
@@ -67,10 +65,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     [keyInputField setSpellCheckingType:UITextSpellCheckingTypeNo];
     [self addSubview:keyInputField];
     
-#if TARGET_OS_TV
-    // tvOS requires RelativeTouchHandler to manage Apple Remote input
-    self->touchHandler = [[RelativeTouchHandler alloc] initWithView:self];
-#else
     // iOS uses RelativeTouchHandler or AbsoluteTouchHandler depending on user preference
     if (settings.absoluteTouchMode) {
         self->touchHandler = [[AbsoluteTouchHandler alloc] initWithView:self];
@@ -120,7 +114,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         [self addGestureRecognizer:stylusHoverRecognizer];
     }
 #endif
-#endif
     
     x1mouse = [[X1Mouse alloc] init];
     x1mouse.delegate = self;
@@ -167,9 +160,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void) showOnScreenControls {
-#if !TARGET_OS_TV
     [onScreenControls show];
-#endif
 }
 
 - (OnScreenControlsLevel) getCurrentOscState {
@@ -181,7 +172,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     }
 }
 
-#if !TARGET_OS_TV
 - (void)bureauSetVideoSize:(CGSize)size {
     NSAssert([NSThread isMainThread], @"Géométrie vidéo hors du fil principal");
     if (!isfinite(size.width) || !isfinite(size.height) || size.width <= 0 || size.height <= 0 ||
@@ -208,15 +198,12 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     }
     [CATransaction commit];
 }
-#endif
 
-#if !TARGET_OS_TV
 - (void) bureauSyncCursor {
     if ([touchHandler respondsToSelector:@selector(bureauSyncCursor)]) {
         [(id)touchHandler bureauSyncCursor];
     }
 }
-#endif
 
 - (CGSize) getVideoAreaSize {
     if (self.bounds.size.width > self.bounds.size.height * streamAspectRatio) {
@@ -261,7 +248,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                        MIN(MAX(y, videoOrigin.y), videoOrigin.y + videoSize.height) - videoOrigin.y);
 }
 
-#if !TARGET_OS_TV
 
 - (uint16_t)getRotationFromAzimuthAngle:(float)azimuthAngle {
     // iOS reports azimuth of 0 when the stylus is pointing west, but Moonlight expects
@@ -358,7 +344,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                    distance, 0.0f, 0.0f, rotationAngle, tiltAngle);
 }
 
-#endif
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
     if ([self handleMouseButtonEvent:BUTTON_ACTION_PRESS
@@ -373,7 +358,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     // Notify of user interaction and start expiration timer
     [self startInteractionTimer];
     
-#if !TARGET_OS_TV
     if (@available(iOS 13.4, *)) {
         for (UITouch* touch in touches) {
             if (touch.type == UITouchTypePencil) {
@@ -383,7 +367,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             }
         }
     }
-#endif
     
     if (![onScreenControls handleTouchDownEvent:touches]) {
         // We still inform the touch handler even if we're going trigger the
@@ -394,12 +377,10 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         [touchHandler touchesBegan:touches withEvent:event];
         
         if ([[event allTouches] count] == 3) {
-#if !TARGET_OS_TV
             // Moonlight Bureau: in trackpad mode, three fingers open or close the direct keyboard
             if ([touchHandler isKindOfClass:[RelativeTouchHandler class]]) {
                 [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauToggleKeyboard" object:nil];
             } else
-#endif
             if (isInputingText) {
                 Log(LOG_D, @"Closing the keyboard");
                 [keyInputField resignFirstResponder];
@@ -409,7 +390,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                 // Prepare the textbox used to capture keyboard events.
                 keyInputField.delegate = self;
                 keyInputField.text = @"0";
-#if !TARGET_OS_TV
                 // Prepare the toolbar above the keyboard for more options
                 UIToolbar *customToolbarView = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, self.bounds.size.width, 44)];
                 
@@ -425,7 +405,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                 
                 [customToolbarView setItems:[NSArray arrayWithObjects:doneBarButton, windowsBarButton, escapeBarButton, tabBarButton, shiftBarButton, controlBarButton, altBarButton, deleteBarButton, flexibleSpace, nil]];
                 keyInputField.inputAccessoryView = customToolbarView;
-#endif
                 [keyInputField becomeFirstResponder];
                 [keyInputField addTarget:self action:@selector(onKeyboardPressed:) forControlEvents:UIControlEventEditingChanged];
                 
@@ -510,7 +489,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (BOOL)handleMouseButtonEvent:(int)buttonAction forTouches:(NSSet *)touches withEvent:(UIEvent *)event {
-#if !TARGET_OS_TV
     if (@available(iOS 13.4, *)) {
         UITouch* touch = [touches anyObject];
         if (touch.type == UITouchTypeIndirectPointer) {
@@ -565,13 +543,11 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             return YES;
         }
     }
-#endif
     
     return NO;
 }
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
-#if !TARGET_OS_TV
     if (@available(iOS 13.4, *)) {
         for (UITouch* touch in touches) {
             if (touch.type == UITouchTypePencil) {
@@ -600,7 +576,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             return;
         }
     }
-#endif
     
     hasUserInteracted = YES;
     
@@ -659,7 +634,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     
     hasUserInteracted = YES;
     
-#if !TARGET_OS_TV
     if (@available(iOS 13.4, *)) {
         for (UITouch* touch in touches) {
             if (touch.type == UITouchTypePencil) {
@@ -669,7 +643,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             }
         }
     }
-#endif
     
     if (![onScreenControls handleTouchUpEvent:touches]) {
         [touchHandler touchesEnded:touches withEvent:event];
@@ -681,7 +654,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     [self handleMouseButtonEvent:BUTTON_ACTION_RELEASE
                       forTouches:touches
                        withEvent:event];
-#if !TARGET_OS_TV
     if (@available(iOS 13.4, *)) {
         for (UITouch* touch in touches) {
             if (touch.type == UITouchTypePencil) {
@@ -689,10 +661,8 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             }
         }
     }
-#endif
 }
 
-#if !TARGET_OS_TV
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse {
     CGPoint normalizedLocation = [self adjustCoordinatesForVideoArea:location];
     CGSize videoSize = [self getVideoAreaSize];
@@ -821,7 +791,6 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     lastScrollTranslation = currentScrollTranslation;
 }
 
-#endif
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if (@available(iOS 13.0, *)) {
@@ -1011,10 +980,8 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     AccioSendScrollEvent(deltaZ);
 }
 
-#if !TARGET_OS_TV
 - (BOOL)isMultipleTouchEnabled {
     return YES;
 }
-#endif
 
 @end

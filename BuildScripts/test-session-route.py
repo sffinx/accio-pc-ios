@@ -11,8 +11,6 @@ route = connection[connection.index("static PunktfunkConnection *nativeInput;"):
                    connection.index("int AccioSendMouseMoveEvent(")]
 stop = connection[connection.index("-(void) terminate"):connection.index("-(id) initWithConfig:")]
 start = connection[connection.index("-(void) main"):connection.index("// This operation owns the transport")]
-# The following #if belongs to runNativeConnection, outside the tested method.
-start = start[:start.rindex("#if !TARGET_OS_TV")]
 
 with tempfile.TemporaryDirectory(prefix="accio-session-route-") as temporary:
     work = Path(temporary)

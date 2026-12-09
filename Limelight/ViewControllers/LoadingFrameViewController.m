@@ -7,9 +7,7 @@
 //
 
 #import "LoadingFrameViewController.h"
-#if !TARGET_OS_TV
 #import "../Utility/BureauFire.h"
-#endif
 
 @implementation LoadingFrameViewController {
     BOOL presented;
@@ -19,13 +17,11 @@
     [super viewDidLoad];
     // center the loading spinner
     self.loadingSpinner.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2);
-#if !TARGET_OS_TV
     // Accio PC: the waiting flame instead of the system wheel
     self.loadingSpinner.hidden = YES;
     BureauFlameSpinnerView *flame = [[BureauFlameSpinnerView alloc] initWithFrame:CGRectMake(0, 0, 30, 36)];
     flame.tag = 4242;
     [self.view addSubview:flame];
-#endif
 }
 
 // Moonlight Bureau: centered again after a rotation (it stayed where the first layout put it,
@@ -36,7 +32,6 @@
     [self.view viewWithTag:4242].center = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
 }
 
-#if !TARGET_OS_TV
 // Accio PC: a veil of the hearth colour, shown only if the wait lasts (no flash for a quick
 // answer) and fading in; it still blocks touches at once
 - (void)viewWillAppear:(BOOL)animated {
@@ -84,7 +79,6 @@
         self.view.alpha = 1;
     } completion:nil];
 }
-#endif
 
 - (UIViewController*) activeViewController {
     UIViewController *topController = [UIApplication sharedApplication].delegate.window.rootViewController;

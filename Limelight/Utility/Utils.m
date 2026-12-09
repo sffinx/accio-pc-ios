@@ -65,11 +65,9 @@ NSString *const deviceName = @"roth";
     return NO;
 }
 
-#if !TARGET_OS_TV
 + (void) launchUrl:(NSString*)urlString {
     [[UIApplication sharedApplication] openURL:[NSURL URLWithString:urlString] options:@{} completionHandler:nil];
 }
-#endif
 
 + (void) addHelpOptionToDialog:(UIAlertController*)dialog {
     // Accio PC (0.6.0-alpha): no button to Moonlight's English wiki; each message says what to do
@@ -318,7 +316,6 @@ void BureauDiagInstall(void) {
     if (crashed) {
         BureauDiagAnomaly(@"crash_prev", @"L'appli s'est fermée brutalement à la dernière utilisation (plantage ou arrêt forcé). Son journal est joint au rapport.");
     }
-#if !TARGET_OS_TV
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     NSDictionary *names = @{
         UIApplicationDidBecomeActiveNotification: @"active",
@@ -400,7 +397,6 @@ void BureauDiagInstall(void) {
         });
     });
     dispatch_resume(watch);
-#endif
 }
 
 #import "CryptoManager.h"

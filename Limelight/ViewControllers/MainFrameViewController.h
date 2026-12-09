@@ -18,11 +18,8 @@
 @interface MainFrameViewController : UICollectionViewController <DiscoveryCallback, PairCallback, HostCallback, AppCallback, AppAssetCallback, NSURLConnectionDelegate, SWRevealViewControllerDelegate>
 
 @property (weak, nonatomic) IBOutlet UIBarButtonItem *settingsButton;
-#if !TARGET_OS_TV
 @property (weak, nonatomic) IBOutlet UIBarButtonItem *upButton;
-#endif
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: reconnect when the app comes back from the background
 + (void)bureauRequestResume;
 + (void)bureauCancelResume;
@@ -74,6 +71,5 @@
 + (UIView *)bureauShowBusy:(NSString *)text;
 + (void)bureauHideBusy:(UIView *)box;
 + (void)bureauHideBusy:(UIView *)box then:(void (^)(void))then;
-#endif
 
 @end

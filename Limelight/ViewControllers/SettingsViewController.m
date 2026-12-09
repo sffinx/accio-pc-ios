@@ -77,9 +77,7 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
 // This view is rooted at a ScrollView. To make it scrollable,
 // we'll update content size here.
 -(void)viewDidLayoutSubviews {
-#if !TARGET_OS_TV
     [self bureauFitWidth];
-#endif
     CGFloat highestViewY = 0;
     
     // Enumerate the scroll view's subviews looking for the
@@ -104,7 +102,6 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
         }
     }
     
-#if !TARGET_OS_TV
     // Moonlight Bureau: "default phone profile" button below the last setting
     if (_bureauProfileButton == nil) {
         _bureauProfileButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -143,14 +140,12 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
     _bureauQuitSwitch.frame = CGRectMake(buttonX + labelWidth + 12, highestViewY + 20 + (rowHeight - switchSize.height) / 2,
                                          switchSize.width, switchSize.height);
     highestViewY += 20 + rowHeight;
-#endif
 
     // Add a bit of padding so the view doesn't end right at the button of the display
     self.scrollView.contentSize = CGSizeMake(self.scrollView.contentSize.width,
                                              highestViewY + 20);
 }
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: the storyboard places the settings at fixed widths (450 pt) made for a
 // landscape panel of 510 pt. In portrait the panel is narrower than that: every control is
 // narrowed to the visible width, with a smaller font in the segmented controls when needed.
@@ -230,7 +225,6 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
     [self updateBitrateText];
     [self updateResolutionDisplayViewText];
 }
-#endif
 
 // Adjust the subviews for the safe area on the iPhone X.
 - (void)viewSafeAreaInsetsDidChange {
@@ -269,11 +263,9 @@ BOOL isCustomResolution(CGSize res) {
     if (@available(iOS 13.0, tvOS 13.0, *)) {
         self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     }
-#if !TARGET_OS_TV
     // Moonlight Bureau: same night-blue as the main screen
     self.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.08 blue:0.15 alpha:1];
     self.scrollView.backgroundColor = UIColor.clearColor;
-#endif
     
     DataManager* dataMan = [[DataManager alloc] init];
     TemporarySettings* currentSettings = [dataMan getSettings];

@@ -22,9 +22,7 @@
 #import "../Utility/BureauMotion.h"
 #import "../Utility/BureauFire.h"
 #import "../Utility/BureauMessageCard.h"
-#if !TARGET_OS_TV
 @import CoreHaptics;
-#endif
 
 #include <errno.h>
 #include <fcntl.h>
@@ -44,11 +42,6 @@ static NSString *const BUREAU_SHOW_DATA_KEY = @"MoonlightBureauShowData";
 #include <arpa/inet.h>
 #include <Limelight.h>
 
-#if TARGET_OS_TV
-#import <AVFoundation/AVDisplayCriteria.h>
-#import <AVKit/AVDisplayManager.h>
-#import <AVKit/UIWindow.h>
-#endif
 
 @interface AVDisplayCriteria()
 @property(readonly) int videoDynamicRange;
@@ -56,7 +49,6 @@ static NSString *const BUREAU_SHOW_DATA_KEY = @"MoonlightBureauShowData";
 - (id)initWithRefreshRate:(float)arg1 videoDynamicRange:(int)arg2;
 @end
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: in Chrome Remote Desktop (Chromium remoting/ios/client_gestures.mm and
 // client/gesture_interpreter.cc) a two-finger scroll only sends the wheel: the view never
 // moves during it, and zoom and scroll exclude each other. Here the zoomed image lives in a
@@ -1646,9 +1638,7 @@ static dispatch_queue_t BureauInputQueue(void) {
     });
     return queue;
 }
-#endif
 
-#if !TARGET_OS_TV
 // Blocks kept in dictionaries must live on the heap
 static id BureauSheetBlock(id block) {
     return [block copy];
@@ -1824,7 +1814,6 @@ static id BureauSheetBlock(id block) {
 
 @interface StreamFrameViewController () <BureauHearthTransitionTarget>
 @end
-#endif
 
 #define BUREAU_TRAIL_MAX 128
 
@@ -1846,7 +1835,6 @@ static id BureauSheetBlock(id block) {
     BOOL _userIsInteracting;
     CGSize _keyboardSize;
     
-#if !TARGET_OS_TV
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
 
     // Moonlight Bureau toolbar
@@ -1913,10 +1901,8 @@ static id BureauSheetBlock(id block) {
     BOOL _bureauWeakToldOnce;
     BOOL _bureauFirstFrameSeen;
     BOOL _bureauFireOut;               // the connection failed: its fire is out, none flies back
-#endif
 }
 
-#if !TARGET_OS_TV
 // Accio PC: the bar of the list fades away as the opening starts instead of sliding up, gone
 // before the hearth flying from the row passes under it; without a transition it simply goes
 - (void)viewWillAppear:(BOOL)animated {
@@ -1939,67 +1925,42 @@ static id BureauSheetBlock(id block) {
         [nav setNavigationBarHidden:YES animated:NO];
     }
 }
-#endif
 
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
-#if !TARGET_OS_TV
     [self.navigationController setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     [self.navigationController setNeedsUpdateOfHomeIndicatorAutoHidden];
     [self.navigationController.parentViewController setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
     [self.navigationController.parentViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
-#endif
     
-#if !TARGET_OS_TV
     // Re-lit in place: the hearth over the window gives way to this screen's own hearth
     BureauHearthCover *cover = [BureauHearthCover current];
     if (cover.relight) {
         [cover hideAfter:0.05];
     }
     [[self revealViewController] setPrimaryViewController:self];
-#endif
 }
 
-#if TARGET_OS_TV
-- (void)controllerPauseButtonPressed:(id)sender { }
-- (void)controllerPauseButtonDoublePressed:(id)sender {
-    Log(LOG_I, @"Menu double-pressed -- backing out of stream");
-    [self returnToMainFrame];
-}
-- (void)controllerPlayPauseButtonPressed:(id)sender {
-    Log(LOG_I, @"Play/Pause button pressed -- backing out of stream");
-    [self returnToMainFrame];
-}
-#endif
 
 
 - (void)viewDidLoad
 {
     [super viewDidLoad];
     
-#if TARGET_OS_TV
-    [self.navigationController setNavigationBarHidden:YES animated:YES];
-#endif
     
     [UIApplication sharedApplication].idleTimerDisabled = YES;
     
     _settings = [[[DataManager alloc] init] getSettings];
-#if !TARGET_OS_TV
     _bureauStreamStart = [NSProcessInfo processInfo].systemUptime;
     BureauActiveStream = self;
-#endif
     
     _stageLabel = [[UILabel alloc] init];
     [_stageLabel setUserInteractionEnabled:NO];
-#if TARGET_OS_TV
-    [_stageLabel setText:[NSString stringWithFormat:@"Starting %@...", self.streamConfig.appName]];
-#else
     // Accio PC: the dark hearth of the icon behind the connection, French text
     self.view.backgroundColor = BureauHearth();
     [_stageLabel setText:@"Connexion au PC…"];
     _stageLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-#endif
     [_stageLabel sizeToFit];
     _stageLabel.textAlignment = NSTextAlignmentCenter;
     _stageLabel.textColor = [UIColor whiteColor];
@@ -2007,12 +1968,8 @@ static id BureauSheetBlock(id block) {
     
     _spinner = [[UIActivityIndicatorView alloc] init];
     [_spinner setUserInteractionEnabled:NO];
-#if TARGET_OS_TV
-    [_spinner setActivityIndicatorViewStyle:UIActivityIndicatorViewStyleWhiteLarge];
-#else
     [_spinner setActivityIndicatorViewStyle:UIActivityIndicatorViewStyleMedium];
     _spinner.color = UIColor.whiteColor;
-#endif
     [_spinner sizeToFit];
     [_spinner startAnimating];
     _spinner.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height / 2 - _stageLabel.frame.size.height - _spinner.frame.size.height);
@@ -2023,25 +1980,6 @@ static id BureauSheetBlock(id block) {
     _streamView = [[StreamView alloc] initWithFrame:self.view.frame];
     [_streamView setupStreamView:_controllerSupport interactionDelegate:self config:self.streamConfig];
     
-#if TARGET_OS_TV
-    if (!_menuTapGestureRecognizer || !_menuDoubleTapGestureRecognizer || !_playPauseTapGestureRecognizer) {
-        _menuTapGestureRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(controllerPauseButtonPressed:)];
-        _menuTapGestureRecognizer.allowedPressTypes = @[@(UIPressTypeMenu)];
-
-        _playPauseTapGestureRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(controllerPlayPauseButtonPressed:)];
-        _playPauseTapGestureRecognizer.allowedPressTypes = @[@(UIPressTypePlayPause)];
-        
-        _menuDoubleTapGestureRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(controllerPauseButtonDoublePressed:)];
-        _menuDoubleTapGestureRecognizer.numberOfTapsRequired = 2;
-        [_menuTapGestureRecognizer requireGestureRecognizerToFail:_menuDoubleTapGestureRecognizer];
-        _menuDoubleTapGestureRecognizer.allowedPressTypes = @[@(UIPressTypeMenu)];
-    }
-    
-    [self.view addGestureRecognizer:_menuTapGestureRecognizer];
-    [self.view addGestureRecognizer:_menuDoubleTapGestureRecognizer];
-    [self.view addGestureRecognizer:_playPauseTapGestureRecognizer];
-
-#else
     _exitSwipeRecognizer = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edgeSwiped)];
     _exitSwipeRecognizer.edges = UIRectEdgeLeft;
     _exitSwipeRecognizer.delaysTouchesBegan = NO;
@@ -2050,18 +1988,13 @@ static id BureauSheetBlock(id block) {
     // Moonlight Bureau: no left-edge swipe to disconnect (too easy to trigger by mistake);
     // disconnecting goes through the toolbar button, with a confirmation.
     // [self.view addGestureRecognizer:_exitSwipeRecognizer];
-#endif
     
     _tipLabel = [[UILabel alloc] init];
     [_tipLabel setUserInteractionEnabled:NO];
     
-#if TARGET_OS_TV
-    [_tipLabel setText:@"Tip: Tap the Play/Pause button on the Apple TV Remote to disconnect from your PC"];
-#else
     // Accio PC (0.5.0-alpha): no tip under the hearth while connecting. The label stays for the
     // shared layout and its fades, never shown (nothing sets it visible again on iOS).
     _tipLabel.hidden = YES;
-#endif
     
     [_tipLabel sizeToFit];
     _tipLabel.textColor = [UIColor whiteColor];
@@ -2108,14 +2041,9 @@ static id BureauSheetBlock(id block) {
     // dragging stays the mouse wheel (no manual pan) and the zoomed view follows the
     // cursor tracked by RelativeTouchHandler.
     if (_settings.absoluteTouchMode || !TARGET_OS_TV) {
-#if !TARGET_OS_TV
         BureauStreamScrollView *bureauScroll = [[BureauStreamScrollView alloc] initWithFrame:self.view.frame];
         bureauScroll.bureauNoBuiltInGestures = !_settings.absoluteTouchMode;
         _scrollView = bureauScroll;
-#else
-        _scrollView = [[UIScrollView alloc] initWithFrame:self.view.frame];
-#endif
-#if !TARGET_OS_TV
         // Moonlight Bureau: no automatic insets for the notch / home bar. They differ between
         // portrait and landscape and shifted the image (with some play) after each rotation.
         // The only inset is ours, for the keyboard (bureauUpdateKeyboardOverlap).
@@ -2134,7 +2062,6 @@ static id BureauSheetBlock(id block) {
                                                          name:@"MoonlightBureauCursorMoved"
                                                        object:nil];
         }
-#endif
         [_scrollView setShowsHorizontalScrollIndicator:NO];
         [_scrollView setShowsVerticalScrollIndicator:NO];
         [_scrollView setDelegate:self];
@@ -2151,7 +2078,6 @@ static id BureauSheetBlock(id block) {
         [self.view addSubview:_streamView];
     }
     
-#if !TARGET_OS_TV
     // Accio PC: the dark of the hearth over the picture until the first image, then opened by the
     // fire from the hearth outwards (bureauRevealPicture)
     _bureauVeil = [[UIView alloc] initWithFrame:self.view.bounds];
@@ -2159,12 +2085,10 @@ static id BureauSheetBlock(id block) {
     _bureauVeil.backgroundColor = BureauHearth();
     _bureauVeil.userInteractionEnabled = NO;
     [self.view addSubview:_bureauVeil];
-#endif
     [self.view addSubview:_stageLabel];
     [self.view addSubview:_spinner];
     [self.view addSubview:_tipLabel];
 
-#if !TARGET_OS_TV
     // Accio PC: the hearth replaces the spinner
     _spinner.hidden = YES;
     _bureauHearth = [[BureauHearthView alloc] initWithFrame:CGRectZero];
@@ -2205,14 +2129,12 @@ static id BureauSheetBlock(id block) {
         [weakStream bureauLongWait];
     });
     [self setupBureauToolbar];
-#endif
 }
 
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView {
     return _streamView;
 }
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: viewport of Chrome Remote Desktop's trackpad mode
 // (Chromium remoting/client/input/trackpad_input_strategy.cc, ui/desktop_viewport.cc):
 // - the center of the visible part is the cursor (SetViewportCenter after every pan and zoom
@@ -2390,12 +2312,10 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     }
     return _bureauPictureDelay;
 }
-#endif
 
 - (void)willMoveToParentViewController:(UIViewController *)parent {
     // Only cleanup when we're being destroyed
     if (parent == nil) {
-#if !TARGET_OS_TV
         [_bureauDataTimer invalidate];
         _bureauDataTimer = nil;
         [_bureauDiagTimer invalidate];
@@ -2403,7 +2323,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [self bureauStopWheelFling];
         [self bureauStopFollow];
         [self bureauFlushDataUsage];
-#endif
         [_controllerSupport cleanup];
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         [_streamMan stopStream];
@@ -2450,9 +2369,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 - (void)updateOverlayText:(NSString*)text {
     if (_overlayView == nil) {
         _overlayView = [[UITextView alloc] init];
-#if !TARGET_OS_TV
         [_overlayView setEditable:NO];
-#endif
         [_overlayView setUserInteractionEnabled:NO];
         [_overlayView setSelectable:NO];
         [_overlayView setScrollEnabled:NO];
@@ -2464,11 +2381,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         
         [_overlayView setTextColor:[UIColor lightGrayColor]];
         [_overlayView setBackgroundColor:[UIColor blackColor]];
-#if TARGET_OS_TV
-        [_overlayView setFont:[UIFont systemFontOfSize:24]];
-#else
         [_overlayView setFont:[UIFont systemFontOfSize:12]];
-#endif
         [_overlayView setAlpha:0.5];
         [self.view addSubview:_overlayView];
     }
@@ -2507,7 +2420,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [_inactivityTimer invalidate];
     }
     
-#if !TARGET_OS_TV
     // Moonlight Bureau: the session stays open while inactive or in the background
     // (see applicationDidEnterBackground:), no 60-second limit
     [self bureauShowPrivacyBlur];
@@ -2521,7 +2433,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
                                                     selector:@selector(inactiveTimerExpired:)
                                                     userInfo:nil
                                                      repeats:NO];
-#endif
 }
 
 - (void)inactiveTimerExpired:(NSTimer*)timer {
@@ -2532,17 +2443,14 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     _inactivityTimer = nil;
 }
 
-#if !TARGET_OS_TV
 - (void)bureauBackgroundExpired {
     Log(LOG_I, @"Moonlight Bureau: 30 minutes in the background, closing the session");
     _inactivityTimer = nil;
     [MainFrameViewController bureauRequestResume]; // coming back later still reconnects
     [self returnToMainFrame];
 }
-#endif
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
-#if !TARGET_OS_TV
     [self bureauHidePrivacyBlur];
     if (_bureauInBackground) {
         _bureauInBackground = NO;
@@ -2554,7 +2462,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         // Someone may have moved the mouse on the PC meanwhile
         [self bureauSyncCursorSoon];
     }
-#endif
     // Stop the background timer, since we're foregrounded again
     if (_inactivityTimer != nil) {
         Log(LOG_I, @"Stopping inactivity timer after becoming active again");
@@ -2565,7 +2472,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 // This fires when the home button is pressed
 - (void)applicationDidEnterBackground:(UIApplication *)application {
-#if !TARGET_OS_TV
     // Moonlight Bureau: the stream stays connected in the background (UIBackgroundModes
     // audio: iOS keeps an app running while it plays sound; the PC's sound, or silence
     // when muted, keeps playing). Back in the app, the PC screen is still there.
@@ -2584,7 +2490,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     if ((YES)) {
         return;
     }
-#endif
     Log(LOG_I, @"Terminating stream immediately for backgrounding");
 
     if (_inactivityTimer != nil) {
@@ -2592,10 +2497,8 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         _inactivityTimer = nil;
     }
 
-#if !TARGET_OS_TV
     // Moonlight Bureau: coming back to the app reconnects to the PC session
     [MainFrameViewController bureauRequestResume];
-#endif
     [self returnToMainFrame];
 }
 
@@ -2612,10 +2515,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     dispatch_async(dispatch_get_main_queue(), ^{
         // Leave the spinner spinning until it's obscured by
         // the first frame of video.
-#if TARGET_OS_TV
-        self->_stageLabel.hidden = YES;
-        self->_tipLabel.hidden = YES;
-#else
         // Accio PC: the text fades, the hearth stays until the picture arrives
         BureauFadeOut(BureauMotionQuick, ^{
             self->_stageLabel.alpha = 0;
@@ -2625,15 +2524,12 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
             self->_stageLabel.hidden = YES;
             self->_tipLabel.hidden = YES;
         });
-#endif
-#if !TARGET_OS_TV
         [self bureauSyncCursorSoon];
         [MainFrameViewController bureauUpdateQuitShortcut:YES];
         [self bureauDiagSessionStarted];
         if ([MainFrameViewController bureauSessionInDataMode]) {
             [self bureauShowToast:@"Mode données : image à 60 i/s, consommation réduite"];
         }
-#endif
 
         [self->_streamView showOnScreenControls];
         
@@ -2670,21 +2566,15 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
         BureauDiagAnomaly(@"stream_cut", [NSString stringWithFormat:@"Connexion coupée par une erreur (code %d).", errorCode]);
     }
     
-#if TARGET_OS_TV
-    unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
-    unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
-#else
     // Native errors and ports have no GameStream equivalent. Do not probe a
     // third-party Moonlight server or delay teardown to diagnose another protocol.
     unsigned int portFlags = 0;
     unsigned int portTestResults = ML_TEST_RESULT_INCONCLUSIVE;
-#endif
     
     dispatch_async(dispatch_get_main_queue(), ^{
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
 
-#if !TARGET_OS_TV
         BOOL justBack = self->_bureauForegroundAt != nil && -[self->_bureauForegroundAt timeIntervalSinceNow] < 20;
         if (errorCode != ML_ERROR_GRACEFUL_TERMINATION && (self->_bureauInBackground || justBack)) {
             Log(LOG_I, @"Moonlight Bureau: connection lost while away, reconnecting");
@@ -2692,7 +2582,6 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
             [self returnToMainFrame];
             return;
         }
-#endif
         
         NSString* title;
         NSString* message;
@@ -2756,7 +2645,6 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
             }
         }
         
-#if !TARGET_OS_TV
         self->_bureauFireOut = YES;
         if (self->_bureauHearth != nil) {
             [self->_bureauHearth bureauExtinguish];
@@ -2764,7 +2652,6 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
             [self bureauShowLostConnection];
         }
         BureauHaptic(BureauHapticError);
-#endif
         BureauMessageCard* conTermAlert = [BureauMessageCard cardWithTitle:title message:message];
         conTermAlert.alwaysDark = YES;
         conTermAlert.rows = rows;
@@ -2776,11 +2663,7 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
         [conTermAlert addButton:(retry ? @"Fermer" : @"OK") style:BureauMessageCancel handler:^{
             [self returnToMainFrame];
         }];
-#if TARGET_OS_TV
-        [self presentViewController:conTermAlert animated:YES completion:nil];
-#else
         [self bureauPresentAfterFire:conTermAlert];
-#endif
     });
 
     [_streamMan stopStream];
@@ -2790,13 +2673,6 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
     Log(LOG_I, @"Starting %s", stageName);
     BureauDiagEvent(@"stage", @{@"n": [NSString stringWithUTF8String:stageName] ?: @"", @"ms": @([self bureauSinceStart])});
     dispatch_async(dispatch_get_main_queue(), ^{
-#if TARGET_OS_TV
-        NSString* lowerCase = [NSString stringWithFormat:@"%s in progress...", stageName];
-        NSString* titleCase = [[[lowerCase substringToIndex:1] uppercaseString] stringByAppendingString:[lowerCase substringFromIndex:1]];
-        [self->_stageLabel setText:titleCase];
-        [self->_stageLabel sizeToFit];
-        self->_stageLabel.center = CGPointMake(self.view.frame.size.width / 2, self->_stageLabel.center.y);
-#endif
     });
 }
 
@@ -2812,25 +2688,17 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
     Log(LOG_I, @"Stage %s failed: %d", stageName, errorCode);
     BureauDiagAnomaly(@"stage_fail", [NSString stringWithFormat:@"Étape de connexion « %s » échouée (code %d, ports %d).", stageName, errorCode, portTestFlags]);
     
-#if TARGET_OS_TV
-    unsigned int portTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portTestFlags);
-#else
     unsigned int portTestResults = ML_TEST_RESULT_INCONCLUSIVE;
     portTestFlags = 0;
-#endif
 
     dispatch_async(dispatch_get_main_queue(), ^{
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
-#if TARGET_OS_TV
-        NSString* message = [NSString stringWithFormat:@"%s failed with error %d", stageName, errorCode];
-#else
         self->_bureauFireOut = YES;
         [self->_bureauHearth bureauExtinguish];
         BureauHaptic(BureauHapticError);
         NSString* message = [NSString stringWithFormat:@"La connexion au PC a échoué à l'étape « %@ ». (code %d)", BureauStageName(stageName), errorCode];
-#endif
         if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
             message = [message stringByAppendingString:@"\n\nLe réseau de l'iPhone bloque la connexion au PC : essaie un autre réseau ou l'accès partout."];
         }
@@ -2849,11 +2717,7 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
         [alert addButton:@"Fermer" style:BureauMessageCancel handler:^{
             [self returnToMainFrame];
         }];
-#if TARGET_OS_TV
-        [self presentViewController:alert animated:YES completion:nil];
-#else
         [self bureauPresentAfterFire:alert];
-#endif
     });
 
     [_streamMan stopStream];
@@ -2864,11 +2728,9 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
     BureauDiagAnomaly(@"launch_fail", [NSString stringWithFormat:@"Lancement refusé : %@", message]);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-#if !TARGET_OS_TV
         self->_bureauFireOut = YES;
         [self->_bureauHearth bureauExtinguish];
         BureauHaptic(BureauHapticError);
-#endif
         // Allow the display to go to sleep now
         [UIApplication sharedApplication].idleTimerDisabled = NO;
         
@@ -2886,11 +2748,7 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
         [alert addButton:(silent ? @"Fermer" : @"OK") style:BureauMessageCancel handler:^{
             [self returnToMainFrame];
         }];
-#if TARGET_OS_TV
-        [self presentViewController:alert animated:YES completion:nil];
-#else
         [self bureauPresentAfterFire:alert];
-#endif
     });
 }
 
@@ -2931,13 +2789,11 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
     }
     
     dispatch_async(dispatch_get_main_queue(), ^{
-#if !TARGET_OS_TV
         // Accio PC: nothing written over the PC; the flame of the round button lowers meanwhile
         [self bureauSetWeakFire:(status == CONN_STATUS_POOR)];
         if ((YES)) {
             return;
         }
-#endif
         switch (status) {
             case CONN_STATUS_OKAY:
                 [self updateOverlayText:nil];
@@ -2956,32 +2812,6 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
 }
 
 - (void) updatePreferredDisplayMode:(BOOL)streamActive {
-#if TARGET_OS_TV
-    if (@available(tvOS 11.2, *)) {
-        UIWindow* window = [[[UIApplication sharedApplication] delegate] window];
-        AVDisplayManager* displayManager = [window avDisplayManager];
-        
-        // This logic comes from Kodi and MrMC
-        if (streamActive) {
-            int dynamicRange;
-            
-            if (LiGetCurrentHostDisplayHdrMode()) {
-                dynamicRange = 2; // HDR10
-            }
-            else {
-                dynamicRange = 0; // SDR
-            }
-            
-            AVDisplayCriteria* displayCriteria = [[AVDisplayCriteria alloc] initWithRefreshRate:[_settings.framerate floatValue]
-                                                                              videoDynamicRange:dynamicRange];
-            displayManager.preferredDisplayCriteria = displayCriteria;
-        }
-        else {
-            // Switch back to the default display mode
-            displayManager.preferredDisplayCriteria = nil;
-        }
-    }
-#endif
 }
 
 - (void) setHdrMode:(bool)enabled {
@@ -2991,7 +2821,6 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
     });
 }
 
-#if !TARGET_OS_TV
 #pragma mark Opening transition (BureauHearthTransitionTarget)
 
 - (CGRect)bureauHearthFrameInView:(UIView *)view {
@@ -3148,10 +2977,8 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
     BureauPresentMessage(self, alert, BureauMotionAfterFireOut, BureauHapticNone);
 }
 
-#endif
 
 - (void) videoContentShown {
-#if !TARGET_OS_TV
     // The flame of the hearth opens onto the PC
     if (_bureauHearth != nil || _bureauVeil != nil) {
         BureauHearthView *hearth = _bureauHearth;
@@ -3161,7 +2988,6 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
         BureauHaptic(BureauHapticLand);
     }
     [self bureauDropCancel];
-#endif
     if (!_bureauFirstFrameSeen) {
         _bureauFirstFrameSeen = YES;
         long long ms = [self bureauSinceStart];
@@ -3182,19 +3008,15 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
 }
 
 - (void)gamepadPresenceChanged {
-#if !TARGET_OS_TV
     if (@available(iOS 11.0, *)) {
         [self setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
-#endif
 }
 
 - (void)mousePresenceChanged {
-#if !TARGET_OS_TV
     if (@available(iOS 14.0, *)) {
         [self setNeedsUpdateOfPrefersPointerLocked];
     }
-#endif
 }
 
 - (void) streamExitRequested {
@@ -3209,24 +3031,19 @@ static NSArray<NSArray<NSString *> *> *BureauPortRows(unsigned int portFlags) {
     // also discard our edges deferring system gestures unless
     // we willingly give up home bar hiding preference.
     _userIsInteracting = YES;
-#if !TARGET_OS_TV
     if (@available(iOS 11.0, *)) {
         [self setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
-#endif
 }
 
 - (void)userInteractionEnded {
     // Enable home bar hiding again if conditions allow
     _userIsInteracting = NO;
-#if !TARGET_OS_TV
     if (@available(iOS 11.0, *)) {
         [self setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
-#endif
 }
 
-#if !TARGET_OS_TV
 // Require a confirmation when streaming to activate a system gesture
 // All edges: a swipe from an edge (home at the bottom, notifications at the top) first goes to
 // the PC as a mouse move; the system gesture needs a second swipe. Moonlight Bureau: this only
@@ -3415,9 +3232,7 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = @"MoonlightBureauOrientatio
     // the cursor if there is a GCMouse present.
     return [GCMouse mice].count > 0;
 }
-#endif
 
-#if !TARGET_OS_TV
 #pragma mark - Moonlight Bureau toolbar
 // Translucent toolbar in the spirit of Chrome Remote Desktop: a small handle at the top
 // shows/hides it, it hides itself after a few seconds unless pinned. It gives a text
@@ -5301,11 +5116,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         }
     }
 }
-#endif
 
 @end
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: containers ask the visible screen which orientations it supports
 // (navigation controller -> top screen, reveal controller -> front screen).
 @implementation UINavigationController (MoonlightBureauOrientation)
@@ -5333,4 +5146,3 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     return self.frontViewController;
 }
 @end
-#endif

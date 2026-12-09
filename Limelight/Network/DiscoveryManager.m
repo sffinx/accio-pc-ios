@@ -133,11 +133,7 @@
 - (void) discoverHost:(NSString *)hostAddress withCallback:(void (^)(TemporaryHost *, NSString*))callback {
     BOOL prohibitedAddress = [DiscoveryManager isProhibitedAddress:hostAddress];
     NSString* prohibitedAddressMessage = [NSString stringWithFormat: @"Sur %s, seuls les PC du réseau local peuvent être ajoutés.",
-    #if TARGET_OS_TV
-                                   "tvOS"
-    #else
                                    "iOS"
-    #endif
                              ];
     ServerInfoResponse* serverInfoResponse = [self getServerInfoResponseForAddress:hostAddress];
     

@@ -12,20 +12,12 @@
 
 #import <UIKit/UIKit.h>
 
-#if TARGET_OS_TV
-@import GameController;
-
-@interface StreamFrameViewController : GCEventViewController <ConnectionCallbacks, ControllerSupportDelegate, UserInteractionDelegate, UIScrollViewDelegate>
-#else
 @interface StreamFrameViewController : UIViewController <ConnectionCallbacks, ControllerSupportDelegate, UserInteractionDelegate, UIScrollViewDelegate>
-#endif
 @property (nonatomic) StreamConfiguration* streamConfig;
 
 -(void)updatePreferredDisplayMode:(BOOL)streamActive;
 
-#if !TARGET_OS_TV
 // Moonlight Bureau diagnostic: figures of the session on display (nil when none)
 + (NSDictionary *)bureauCurrentLiveFigures;
-#endif
 
 @end

@@ -12,10 +12,8 @@
 
 #include <arpa/inet.h>
 
-#include <Limelight.h>
 
 @implementation MDNSManager {
-    NSNetServiceBrowser* mDNSBrowser;
     NSNetServiceBrowser* nativeBrowser;
     NSMutableDictionary<NSString *, NSArray<NSArray *> *> *nativeCandidates;
     NSMutableArray* services;
@@ -23,7 +21,6 @@
     BOOL timerPending;
 }
 
-static NSString* NV_SERVICE_TYPE = @"_nvstream._tcp";
 static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
 
 - (id) initWithCallback:(id<MDNSCallback>)callback {
@@ -33,8 +30,6 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
     
     scanActive = FALSE;
     
-    mDNSBrowser = [[NSNetServiceBrowser alloc] init];
-    [mDNSBrowser setDelegate:self];
     nativeBrowser = [[NSNetServiceBrowser alloc] init];
     nativeBrowser.delegate = self;
     nativeCandidates = [NSMutableDictionary dictionary];
@@ -67,7 +62,6 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
     
     Log(LOG_I, @"Stopping mDNS discovery");
     scanActive = FALSE;
-    [mDNSBrowser stop];
     [nativeBrowser stop];
 }
 
@@ -199,64 +193,6 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
         @synchronized (nativeCandidates) { nativeCandidates[key] = candidates; }
         return;
     }
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSArray<NSData*>* addresses = [service addresses];
-        
-        for (NSData* addrData in addresses) {
-            Log(LOG_I, @"Resolved address: %@ -> %@", [service hostName], [MDNSManager sockAddrToString: addrData]);
-        }
-        
-        TemporaryHost* host = [[TemporaryHost alloc] init];
-        
-        // First, look for an IPv4 record for the local address
-        for (NSData* addrData in addresses) {
-            struct sockaddr_in* sin = (struct sockaddr_in*)[addrData bytes];
-            if (sin->sin_family != AF_INET) {
-                continue;
-            }
-            
-            // Don't send a STUN request if we're connected to a VPN. We'll likely get the VPN
-            // gateway's external address rather than the external address of the LAN.
-            if (![Utils isActiveNetworkVPN]) {
-                // Since we discovered this host over IPv4 mDNS, we know we're on the same network
-                // as the PC and we can use our current WAN address as a likely candidate
-                // for our PC's external address.
-                struct in_addr wanAddr;
-                int err = LiFindExternalAddressIP4("stun.moonlight-stream.org", 3478, &wanAddr.s_addr);
-                if (err == 0) {
-                    char addrStr[INET_ADDRSTRLEN];
-                    inet_ntop(AF_INET, &wanAddr, addrStr, sizeof(addrStr));
-                    host.externalAddress = [NSString stringWithFormat: @"%s", addrStr];
-                    Log(LOG_I, @"External IPv4 address (STUN): %@ -> %@", [service hostName], host.externalAddress);
-                }
-                else {
-                    Log(LOG_E, @"STUN failed to get WAN address: %d", err);
-                }
-            }
-            
-            host.localAddress = [MDNSManager sockAddrToString:addrData];
-            Log(LOG_I, @"Local address chosen: %@ -> %@", [service hostName], host.localAddress);
-            break;
-        }
-        
-        if (host.localAddress == nil) {
-            // If we didn't find an IPv4 record, look for a local IPv6 record
-            for (NSData* addrData in addresses) {
-                if ([MDNSManager isLocalIpv6Address:addrData]) {
-                    host.localAddress = [MDNSManager sockAddrToString:addrData];
-                    Log(LOG_I, @"Local address chosen: %@ -> %@", [service hostName], host.localAddress);
-                    break;
-                }
-            }
-        }
-        
-        host.ipv6Address = [MDNSManager getBestIpv6Address:addresses];
-        Log(LOG_I, @"IPv6 address chosen: %@ -> %@", [service hostName], host.ipv6Address);
-        
-        host.activeAddress = host.localAddress;
-        host.name = service.hostName;
-        [self.callback updateHost:host];
-    });
 }
 
 - (void)netService:(NSNetService *)sender didNotResolve:(NSDictionary *)errorDict {
@@ -307,8 +243,6 @@ static NSString* NATIVE_SERVICE_TYPE = @"_punktfunk._udp";
     }
     
     Log(LOG_D, @"Restarting mDNS search");
-    [mDNSBrowser stop];
-    [mDNSBrowser searchForServicesOfType:NV_SERVICE_TYPE inDomain:@""];
     [nativeBrowser stop];
     [nativeBrowser searchForServicesOfType:NATIVE_SERVICE_TYPE inDomain:@""];
     

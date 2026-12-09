@@ -40,7 +40,6 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     BOOL framePacing;
     // Moonlight Bureau: back from the background, the picture restarts from a fresh layer
     BOOL bureauResetPending;
-#if !TARGET_OS_TV
     PunktfunkConnection *_nativeConnection;
     uint64_t _nativePtsOrigin;
     BOOL _nativeHasPts;
@@ -49,7 +48,6 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     PunktfunkHostTiming _nativeTiming[64];
     unsigned _nativeTimingCount;
     unsigned _nativeTimingNext;
-#endif
 }
 
 - (void)reinitializeDisplayLayer
@@ -124,13 +122,10 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
         _displayLink.preferredFramesPerSecond = self->frameRate;
     }
     [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
-#if !TARGET_OS_TV
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauRequestVideoReset)
                                                  name:@"MoonlightBureauVideoReset" object:nil];
-#endif
 }
 
-#if !TARGET_OS_TV
 - (void)bureauApplyNativeVideoGeometry {
     if (!_nativeConnection || !formatDesc) return;
     // A mirrored desktop may keep its own mode instead of the requested phone mode.
@@ -147,11 +142,9 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 - (void)bureauRequestVideoReset {
     bureauResetPending = YES;
 }
-#endif
 
 // TODO: Refactor this
 int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
-#if !TARGET_OS_TV
 int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t presentationUs, uint32_t hostUs);
 
 - (void)setNativeConnection:(PunktfunkConnection *)connection {
@@ -209,10 +202,8 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         if (changed) punktfunk_connection_request_keyframe(_nativeConnection);
     }
 }
-#endif
 
 - (BOOL)submitNextVideoFrame {
-#if !TARGET_OS_TV
     if (_nativeConnection) {
         if ([self nativeStatus] != PUNKTFUNK_STATUS_OK) return NO;
         PunktfunkFrame frame = {0};
@@ -239,26 +230,15 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         return YES;
     }
     return NO;
-#else
-    VIDEO_FRAME_HANDLE handle;
-    PDECODE_UNIT du;
-    if (!LiPollNextVideoFrame(&handle, &du)) return NO;
-    LiCompleteVideoFrame(handle, DrSubmitDecodeUnit(du));
-    return YES;
-#endif
 }
 
 - (uint32_t)pendingVideoFrames {
-#if !TARGET_OS_TV
     if (_nativeConnection) {
         uint32_t count = 0;
         punktfunk_connection_pending_video_frames(_nativeConnection, &count);
         return count;
     }
     return 0;
-#else
-    return (uint32_t)LiGetPendingVideoFrames();
-#endif
 }
 
 - (void)displayLinkCallback:(CADisplayLink *)sender
@@ -286,9 +266,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
 - (void)stop
 {
     [_displayLink invalidate];
-#if !TARGET_OS_TV
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauVideoReset" object:nil];
-#endif
 }
 
 #define NALU_START_PREFIX_SIZE 3
@@ -661,7 +639,6 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         return DR_NEED_IDR;
     }
     
-#if !TARGET_OS_TV
     if (du->frameType == FRAME_TYPE_IDR) [self bureauApplyNativeVideoGeometry];
     // Moonlight Bureau: while the app was in the background iOS paused the decoder. It then
     // ignores new frames until flushed (requiresFlushToResumeDecoding), and the frames missed
@@ -683,7 +660,6 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         free(data);
         return DR_NEED_IDR;
     }
-#endif
 
     // Check for previous decoder errors before doing anything
     if (displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) {
@@ -784,74 +760,4 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     return DR_OK;
 }
 
-#if TARGET_OS_TV
-- (void)setHdrMode:(BOOL)enabled {
-    SS_HDR_METADATA hdrMetadata;
-    
-    BOOL hasMetadata = enabled && LiGetHdrMetadata(&hdrMetadata);
-    BOOL metadataChanged = NO;
-    
-    if (hasMetadata && hdrMetadata.displayPrimaries[0].x != 0 && hdrMetadata.maxDisplayLuminance != 0) {
-        // This data is all in big-endian
-        struct {
-          vector_ushort2 primaries[3];
-          vector_ushort2 white_point;
-          uint32_t luminance_max;
-          uint32_t luminance_min;
-        } __attribute__((packed, aligned(4))) mdcv;
-
-        // mdcv is in GBR order while SS_HDR_METADATA is in RGB order
-        mdcv.primaries[0].x = __builtin_bswap16(hdrMetadata.displayPrimaries[1].x);
-        mdcv.primaries[0].y = __builtin_bswap16(hdrMetadata.displayPrimaries[1].y);
-        mdcv.primaries[1].x = __builtin_bswap16(hdrMetadata.displayPrimaries[2].x);
-        mdcv.primaries[1].y = __builtin_bswap16(hdrMetadata.displayPrimaries[2].y);
-        mdcv.primaries[2].x = __builtin_bswap16(hdrMetadata.displayPrimaries[0].x);
-        mdcv.primaries[2].y = __builtin_bswap16(hdrMetadata.displayPrimaries[0].y);
-
-        mdcv.white_point.x = __builtin_bswap16(hdrMetadata.whitePoint.x);
-        mdcv.white_point.y = __builtin_bswap16(hdrMetadata.whitePoint.y);
-
-        // These luminance values are in 10000ths of a nit
-        mdcv.luminance_max = __builtin_bswap32((uint32_t)hdrMetadata.maxDisplayLuminance * 10000);
-        mdcv.luminance_min = __builtin_bswap32(hdrMetadata.minDisplayLuminance);
-
-        NSData* newMdcv = [NSData dataWithBytes:&mdcv length:sizeof(mdcv)];
-        if (masteringDisplayColorVolume == nil || ![newMdcv isEqualToData:masteringDisplayColorVolume]) {
-            masteringDisplayColorVolume = newMdcv;
-            metadataChanged = YES;
-        }
-    }
-    else if (masteringDisplayColorVolume != nil) {
-        masteringDisplayColorVolume = nil;
-        metadataChanged = YES;
-    }
-    
-    if (hasMetadata && hdrMetadata.maxContentLightLevel != 0 && hdrMetadata.maxFrameAverageLightLevel != 0) {
-        // This data is all in big-endian
-        struct {
-            uint16_t max_content_light_level;
-            uint16_t max_frame_average_light_level;
-        } __attribute__((packed, aligned(2))) cll;
-
-        cll.max_content_light_level = __builtin_bswap16(hdrMetadata.maxContentLightLevel);
-        cll.max_frame_average_light_level = __builtin_bswap16(hdrMetadata.maxFrameAverageLightLevel);
-
-        NSData* newCll = [NSData dataWithBytes:&cll length:sizeof(cll)];
-        if (contentLightLevelInfo == nil || ![newCll isEqualToData:contentLightLevelInfo]) {
-            contentLightLevelInfo = newCll;
-            metadataChanged = YES;
-        }
-    }
-    else if (contentLightLevelInfo != nil) {
-        contentLightLevelInfo = nil;
-        metadataChanged = YES;
-    }
-    
-    // If the metadata changed, request an IDR frame to re-create the CMVideoFormatDescription
-    if (metadataChanged) {
-        AccioRequestIdrFrame();
-    }
-}
-
-#endif
 @end

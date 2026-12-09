@@ -8,9 +8,7 @@
 @import ImageIO;
 
 #import "MainFrameViewController.h"
-#if !TARGET_OS_TV
 #import "../Stream/TailscaleBridge.h"
-#endif
 #import "CryptoManager.h"
 #import "HttpManager.h"
 #import "Connection.h"
@@ -31,14 +29,9 @@
 #import "IdManager.h"
 #import "ConnectionHelper.h"
 
-#if !TARGET_OS_TV
 #import "SettingsViewController.h"
-#else
-#import <sys/utsname.h>
-#endif
 
 #import <VideoToolbox/VideoToolbox.h>
-#if !TARGET_OS_TV
 #import <Network/Network.h>
 #import <AuthenticationServices/AuthenticationServices.h>
 #include <os/proc.h>
@@ -141,11 +134,9 @@ static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauS
 // 0 = automatic (on with mobile data), 1 = on by choice (any network, e.g. weak Wi-Fi),
 // -1 = off by choice (forgotten back on an ordinary Wi-Fi)
 static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice";
-#endif
 
 #include <Limelight.h>
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: gradient background whose layer always has the view's size (rotation
 // included). A sublayer kept the old width after a rotation: a lighter band cut on one side.
 @interface BureauGradientView : UIView
@@ -194,10 +185,8 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice"
     [CATransaction commit];
 }
 @end
-#endif
 
 
-#if !TARGET_OS_TV
 #pragma mark - Moonlight Bureau: native settings sheet
 
 // Blocks kept in dictionaries must live on the heap
@@ -2301,9 +2290,7 @@ static const CGFloat BureauGridGap = 12;
     return spinner;
 }
 @end
-#endif
 
-#if !TARGET_OS_TV
 #pragma mark - Accio PC: session transition
 
 // The session opens from the hearth of its PC's row: that hearth flies to the middle of the screen
@@ -5071,9 +5058,7 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
     }
 }
 @end
-#endif
 
-#if !TARGET_OS_TV
 #pragma mark - Accio PC: association by QR code or manual code (BureauAssociation.h)
 
 static NSString *const BureauBase32Alphabet = @"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -5671,7 +5656,6 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     [self.view setNeedsLayout];
 }
 @end
-#endif
 
 @implementation MainFrameViewController {
     NSOperationQueue* _opQueue;
@@ -5694,7 +5678,6 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     NSDate* _bureauAutoLaunchUntil;
     NSArray<TemporaryHost*>* _bureauHostRows;   // PCs shown in the list, in order
     NSString* _bureauListSignature;             // what the rows showed at the last refresh
-#if !TARGET_OS_TV
     NSTimer* _bureauTailscaleTimer;
     UIBarButtonItem* _bureauTailscaleItem;
     NSDictionary* _bureauTailscale;
@@ -5757,14 +5740,8 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     CFTimeInterval _bureauTouchedAt;           // last touch on the list: the lead never changes under it
     BureauAssociation *_bureauAssociation;     // association under way (QR code or manual code)
     NSUInteger _bureauAssociationGeneration;   // a cancelled association drops its late answers
-#endif
-#if !TARGET_OS_TV
     CAGradientLayer* _bureauBackground;
     CGFloat _bureauHostsWidth;
-#endif
-#if TARGET_OS_TV
-    UITapGestureRecognizer* _menuRecognizer;
-#endif
 }
 static NSMutableSet* hostList;
 
@@ -5772,15 +5749,11 @@ static NSMutableSet* hostList;
     // Needs to be synchronous to ensure the alert is shown before any potential
     // failure callback could be invoked.
     dispatch_sync(dispatch_get_main_queue(), ^{
-#if !TARGET_OS_TV
         // Association: the PC types the code itself, its card already says « Association… »
         if (self->_bureauAssociation != nil) {
             return;
         }
         NSString *pairTitle = self->_selectedHost != nil ? [NSString stringWithFormat:@"Appairer %@", BureauDisplayName(self->_selectedHost)] : @"Appairer";
-#else
-        NSString *pairTitle = @"Appairer";
-#endif
         // The code in big and the waiting flame; the card leaves by itself when the PC answers
         BureauMessageCard *card = [BureauMessageCard cardWithTitle:pairTitle message:@"Sur le PC, saisis ce code dans Sunshine."];
         card.hearth = BureauFlameUnpaired;
@@ -5819,13 +5792,11 @@ static NSMutableSet* hostList;
 
 - (void)pairFailed:(NSString *)message {
     dispatch_async(dispatch_get_main_queue(), ^{
-#if !TARGET_OS_TV
         if (self->_bureauAssociation != nil) {
             BOOL manual = self->_bureauAssociation.manual;
             [self bureauAssociationFailed:@"Association échouée" message:message manual:manual code:nil];
             return;
         }
-#endif
         if (self->_pairAlert != nil) {
             [self->_pairAlert dismissViewControllerAnimated:YES completion:^{
                 [self displayPairingFailureDialog:message];
@@ -5839,14 +5810,12 @@ static NSMutableSet* hostList;
     dispatch_async(dispatch_get_main_queue(), ^{
         // Store the cert from pairing with the host
         self->_selectedHost.serverCert = serverCert;
-#if !TARGET_OS_TV
         BureauHaptic(BureauHapticSuccess);
         if (self->_bureauAssociation != nil) {
             BureauDiagEvent(@"assoc_ok", @{@"manual": @(self->_bureauAssociation.manual)});
             self->_bureauAssociation = nil;
             self->_bureauAssociationGeneration++;
         }
-#endif
         
         [self->_pairAlert dismissViewControllerAnimated:YES completion:nil];
         self->_pairAlert = nil;
@@ -5857,18 +5826,15 @@ static NSMutableSet* hostList;
 }
 
 - (void)disableUpButton {
-#if !TARGET_OS_TV
     [self->_upButton setTitle:nil];
     [self->_upButton setImage:nil];
     // Moonlight Bureau: an untitled bar button still draws an empty glass capsule on iOS 26+
     if (@available(iOS 16.0, *)) {
         self->_upButton.hidden = YES;
     }
-#endif
 }
 
 - (void)enableUpButton {
-#if !TARGET_OS_TV
     if ((YES)) {
         [self disableUpButton]; // the list never leaves the screen on iOS
         return;
@@ -5878,16 +5844,13 @@ static NSMutableSet* hostList;
     if (@available(iOS 16.0, *)) {
         self->_upButton.hidden = NO;
     }
-#endif
 }
 
 - (void)updateTitle {
-#if !TARGET_OS_TV
     if ((YES)) {
         self.title = @"Mes PC";
         return;
     }
-#endif
     if (_selectedHost != nil) {
         self.title = _selectedHost.name;
     }
@@ -5909,12 +5872,10 @@ static NSMutableSet* hostList;
     if (_background) return;
     NSUInteger generation = ++_catalogueGeneration;
     BOOL usingCachedAppList = false;
-#if !TARGET_OS_TV
     // Already paired with the PC of the QR code: nothing more to wait for
     dispatch_async(dispatch_get_main_queue(), ^{
         [self bureauEndAssociation];
     });
-#endif
     
     // Capture the host here because it can change once we
     // leave the main thread
@@ -6067,17 +6028,10 @@ static NSMutableSet* hostList;
 }
 
 - (void)showHostSelectionView {
-#if !TARGET_OS_TV
     BureauHearthCover *cover = [BureauHearthCover current];
     if (cover.relight) {
         [cover hideAfter:0];
     }
-#endif
-#if TARGET_OS_TV
-    // Remove the menu button intercept to allow the app to exit
-    // when at the host selection view.
-    [self.navigationController.view removeGestureRecognizer:_menuRecognizer];
-#endif
     
     [_appManager stopRetrieving];
     _showHiddenApps = NO;
@@ -6087,12 +6041,7 @@ static NSMutableSet* hostList;
     [self updateTitle];
     [self disableUpButton];
 
-#if !TARGET_OS_TV
     [self bureauReloadList];
-#else
-    [self.collectionView reloadData];
-    [self.view addSubview:hostScrollView];
-#endif
 }
 
 - (void) receivedAssetForApp:(TemporaryApp*)app {
@@ -6101,11 +6050,7 @@ static NSMutableSet* hostList;
     [self updateBoxArtCacheForApp:app];
 
     dispatch_async(dispatch_get_main_queue(), ^{
-#if TARGET_OS_TV
-        [self.collectionView reloadData];
-#else
         [self bureauReloadList];
-#endif
     });
 }
 
@@ -6130,19 +6075,11 @@ static NSMutableSet* hostList;
     _selectedHost = host;
     [self updateTitle];
     [self enableUpButton];
-#if !TARGET_OS_TV
     // A quiet refresh leaves the gear usable (the list stays on screen)
     if (view != nil) {
         [self disableNavigation];
     }
-#else
-    [self disableNavigation];
-#endif
     
-#if TARGET_OS_TV
-    // Intercept the menu key to go back to the host page
-    [self.navigationController.view addGestureRecognizer:_menuRecognizer];
-#endif
     
     // If we are online, paired, and have a cached app list, skip straight
     // to the app grid without a loading frame. This is the fast path that users
@@ -6155,14 +6092,12 @@ static NSMutableSet* hostList;
     }
     
     void (^showLoading)(void (^)(void)) = ^(void (^work)(void)) {
-#if !TARGET_OS_TV
         // Moonlight Bureau: a refresh nobody asked for (back from a session, relay up) runs
         // quietly; the list row shows the state
         if (view == nil) {
             work();
             return;
         }
-#endif
         [self showLoadingFrame:work];
     };
     showLoading(^{
@@ -6174,11 +6109,7 @@ static NSMutableSet* hostList;
             
             // Don't bother polling if the server is already offline (unless it answered moments
             // ago: a search that failed while the PC closed its session, the app in the background)
-#if !TARGET_OS_TV
             BOOL giveUp = host.state == StateOffline && !BureauRecentlyAlive(BureauHostKey(host));
-#else
-            BOOL giveUp = host.state == StateOffline;
-#endif
             if (giveUp) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     [self hideLoadingFrame:^{
@@ -6236,7 +6167,6 @@ static NSMutableSet* hostList;
                     Log(LOG_I, @"Already Paired");
                     [self alreadyPaired];
                 }
-#if !TARGET_OS_TV
                 // A PC with Accio PC pairs by its QR code (it accepts no code typed on it)
                 else if (view != nil && [[serverInfoResp getStringTag:@"state"] hasPrefix:@"ACCIO_"]) {
                     dispatch_async(dispatch_get_main_queue(), ^{
@@ -6246,7 +6176,6 @@ static NSMutableSet* hostList;
                         }];
                     });
                 }
-#endif
                 // Only pair when this was the result of explicit user action
                 else if (view != nil) {
                     Log(LOG_I, @"Trying to pair");
@@ -6327,15 +6256,12 @@ static NSMutableSet* hostList;
             [self hostClicked:host view:view];
         }]];
         
-#if !TARGET_OS_TV
         if (host.isNvidiaServerSoftware) {
             [longClickAlert addAction:[UIAlertAction actionWithTitle:@"NVIDIA GameStream End-of-Service" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
                 [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ"];
             }]];
         }
-#endif
     }
-#if !TARGET_OS_TV
     [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Diagnostic complet" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil];
     }]];
@@ -6343,7 +6269,6 @@ static NSMutableSet* hostList;
                                                        style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         [MainFrameViewController bureauToggleDiagnosticMode];
     }]];
-#endif
     [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Tester le réseau" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action) {
         [self showLoadingFrame:^{
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -6378,7 +6303,6 @@ static NSMutableSet* hostList;
             });
         }];
     }]];
-#if !TARGET_OS_TV
     if (host.state != StateOnline) {
         [longClickAlert addAction:[UIAlertAction actionWithTitle:@"NVIDIA GameStream End-of-Service" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
             [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/NVIDIA-GameStream-End-Of-Service-Announcement-FAQ"];
@@ -6387,7 +6311,6 @@ static NSMutableSet* hostList;
             [Utils launchUrl:@"https://github.com/moonlight-stream/moonlight-docs/wiki/Troubleshooting"];
         }]];
     }
-#endif
     [longClickAlert addAction:[UIAlertAction actionWithTitle:@"Retirer ce PC" style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {
         [self->_discMan removeHostFromDiscovery:host];
         DataManager* dataMan = [[DataManager alloc] init];
@@ -6407,7 +6330,6 @@ static NSMutableSet* hostList;
     [[self activeViewController] presentViewController:longClickAlert animated:YES completion:nil];
 }
 
-#if !TARGET_OS_TV
 #pragma mark Accio PC: association (BureauAssociation.h)
 
 // "Ajouter un PC": the camera reads the QR code of the PC; « Saisir le code » and « Saisir une
@@ -6830,14 +6752,9 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         _pairAlert = nil;
     }
 }
-#endif
 
 - (void) addHostClicked {
-#if !TARGET_OS_TV
     [self bureauShowScanner];
-#else
-    [self bureauAddHostWithAddress:nil];
-#endif
 }
 
 // "Ajouter un PC". After "PC introuvable", "Modifier l'adresse" comes back here with the address typed.
@@ -6864,10 +6781,8 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                         if ([error isEqualToString:@"PC déjà dans la liste"]) {
                             dispatch_async(dispatch_get_main_queue(), ^{
                                 [self hideLoadingFrame:^{
-#if !TARGET_OS_TV
                                     BureauHaptic(BureauHapticSuccess);
                                     [MainFrameViewController bureauShowDone:error];
-#endif
                                 }];
                             });
                             return;
@@ -6920,14 +6835,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 }
 
 - (void) prepareToStreamApp:(TemporaryApp *)app {
-#if !TARGET_OS_TV
     _bureauSessionHeroKey = BureauHostKey(app.host);
-#endif
     if (app.host.uuid != nil) {
         [[NSUserDefaults standardUserDefaults] setObject:app.host.uuid forKey:@"MoonlightBureauLastHost"];
-#if !TARGET_OS_TV
         BureauNoteUsed(app.host.uuid);
-#endif
     }
     _streamConfig = [[StreamConfiguration alloc] init];
     _streamConfig.host = app.host.activeAddress;
@@ -6936,7 +6847,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _streamConfig.appName = app.name;
     _streamConfig.serverCert = app.host.serverCert;
     _streamConfig.bureauAddresses = [DiscoveryWorker bureauAddressesForHost:app.host];
-#if !TARGET_OS_TV
     if (app.host.nativePort) {
         _streamConfig.nativePort = app.host.nativePort;
         _streamConfig.nativeRelayKey = app.host.uuid;
@@ -6947,7 +6857,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         _streamConfig.bureauScreenMode = BureauScreenModeId(BureauScreenChoice(screenKey));
         _streamConfig.bureauScreenVersion = BureauScreenNextVersion(screenKey);
     }
-#endif
 
     DataManager* dataMan = [[DataManager alloc] init];
     TemporarySettings* streamSettings = [dataMan getSettings];
@@ -6963,19 +6872,8 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     
     _streamConfig.height = [streamSettings.height intValue];
     _streamConfig.width = [streamSettings.width intValue];
-#if TARGET_OS_TV
-    // Don't allow streaming 4K on the Apple TV HD
-    struct utsname systemInfo;
-    uname(&systemInfo);
-    if (strcmp(systemInfo.machine, "AppleTV5,3") == 0 && _streamConfig.height >= 2160) {
-        Log(LOG_W, @"4K streaming not supported on Apple TV HD");
-        _streamConfig.width = 1920;
-        _streamConfig.height = 1080;
-    }
-#endif
     
     _streamConfig.bitRate = [streamSettings.bitrate intValue];
-#if !TARGET_OS_TV
     // Moonlight Bureau data mode, decided at each connection. Same definition (text stays
     // sharp); 60 images/s instead of 120 (a desktop does not need more, and it halves the
     // frames to send); bitrate ceiling lowered. A still desktop costs almost nothing in HEVC:
@@ -6990,7 +6888,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                                               forKey:@"MoonlightBureauSessionSize"];
     BureauDiagEvent(@"prepare", @{@"app": app.name ?: @"", @"w": @(_streamConfig.width), @"h": @(_streamConfig.height),
                                   @"fps": @(_streamConfig.frameRate), @"kbps": @(_streamConfig.bitRate), @"data": @(BureauSessionDataMode)});
-#endif
     _streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
     _streamConfig.playAudioOnPC = streamSettings.playAudioOnPC;
     _streamConfig.useFramePacing = streamSettings.useFramePacing;
@@ -7063,14 +6960,12 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     
     [_appManager stopRetrieving];
     
-#if !TARGET_OS_TV
     if (currentPosition != FrontViewPositionLeft) {
         // This must not be animated because we need the position
         // to change (and notify our callback to save settings data)
         // before we call prepareToStreamApp.
         [[self revealViewController] revealToggleAnimated:NO];
     }
-#endif
 
     TemporaryApp* currentApp = [self findRunningApp:app.host];
     
@@ -7120,14 +7015,12 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                                                 // Exempt this host from discovery while handling the quit operation
                                                 [self->_discMan pauseDiscoveryForHost:app.host];
                                                 BOOL nativeQuit = NO;
-#if !TARGET_OS_TV
                                                 if (BureauUsesNativeHost(app.host)) {
                                                     NSString *reply = BureauQuitNativeHost(app.host, app.host.activeAddress);
                                                     nativeQuit = ![reply isEqual:@"HISTORIQUE"];
                                                     quitResponse.statusCode = [reply isEqual:@"OK"] ? 200 : 503;
                                                     if (quitResponse.statusCode == 200) app.host.currentGame = @"0";
                                                 }
-#endif
                                                 if (!nativeQuit) [hMan executeRequestSynchronously:quitRequest];
                                                 if (!nativeQuit && quitResponse.statusCode == 200) {
                                                     ServerInfoResponse* serverInfoResp = [[ServerInfoResponse alloc] init];
@@ -7208,14 +7101,12 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     
     [_appManager stopRetrieving];
     
-#if !TARGET_OS_TV
     if (currentPosition != FrontViewPositionLeft) {
         // This must not be animated because we need the position
         // to change (and notify our callback to save settings data)
         // before we call prepareToStreamApp.
         [[self revealViewController] revealToggleAnimated:NO];
     }
-#endif
     
     if ([self findRunningApp:app.host]) {
         // If there's a running app, display a menu
@@ -7235,36 +7126,25 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     return nil;
 }
 
-#if !TARGET_OS_TV
 - (void)revealController:(SWRevealViewController *)revealController didMoveToPosition:(FrontViewPosition)position {
     // If we moved back to the center position, we should save the settings
     if (position == FrontViewPositionLeft) {
         [(SettingsViewController*)[revealController rearViewController] saveSettings];
-#if !TARGET_OS_TV
         // Moonlight Bureau: back from the settings, the PC cards (or the app tiles) are laid
         // out again from scratch; they could stay missing after the panel closed
         [self bureauReloadList];
-#endif
     }
     
     currentPosition = position;
 }
-#endif
 
-#if TARGET_OS_TV
-- (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
-    [self appClicked:_sortedAppList[indexPath.row] view:nil];
-}
-#endif
 
 - (void)prepareForSegue:(UIStoryboardSegue *)segue sender:(id)sender {
     if ([segue.destinationViewController isKindOfClass:[StreamFrameViewController class]]) {
         StreamFrameViewController* streamFrame = segue.destinationViewController;
         streamFrame.streamConfig = _streamConfig;
-#if !TARGET_OS_TV
         // The session grows from the flame of this PC's row, and goes back into it
         _bureauSessionHostUUID = _selectedHost.uuid;
-#endif
     }
 }
 
@@ -7288,7 +7168,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 // Adjust the subviews for the safe area on the iPhone X.
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
-#if !TARGET_OS_TV
     // The list handles the safe areas itself: the extra 20 pt of Moonlight's grid shifted it
     // sideways after a rotation
     self.collectionView.contentInset = UIEdgeInsetsZero;
@@ -7298,7 +7177,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     if ((YES)) {
         return;
     }
-#endif
     [self adjustScrollViewForSafeArea:self.collectionView];
     [self adjustScrollViewForSafeArea:self->hostScrollView];
 }
@@ -7306,13 +7184,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-#if !TARGET_OS_TV
     BureauMainFrame = self;
     BureauFrontSince = CACurrentMediaTime();
     self.navigationController.delegate = self;
-#endif
         
-#if !TARGET_OS_TV
     // Set the side bar button action. When it's tapped, it'll show the sidebar.
     [_settingsButton setTarget:self.revealViewController];
     [_settingsButton setAction:@selector(revealToggle:)];
@@ -7350,21 +7225,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     // Disable bounce-back on reveal VC otherwise the settings will snap closed
     // if the user drags all the way off the screen opposite the settings pane.
     self.revealViewController.bounceBackOnOverdraw = NO;
-#else
-    // The settings button will direct the user into the Settings app on tvOS
-    [_settingsButton setTarget:self];
-    [_settingsButton setAction:@selector(openTvSettings:)];
-    
-    // Restore focus on the selected app on view controller pop navigation
-    self.restoresFocusAfterTransition = NO;
-    self.collectionView.remembersLastFocusedIndexPath = YES;
-    
-    _menuRecognizer = [[UITapGestureRecognizer alloc] init];
-    [_menuRecognizer addTarget:self action: @selector(showHostSelectionView)];
-    _menuRecognizer.allowedPressTypes = [[NSArray alloc] initWithObjects:[NSNumber numberWithLong:UIPressTypeMenu], nil];
-    
-    self.navigationController.navigationBar.titleTextAttributes = [NSDictionary dictionaryWithObject:[UIColor whiteColor] forKey:NSForegroundColorAttributeName];
-#endif
     
     _loadingFrame = [self.storyboard instantiateViewControllerWithIdentifier:@"loadingFrame"];
     
@@ -7393,54 +7253,21 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     
     self.collectionView.delaysContentTouches = NO;
     self.collectionView.allowsMultipleSelection = NO;
-#if !TARGET_OS_TV
     self.collectionView.multipleTouchEnabled = NO;
-#else
-    // This is the only way to get long press events on a UICollectionViewCell :(
-    UILongPressGestureRecognizer* cellLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleCollectionViewLongPress:)];
-    cellLongPress.delaysTouchesBegan = YES;
-    [self.collectionView addGestureRecognizer:cellLongPress];
-#endif
     
     [self retrieveSavedHosts];
     _discMan = [[DiscoveryManager alloc] initWithHosts:[hostList allObjects] andCallback:self];
         
-#if !TARGET_OS_TV
     [self bureauSetupList];
-#endif
     if ([hostList count] == 1) {
         // Fetches the app list in the background (no screen change on iOS): one tap connects
         [self hostClicked:[hostList anyObject] view:nil];
     }
     else {
         [self updateTitle];
-#if TARGET_OS_TV
-        [self.view addSubview:hostScrollView];
-#endif
     }
 }
 
-#if TARGET_OS_TV
--(void)handleCollectionViewLongPress:(UILongPressGestureRecognizer *)gestureRecognizer
-{
-    // FIXME: Something is delaying touches so we only get to the Begin state
-    // before we actually want to signal the long press.
-    if (gestureRecognizer.state != UIGestureRecognizerStateBegan) {
-        return;
-    }
-    
-    CGPoint point = [gestureRecognizer locationInView:self.collectionView];
-    NSIndexPath *indexPath = [self.collectionView indexPathForItemAtPoint:point];
-    if (indexPath != nil) {
-        [self appLongClicked:_sortedAppList[indexPath.row] view:nil];
-    }
-}
-
-- (void)openTvSettings:(id)sender
-{
-    [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
-}
-#endif
 
 -(void)beginForegroundRefresh
 {
@@ -8403,31 +8230,13 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
         BOOL native = BureauUsesNativeHost(host);
         BOOL answered = NO, closed = NO;
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:25];
-        while (host != nil && !answered && [deadline timeIntervalSinceNow] > 0) {
+        while (host != nil && native && !answered && [deadline timeIntervalSinceNow] > 0) {
             for (NSString *address in addresses) {
                 host.activeAddress = address;
-                if (native) {
-                    NSString *reply = BureauQuitNativeHost(host, address);
-                    if ([reply isEqual:@"OK"] || [reply isEqual:@"ERREUR"]) {
-                        answered = YES;
-                        closed = [reply isEqual:@"OK"];
-                        break;
-                    }
-                    // A rollback is accepted only when the authenticated companion identifies it.
-                    if (![reply isEqual:@"HISTORIQUE"]) continue;
-                    native = NO;
-                }
-                HttpManager *hMan = [[HttpManager alloc] initWithHost:host];
-                NSMutableURLRequest *quit = [[hMan newQuitAppRequest] mutableCopy];
-                if (quit == nil) {
-                    continue;
-                }
-                quit.timeoutInterval = 8;
-                HttpResponse *response = [[HttpResponse alloc] init];
-                [hMan executeRequestSynchronously:[HttpRequest requestForResponse:response withUrlRequest:quit]];
-                if (response.statusCode >= 100 && response.statusCode != EHOSTDOWN) {
+                NSString *reply = BureauQuitNativeHost(host, address);
+                if ([reply isEqual:@"OK"] || [reply isEqual:@"ERREUR"]) {
                     answered = YES;
-                    closed = [response isStatusOk];
+                    closed = [reply isEqual:@"OK"];
                     break;
                 }
             }
@@ -11277,17 +11086,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }
     Log(LOG_I, @"Moonlight Bureau: app closed, quitting the session on %@", host.name);
     if (BureauUsesNativeHost(host)) {
-        NSString *reply = BureauQuitNativeHost(host, host.activeAddress);
-        if (![reply isEqual:@"HISTORIQUE"]) {
-            [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"MoonlightBureauResumeAt"];
-            return;
-        }
-    }
-    HttpManager *hMan = [[HttpManager alloc] initWithHost:host];
-    NSURLRequest *quit = [hMan newQuitAppRequest];
-    if (quit != nil) {
-        HttpResponse *response = [[HttpResponse alloc] init];
-        [hMan executeRequestSynchronously:[HttpRequest requestForResponse:response withUrlRequest:quit]];
+        BureauQuitNativeHost(host, host.activeAddress);
     }
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"MoonlightBureauResumeAt"];
 }
@@ -11366,10 +11165,8 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 -(void)handleReturnToForeground
 {
     _background = NO;
-#if !TARGET_OS_TV
     BureauFrontSince = CACurrentMediaTime();
     [self bureauWatchCompanions];
-#endif
     [self bureauTakeResumeRequest];
     
     [self beginForegroundRefresh];
@@ -11382,14 +11179,11 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 {
     _background = YES;
     _catalogueGeneration++;
-#if !TARGET_OS_TV
     [[BureauCanal shared] stopAll];
-#endif
     
     [_discMan stopDiscovery];
 }
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: the main screen follows the phone (portrait or landscape)
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     return UIInterfaceOrientationMaskAllButUpsideDown;
@@ -11414,12 +11208,10 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         [self bureauCheckTiles];
     }];
 }
-#endif
 
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
-#if !TARGET_OS_TV
     if (@available(iOS 16.0, *)) {
         [self.navigationController setNeedsUpdateOfSupportedInterfaceOrientations];
         [self setNeedsUpdateOfSupportedInterfaceOrientations];
@@ -11431,30 +11223,20 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         [self.navigationController.parentViewController setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
         [self.navigationController.parentViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
-#endif
 
-#if !TARGET_OS_TV
     // Moonlight Bureau: default phone profile on first launch
     [[[DataManager alloc] init] applyBureauProfileIfNeeded];
 #if DEBUG
     [self bureauCaptureIfAsked];
 #endif
-#endif
     
-#if !TARGET_OS_TV
     [[self revealViewController] setPrimaryViewController:self];
     // The reminder to extend "Accès partout" waits until the list has settled
     _bureauListShownAt = CACurrentMediaTime();
-#endif
     
-#if TARGET_OS_TV
-    [self.navigationController setNavigationBarHidden:NO animated:NO];
-#else
     // Accio PC: no bar at the top of "Mes PC" (title and gear are in the page)
     [self.navigationController setNavigationBarHidden:YES animated:NO];
-#endif
     
-#if !TARGET_OS_TV
     self.view.window.tintColor = BureauAccent();
     self.navigationController.delegate = self;
     // Moonlight Bureau: plain system bar, same look whether the list is scrolled or not (no title
@@ -11479,14 +11261,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     navBar.translucent = YES;
     self.navigationController.view.backgroundColor = BureauPageGround();
     [self bureauReloadList];
-#endif
 
-#if TARGET_OS_TV
-    // Hide 1px border line
-    UIImage* fakeImage = [[UIImage alloc] init];
-    [self.navigationController.navigationBar setShadowImage:fakeImage];
-    [self.navigationController.navigationBar setBackgroundImage:fakeImage forBarPosition:UIBarPositionAny barMetrics:UIBarMetricsDefault];
-#endif
     
     // Check for a pending shortcut action when appearing
     [self handlePendingShortcutAction];
@@ -11496,7 +11271,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         [self hostClicked:_selectedHost view:nil];
     }
     
-#if !TARGET_OS_TV
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSessionClosed" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(beginForegroundRefresh)
                                                  name:@"MoonlightBureauSessionClosed" object:nil];
@@ -11509,7 +11283,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauWillTerminate" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauQuitOnTerminate)
                                                  name:@"MoonlightBureauWillTerminate" object:nil];
-#endif
     [[NSNotificationCenter defaultCenter] addObserver: self
                                              selector: @selector(handleReturnToForeground)
                                                  name: UIApplicationDidBecomeActiveNotification
@@ -11524,7 +11297,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
-#if !TARGET_OS_TV
     // Observe before discovery starts: a fast authenticated route may be found
     // while the appearance animation is still running.
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"AccioNativeRouteChanged" object:nil];
@@ -11532,7 +11304,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
                                                  name:@"AccioNativeRouteChanged" object:nil];
     // Accio PC: no bar at the top of "Mes PC" (title and gear are in the page)
     [self.navigationController setNavigationBarHidden:YES animated:NO];
-#endif
     
     // We can get here on home press while streaming
     // since the stream view segues to us just before
@@ -11562,11 +11333,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     // Remove our lifetime observers to avoid triggering them
     // while streaming
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-#if !TARGET_OS_TV
     // ...except closing the app, which matters most while streaming
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauQuitOnTerminate)
                                                  name:@"MoonlightBureauWillTerminate" object:nil];
-#endif
 }
 
 - (void) retrieveSavedHosts {
@@ -11611,7 +11380,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 }
 
 - (void)updateHostShortcuts {
-#if !TARGET_OS_TV
     NSMutableArray* quickActions = [[NSMutableArray alloc] init];
     
     @synchronized (hostList) {
@@ -11646,10 +11414,8 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         [quickActions insertObject:[MainFrameViewController bureauQuitShortcutItem] atIndex:0];
     }
     [UIApplication sharedApplication].shortcutItems = quickActions;
-#endif
 }
 
-#if !TARGET_OS_TV
 // Engine metadata changes the transport only; the cards and gestures keep their existing state.
 - (void)bureauWatchCompanions {
     if (_background) return;
@@ -11712,11 +11478,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     NSString *keysJSON = [[NSString alloc] initWithData:keys encoding:NSUTF8StringEncoding];
     if (keysJSON) MBTailscaleNativeRetain(keysJSON.UTF8String);
 }
-#endif
 
 - (void)updateHosts {
     Log(LOG_I, @"Updating hosts...");
-#if !TARGET_OS_TV
     [self bureauWatchCompanions];
     if ((YES)) {
         [self bureauReloadList];
@@ -11724,7 +11488,6 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         [self updateTitle];
         return;
     }
-#endif
     for (UIView* v in [hostScrollView.subviews copy]) {
         if ([v isKindOfClass:[UIComputerView class]]) {
             [v removeFromSuperview];
@@ -11762,12 +11525,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     
     [hostScrollView addSubview:addComp];
     [hostScrollView setContentSize:CGSizeMake(prevEdge + addComp.frame.size.width, hostScrollView.frame.size.height)];
-#if !TARGET_OS_TV
     [self bureauLayoutHostCards];
-#endif
 }
 
-#if !TARGET_OS_TV
 // Moonlight Bureau: PC cards in a centered grid that fits the width (2 per row on a phone
 // in portrait, more in landscape); centered vertically when they fit, scrolls otherwise.
 - (void)bureauLayoutHostCards {
@@ -11840,16 +11600,11 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumLineSpacingForSectionAtIndex:(NSInteger)section {
     return 18;
 }
-#endif
 
 - (float) getCompViewX:(UIComputerView*)comp addComp:(UIComputerView*)addComp prevEdge:(float)prevEdge {
     float padding;
     
-#if TARGET_OS_TV
-    padding = 100;
-#else
     padding = addComp.frame.size.width / 2;
-#endif
     
     if (prevEdge == -1) {
         return hostScrollView.frame.origin.x + comp.frame.size.width / 2 + padding;
@@ -11924,66 +11679,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         _sortedAppList = visibleAppList;
     }
     
-#if !TARGET_OS_TV
     [self bureauReloadList];
-#else
-    [hostScrollView removeFromSuperview];
-    [self.collectionView reloadData];
-#endif
 }
 
-#if TARGET_OS_TV
-- (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
-    UICollectionViewCell* cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"AppCell" forIndexPath:indexPath];
-    
-    TemporaryApp* app = _sortedAppList[indexPath.row];
-    UIAppView* appView = [[UIAppView alloc] initWithApp:app cache:_boxArtCache andCallback:self];
-    
-    if (appView.bounds.size.width > 10.0) {
-        CGFloat scale = cell.bounds.size.width / appView.bounds.size.width;
-        [appView setCenter:CGPointMake(appView.bounds.size.width / 2 * scale, appView.bounds.size.height / 2 * scale)];
-        appView.transform = CGAffineTransformMakeScale(scale, scale);
-    }
-    
-    [cell.subviews.firstObject removeFromSuperview]; // Remove a view that was previously added
-    [cell addSubview:appView];
-    
-    // Shadow opacity is controlled inside UIAppView based on whether the app
-    // is hidden or not during the update cycle.
-    UIBezierPath *shadowPath = [UIBezierPath bezierPathWithRect:cell.bounds];
-    cell.layer.masksToBounds = NO;
-    cell.layer.shadowColor = [UIColor blackColor].CGColor;
-    cell.layer.shadowOffset = CGSizeMake(1.0f, 5.0f);
-    cell.layer.shadowPath = shadowPath.CGPath;
-    
-#if !TARGET_OS_TV
-    // Moonlight Bureau: rounded tiles, soft shadow
-    appView.layer.cornerRadius = 16 / MAX(appView.transform.a, 0.01);
-    appView.layer.cornerCurve = kCACornerCurveContinuous;
-    appView.clipsToBounds = YES;
-    cell.layer.borderWidth = 0;
-    cell.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:cell.bounds cornerRadius:16].CGPath;
-    cell.layer.shadowOpacity = 0.35;
-    cell.layer.shadowRadius = 10;
-    cell.exclusiveTouch = YES;
-#endif
-
-    return cell;
-}
-
-- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)collectionView {
-    return 1; // App collection only
-}
-
-- (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
-    if (_selectedHost != nil && _sortedAppList != nil) {
-        return _sortedAppList.count;
-    }
-    else {
-        return 0;
-    }
-}
-#endif
 
 - (void)didReceiveMemoryWarning
 {
@@ -12002,11 +11700,9 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     return YES;
 }
 
-#if !TARGET_OS_TV
 - (BOOL)shouldAutorotate {
     return YES;
 }
-#endif
 
 - (void) disableNavigation {
     self.navigationController.navigationBar.topItem.rightBarButtonItem.enabled = NO;
@@ -12018,20 +11714,13 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     self.navigationController.navigationBar.topItem.leftBarButtonItem.enabled = YES;
 }
 
-#if TARGET_OS_TV
-- (BOOL)canBecomeFocused {
-    return YES;
-}
-#endif
 
 - (void)didUpdateFocusInContext:(UIFocusUpdateContext *)context withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
     
-#if !TARGET_OS_TV
     if (context.nextFocusedView != nil) {
         [context.nextFocusedView setAlpha:0.8];
     }
     [context.previouslyFocusedView setAlpha:1.0];
-#endif
 }
 
 @end

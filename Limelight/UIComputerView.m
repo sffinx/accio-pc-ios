@@ -16,46 +16,31 @@
     UIActivityIndicatorView* _hostSpinner;
     id<HostCallback> _callback;
     CGSize _labelSize;
-#if !TARGET_OS_TV
     // Moonlight Bureau: card look (rounded tile, SF Symbol, status line)
     UIView* _card;
     UILabel* _statusLabel;
     UIView* _statusDot;
-#endif
 }
 
-#if !TARGET_OS_TV
 static const CGFloat BUREAU_CARD_W = 150;
 static const CGFloat BUREAU_CARD_H = 150;
-#endif
 static const float REFRESH_CYCLE = 2.0f;
 
-#if TARGET_OS_TV
-static const int ITEM_PADDING = 50;
-static const int LABEL_DY = 40;
-#else
 static const int ITEM_PADDING = 0;
 static const int LABEL_DY = 20;
-#endif
 
 - (id) init {
     self = [super init];
         
-#if !TARGET_OS_TV
     if ((YES)) {
         return [self bureauInitCard];
     }
-#endif
 
-#if TARGET_OS_TV
-    self.frame = CGRectMake(0, 0, 400, 400);
-#else
     if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad) {
         self.frame = CGRectMake(0, 0, 200, 200);
     } else {
         self.frame = CGRectMake(0, 0, 100, 100);
     }
-#endif
     
     _hostIcon = [[UIImageView alloc] initWithFrame:self.frame];
     [_hostIcon setImage:[UIImage imageNamed:@"Computer"]];
@@ -80,19 +65,6 @@ static const int LABEL_DY = 20;
     [self addSubview:_hostLabel];
     [self addSubview:_hostIcon];
     
-#if TARGET_OS_TV
-    _hostIcon.clipsToBounds = NO;
-    _hostIcon.adjustsImageWhenAncestorFocused = YES;
-    _hostIcon.masksFocusEffectToContents = YES;
-    
-    self.adjustsImageWhenHighlighted = NO;
-    
-    _hostOverlay.masksFocusEffectToContents = YES;
-    _hostOverlay.adjustsImageWhenAncestorFocused = NO;
-    
-    [_hostIcon.overlayContentView addSubview:_hostOverlay];
-    [_hostIcon.overlayContentView addSubview:_hostSpinner];
-#else
     [self addSubview:_hostOverlay];
     [self addSubview:_hostSpinner];
     
@@ -100,12 +72,10 @@ static const int LABEL_DY = 20;
         // Allow the button style to change when moused over
         self.pointerInteractionEnabled = YES;
     }
-#endif
     
     return self;
 }
 
-#if !TARGET_OS_TV
 - (id) bureauInitCard {
     self.frame = CGRectMake(0, 0, BUREAU_CARD_W, BUREAU_CARD_H);
 
@@ -168,26 +138,21 @@ static const int LABEL_DY = 20;
     _statusDot.frame = CGRectMake(x, 120, 8, 8);
     _statusLabel.frame = CGRectMake(x + dot, 124 - _statusLabel.frame.size.height / 2, _statusLabel.frame.size.width, _statusLabel.frame.size.height);
 }
-#endif
 
 - (void) hostButtonSelected:(id)sender {
-#if !TARGET_OS_TV
     [UIView animateWithDuration:0.1 animations:^{
         self->_card.transform = CGAffineTransformMakeScale(0.96, 0.96);
         self->_card.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
     }];
-#endif
     _hostIcon.layer.opacity = 0.5f;
     _hostSpinner.layer.opacity = 0.5f;
     _hostOverlay.layer.opacity = 0.5f;
 }
 - (void) hostButtonDeselected:(id)sender {
-#if !TARGET_OS_TV
     [UIView animateWithDuration:0.15 animations:^{
         self->_card.transform = CGAffineTransformIdentity;
         self->_card.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
     }];
-#endif
     _hostIcon.layer.opacity = 1.0f;
     _hostSpinner.layer.opacity = 1.0f;
     _hostOverlay.layer.opacity = 1.0f;
@@ -199,7 +164,6 @@ static const int LABEL_DY = 20;
     
     [self addTarget:self action:@selector(addClicked) forControlEvents:UIControlEventPrimaryActionTriggered];
     
-#if !TARGET_OS_TV
     _hostLabel.text = @"Ajouter un PC";
     _hostIcon.image = [UIImage systemImageNamed:@"plus.circle"
                               withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:42 weight:UIImageSymbolWeightLight]];
@@ -210,7 +174,6 @@ static const int LABEL_DY = 20;
     if ((YES)) {
         return self;
     }
-#endif
     [_hostLabel setText:@"Add Host Manually"];
     [_hostLabel sizeToFit];
 
@@ -228,13 +191,11 @@ static const int LABEL_DY = 20;
     
     // Use UIContextMenuInteraction on iOS 13.0+ and a standard UILongPressGestureRecognizer
     // for tvOS devices and iOS prior to 13.0.
-#if !TARGET_OS_TV
     if (@available(iOS 13.0, *)) {
         UIContextMenuInteraction* rightClickInteraction = [[UIContextMenuInteraction alloc] initWithDelegate:self];
         [self addInteraction:rightClickInteraction];
     }
     else
-#endif
     {
         UILongPressGestureRecognizer* longPressRecognizer = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hostLongClicked:)];
         [self addGestureRecognizer:longPressRecognizer];
@@ -280,7 +241,6 @@ static const int LABEL_DY = 20;
 }
 
 - (void) updateContentsForHost:(TemporaryHost*)host {
-#if !TARGET_OS_TV
     _hostLabel.text = _host.name;
     if (host.state == StateOnline) {
         [_hostSpinner stopAnimating];
@@ -303,7 +263,6 @@ static const int LABEL_DY = 20;
     if ((YES)) {
         return;
     }
-#endif
     _hostLabel.text = _host.name;
     [_hostLabel sizeToFit];
     
@@ -346,7 +305,6 @@ static const int LABEL_DY = 20;
     }
 }
 
-#if !TARGET_OS_TV
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
                         configurationForMenuAtLocation:(CGPoint)location {
     // We don't want to trigger the primary action at this point, so cancel
@@ -357,7 +315,6 @@ static const int LABEL_DY = 20;
     [_callback hostLongClicked:_host view:self];
     return nil;
 }
-#endif
 
 - (void) hostClicked {
     [_callback hostClicked:_host view:self];

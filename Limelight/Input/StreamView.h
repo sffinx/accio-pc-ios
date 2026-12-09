@@ -18,11 +18,7 @@
 
 @end
 
-#if TARGET_OS_TV
-@interface StreamView : UIView <X1KitMouseDelegate, UITextFieldDelegate>
-#else
 @interface StreamView : UIView <X1KitMouseDelegate, UITextFieldDelegate, UIPointerInteractionDelegate>
-#endif
 
 - (void) setupStreamView:(ControllerSupport*)controllerSupport
      interactionDelegate:(id<UserInteractionDelegate>)interactionDelegate
@@ -31,14 +27,10 @@
 - (OnScreenControlsLevel) getCurrentOscState;
 // Moonlight Bureau: used by the trackpad cursor to send absolute positions
 - (CGSize) getVideoAreaSize;
-#if !TARGET_OS_TV
 @property (nonatomic, readonly) CGSize bureauVideoSize;
 - (void)bureauSetVideoSize:(CGSize)size;
 - (void) bureauSyncCursor;
-#endif
 
-#if !TARGET_OS_TV
 - (void) updateCursorLocation:(CGPoint)location isMouse:(BOOL)isMouse;
-#endif
 
 @end

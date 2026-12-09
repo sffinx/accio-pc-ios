@@ -245,9 +245,6 @@ static NSData* p12 = nil;
         if (cert && p12 && key) return;
         NSArray *names = @[@"client.crt", @"client.key", @"client.p12"];
         NSMutableDictionary *identity = [NSMutableDictionary dictionary];
-#if TARGET_OS_TV
-        for (NSString *name in names) identity[name] = [NSUserDefaults.standardUserDefaults dataForKey:name];
-#else
         NSDictionary *item = @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                (__bridge id)kSecAttrService: NSBundle.mainBundle.bundleIdentifier,
                                (__bridge id)kSecAttrAccount: @"SunshineClientIdentity"};
@@ -278,7 +275,6 @@ static NSData* p12 = nil;
             Log(LOG_E, @"Trousseau indisponible (%d).", (int)status);
             return;
         }
-#endif
         if (identity.count == 0) {
             CertKeyPair pair = generateCertKeyPair();
             identity[names[0]] = [self getCertFromCertKeyPair:&pair];
@@ -292,9 +288,6 @@ static NSData* p12 = nil;
                 return;
             }
         }
-#if TARGET_OS_TV
-        for (NSString *name in names) [NSUserDefaults.standardUserDefaults setObject:identity[name] forKey:name];
-#else
         if (status == errSecItemNotFound) {
             NSData *encoded = [NSPropertyListSerialization dataWithPropertyList:identity format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
             if (!encoded) return;
@@ -316,7 +309,6 @@ static NSData* p12 = nil;
                     Log(LOG_W, @"Ancienne copie de l’identité encore présente (%ld).", (long)error.code);
             }
         }
-#endif
         cert = identity[names[0]];
         key = identity[names[1]];
         p12 = identity[names[2]];
