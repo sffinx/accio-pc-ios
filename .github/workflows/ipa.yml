@@ -208,10 +208,16 @@ jobs:
       - name: Build Release (iphoneos, non signé)
         run: |
           set -o pipefail
-          xcodebuild -project AccioPC.xcodeproj -scheme AccioPC -configuration Release \
+          # Toutes les erreurs en une compilation, pas seulement celles du premier fichier en échec.
+          defaults write com.apple.dt.Xcode IDEBuildingContinueBuildingAfterErrors -bool YES
+          if ! xcodebuild -project AccioPC.xcodeproj -scheme AccioPC -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
-            build 2>&1 | tee build.log | tail -200
+            build 2>&1 | tee build.log | tail -200; then
+            echo "Erreurs du compilateur :"
+            grep -E "(error|fatal error):" build.log | sed "s#${GITHUB_WORKSPACE}/##g" | sort -u
+            exit 1
+          fi
           # Only the last 200 lines are shown above: the warnings of the compiler, earlier in the log,
           # did not show when the build succeeded. They are listed here, once each.
           echo "Avertissements du compilateur :"

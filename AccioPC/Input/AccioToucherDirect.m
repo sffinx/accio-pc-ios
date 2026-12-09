@@ -3,6 +3,7 @@
 // pas le pointeur : le double-clic tombe au même point.
 
 #import "AccioToucherDirect.h"
+#import "../Stream/StreamInput.h"
 #import "AccioVueFlux.h"
 #include "StreamTypes.h"
 

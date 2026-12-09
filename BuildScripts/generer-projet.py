@@ -155,6 +155,8 @@ def reglages_cible(config):
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "PROVISIONING_PROFILE": "",
         "SKIP_INSTALL": "NO",
+        # Passerelle présente : X1Kit (déclarations internes) visible depuis l'Objective-C.
+        "SWIFT_OBJC_BRIDGING_HEADER": "AccioPC/Input/AccioPasserelleSwift.h",
         "SWIFT_OBJC_INTERFACE_HEADER_NAME": "AccioPC-Swift.h",
         "SWIFT_SWIFT3_OBJC_INFERENCE": "Default",
         "SWIFT_VERSION": "5.0",

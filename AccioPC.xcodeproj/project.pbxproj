@@ -805,6 +805,13 @@
 			path = AccioOutils.m;
 			sourceTree = "<group>";
 		};
+		FF7410F43E33351D0EC490EB /* AccioPasserelleSwift.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioPasserelleSwift.h;
+			sourceTree = "<group>";
+		};
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -849,6 +856,7 @@
 				8F28622B489BF56908ECD15C /* AccioClavier.m */,
 				EAB4B98FCC4BF47996B461B4 /* AccioManettes.h */,
 				5F148680291C52EEC160661D /* AccioManettes.m */,
+				FF7410F43E33351D0EC490EB /* AccioPasserelleSwift.h */,
 				65028430CE914BF8D54E9C11 /* AccioPaveTactile.h */,
 				A16E1A7D4464838C4BF8EB18 /* AccioPaveTactile.m */,
 				14E7B7198D48FAC300DDA064 /* AccioToucherDirect.h */,
@@ -1271,6 +1279,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
 				SKIP_INSTALL = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = AccioPC/Input/AccioPasserelleSwift.h;
 				SWIFT_OBJC_INTERFACE_HEADER_NAME = "AccioPC-Swift.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_SWIFT3_OBJC_INFERENCE = Default;
@@ -1344,6 +1353,7 @@
 				PROVISIONING_PROFILE = "";
 				SKIP_INSTALL = NO;
 				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OBJC_BRIDGING_HEADER = AccioPC/Input/AccioPasserelleSwift.h;
 				SWIFT_OBJC_INTERFACE_HEADER_NAME = "AccioPC-Swift.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_SWIFT3_OBJC_INFERENCE = Default;
