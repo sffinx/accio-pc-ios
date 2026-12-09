@@ -24,8 +24,10 @@ import sys
 AUTEURS = {"sffinx"}
 # Mentions qui signalent un en-tête ou une attribution hérités.
 MENTIONS = re.compile(r"Created by (?!sffinx)|Cameron Gutman|Diego Waxemberg|cgutman|Limelight", re.I)
-# Fichiers où la mention est légitime : liste des commits ignorés, ce vérificateur, sous-module.
-MENTIONS_PERMISES = {"BuildScripts/verifier-provenance.py", "BuildScripts/provenance-mecaniques.txt", ".gitmodules"}
+# Fichiers où la mention est légitime : liste des commits ignorés, ce vérificateur, sous-module,
+# valeurs de compatibilité de l'installation (nom de la base, mot de passe PKCS#12) et leur test.
+MENTIONS_PERMISES = {"BuildScripts/verifier-provenance.py", "BuildScripts/provenance-mecaniques.txt", ".gitmodules",
+                     "AccioPC/Compatibility/InstallationIdentity.h", "BuildScripts/Tests/donnees.m"}
 
 # Dernier commit de l'application d'origine, juste avant le premier commit d'Accio PC.
 ORIGINE = "02dc9780496eeeac6d01c8bbdccb8b6fe71ef28a"
