@@ -1,0 +1,48 @@
+Accio PC, appli iPhone et iPad
+
+Copyright © 2026 sffinx (https://github.com/sffinx). Tous droits réservés.
+
+Ce logiciel, son code source, sa documentation et ses éléments graphiques sont la propriété
+exclusive de leur auteur, sauf les parties listées plus bas. Aucune licence n'est accordée.
+Sans autorisation écrite préalable de l'auteur, il est interdit de les reproduire, modifier,
+adapter, traduire, distribuer, publier, vendre, louer, sous-licencier ou d'en tirer une œuvre
+dérivée, en tout ou en partie, quel qu'en soit le moyen. Pouvoir lire ce code ne donne aucun
+droit de l'utiliser.
+
+Le nom « Accio PC », son logo, la flamme et l'identité visuelle d'Accio PC ne sont concédés par
+aucune licence, y compris celles des parties listées plus bas.
+
+Le présent avis remplace la licence GNU GPL-3.0 à partir de la version du dépôt qui l'introduit.
+Les versions antérieures restent sous la licence qu'elles portaient.
+
+Parties sous leur propre licence (détail dans NOTICES.md) :
+
+- Moteur de session Punktfunk (`BuildScripts/Punktfunk/`) : MIT, mentions conservées dans
+  `BuildScripts/Punktfunk/LICENSE-MIT`.
+- X1Kit (sous-module `X1Kit`, souris Citrix X1) : MIT, mentions dans `X1Kit/LICENSE.md`.
+- Bibliothèques tierces compilées dans l'appli (Rust, Go, OpenSSL) : sous leur propre licence.
+
+---
+
+Accio PC, iPhone and iPad app
+
+Copyright © 2026 sffinx (https://github.com/sffinx). All rights reserved.
+
+This software, its source code, documentation and graphic elements are the exclusive property
+of their author, except for the parts listed below. No license is granted. Without the author's
+prior written permission, you may not reproduce, modify, adapt, translate, distribute, publish,
+sell, rent, sublicense or create derivative works of them, in whole or in part, by any means.
+Being able to read this code grants no right to use it.
+
+The name "Accio PC", its logo, the flame and the Accio PC visual identity are not licensed under
+any license, including those of the parts listed below.
+
+This notice replaces the GNU GPL-3.0 from the repository version that introduces it. Earlier
+versions remain under the license they carried.
+
+Parts under their own license (details in NOTICES.md):
+
+- Punktfunk session engine (`BuildScripts/Punktfunk/`): MIT, notices preserved in
+  `BuildScripts/Punktfunk/LICENSE-MIT`.
+- X1Kit (`X1Kit` submodule, Citrix X1 mouse): MIT, notices in `X1Kit/LICENSE.md`.
+- Third-party libraries compiled into the app (Rust, Go, OpenSSL): under their own licenses.
