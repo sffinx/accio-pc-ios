@@ -228,7 +228,7 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     }
 }
 
-- (CMVideoFormatDescriptionRef)descriptionParametres CF_RETURNS_RETAINED {
+- (CMVideoFormatDescriptionRef)descriptionParametres {
     NSUInteger nombre = _parametres.count;
     const uint8_t *pointeurs[MAX(nombre, 1)];
     size_t tailles[MAX(nombre, 1)];
@@ -291,8 +291,7 @@ static const CFStringRef *const AccioChromas[] = {
 #define AccioNombre(table) (sizeof(table) / sizeof((table)[0]))
 
 // AV1 has no parameter sets: the description comes from the sequence header of the picture.
-- (CMVideoFormatDescriptionRef)descriptionAV1:(const uint8_t *)donnees longueur:(size_t)longueur
-    CF_RETURNS_RETAINED {
+- (CMVideoFormatDescriptionRef)descriptionAV1:(const uint8_t *)donnees longueur:(size_t)longueur {
     NSMutableData *boite = [NSMutableData dataWithLength:longueur + 4];
     AccioSequenceAV1 s;
     size_t taille = AccioLireAV1(donnees, longueur, &s, boite.mutableBytes, boite.length);
@@ -336,7 +335,7 @@ static const CFStringRef *const AccioChromas[] = {
 
 // The whole picture, ready for the decoder. Takes ownership of donnees in every case.
 - (CMSampleBufferRef)echantillon:(unsigned char *)donnees longueur:(size_t)longueur
-                    presentation:(uint64_t)presentationUs CF_RETURNS_RETAINED {
+                    presentation:(uint64_t)presentationUs {
     CMBlockBufferRef bloc = NULL, image = NULL;
     CMSampleBufferRef echantillon = NULL;
     OSStatus etat = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, donnees, longueur,

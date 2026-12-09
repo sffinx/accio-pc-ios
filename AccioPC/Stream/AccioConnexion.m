@@ -272,8 +272,8 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         return @"UNKNOWN";
     }
     if (format & VIDEO_FORMAT_MASK_10BIT) nom = [nom stringByAppendingString:_rendu.nativeHdr ? @" HDR" : @" SDR"];
-    BOOL complet = format & (VIDEO_FORMAT_H264_HIGH8_444 | VIDEO_FORMAT_H265_REXT8_444 | VIDEO_FORMAT_H265_REXT10_444 |
-                             VIDEO_FORMAT_AV1_HIGH8_444 | VIDEO_FORMAT_AV1_HIGH10_444);
+    BOOL complet = 0 != (format & (VIDEO_FORMAT_H264_HIGH8_444 | VIDEO_FORMAT_H265_REXT8_444 | VIDEO_FORMAT_H265_REXT10_444 |
+                                  VIDEO_FORMAT_AV1_HIGH8_444 | VIDEO_FORMAT_AV1_HIGH10_444));
     return complet ? [nom stringByAppendingString:@" (4:4:4)"] : nom;
 }
 
@@ -412,7 +412,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
                 break;
             }
             while (!atomic_load(&_nativeStop) && [son octetsEnAttente] / frameBytes > 10) usleep(1000);
-            if (!atomic_load(&_nativeStop) && ![son ajouter:pcm.samples octets:(uint32_t)bytes]) {
+            if (!atomic_load(&_nativeStop) && ![son ajouter:(const float *)pcm.samples octets:(uint32_t)bytes]) {
                 status = PUNKTFUNK_STATUS_IO;
                 break;
             }

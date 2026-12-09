@@ -6511,8 +6511,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     }
     _streamConfig = [[AccioParametresSession alloc] init];
     _streamConfig.hote = app.host.activeAddress;
-    _streamConfig.appID = app.id;
-    _streamConfig.appName = app.name;
     _streamConfig.certificat = app.host.serverCert;
     _streamConfig.bureauAddresses = [AccioRoutes bureauAddressesForHost:app.host];
     if (app.host.nativePort) {
@@ -6556,14 +6554,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                                               forKey:AccioKeySessionSize];
     BureauDiagEvent(@"prepare", @{@"app": app.name ?: @"", @"w": @(_streamConfig.largeur), @"h": @(_streamConfig.hauteur),
                                   @"fps": @(_streamConfig.imagesParSeconde), @"kbps": @(_streamConfig.debit), @"data": @(BureauSessionDataMode)});
-    _streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
-    _streamConfig.playAudioOnPC = streamSettings.playAudioOnPC;
     _streamConfig.imageReguliere = streamSettings.useFramePacing;
     _streamConfig.inverserABXY = streamSettings.swapABXYButtons;
     
-    // multiController must be set before calling getConnectedGamepadMask
     _streamConfig.plusieursManettes = streamSettings.multiController;
-    _streamConfig.gamepadMask = [AccioManettes masqueAuLancement:_streamConfig];
     
     // Probe for supported channel configurations
     int physicalOutputChannels = (int)[AVAudioSession sharedInstance].maximumOutputNumberOfChannels;
@@ -6580,8 +6574,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     else {
         _streamConfig.audio = AUDIO_CONFIGURATION_STEREO;
     }
-    
-    _streamConfig.serverCodecModeSupport = app.host.serverCodecModeSupport;
     
     switch (streamSettings.preferredCodec) {
         case AccioCodecAV1:

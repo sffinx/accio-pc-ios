@@ -41,10 +41,10 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
 
 @interface Renderer : NSObject {
 @public
-    AccioVueFlux *_view;
+    AccioVueFlux *_vue;
     BOOL _nativeConnection;
-    CMVideoFormatDescriptionRef formatDesc;
-    float _streamAspectRatio;
+    CMVideoFormatDescriptionRef _description;
+    float _proportions;
 }
 - (void)bureauApplyNativeVideoGeometry;
 @end
@@ -53,10 +53,10 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
 @end
 
 static void format(Renderer *renderer, int width, int height, NSDictionary *extensions) {
-    if (renderer->formatDesc) CFRelease(renderer->formatDesc);
-    renderer->formatDesc = NULL;
+    if (renderer->_description) CFRelease(renderer->_description);
+    renderer->_description = NULL;
     OSStatus status = CMVideoFormatDescriptionCreate(kCFAllocatorDefault, kCMVideoCodecType_HEVC,
-        width, height, (__bridge CFDictionaryRef)extensions, &renderer->formatDesc);
+        width, height, (__bridge CFDictionaryRef)extensions, &renderer->_description);
     NSCAssert(status == noErr, @"Format synthétique CoreMedia refusé");
     [renderer bureauApplyNativeVideoGeometry];
 }
@@ -89,7 +89,7 @@ int main(void) {
         [view.layer addSublayer:[AVSampleBufferDisplayLayer layer]];
         [view bureauSetVideoSize:CGSizeMake(2442, 1230)];
         Renderer *renderer = [Renderer new];
-        renderer->_view = view;
+        renderer->_vue = view;
         renderer->_nativeConnection = YES;
         [renderer bureauApplyNativeVideoGeometry]; // No format yet.
         NSCAssert(events == 0, @"Format absent pris en compte");
@@ -97,7 +97,7 @@ int main(void) {
         // The reported build 152 failure: requested phone mode, actual 16:9 desktop.
         format(renderer, 2560, 1440, nil);
         checkArea(view, CGSizeMake(410 * 16.0 / 9.0, 410));
-        near(renderer->_streamAspectRatio, 16.0 / 9.0);
+        near(renderer->_proportions, 16.0 / 9.0);
         NSCAssert(events == 1, @"Changement non enregistré");
         unsigned layouts = view.layouts;
         [renderer bureauApplyNativeVideoGeometry];
@@ -152,7 +152,7 @@ int main(void) {
         renderer->_nativeConnection = NO;
         format(renderer, 1920, 1080, nil);
         near(view.bureauVideoSize.width / view.bureauVideoSize.height, 1.25);
-        CFRelease(renderer->formatDesc);
+        CFRelease(renderer->_description);
         puts("Géométrie validée : écran réel, rotation, zoom, pointeur, recadrage et pixels.");
     }
     return 0;

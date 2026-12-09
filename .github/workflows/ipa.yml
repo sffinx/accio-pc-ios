@@ -104,6 +104,9 @@ jobs:
       - name: Proportions vidéo et coordonnées de la souris
         run: python3 BuildScripts/test-video-geometry.py
 
+      - name: En-tête de séquence AV1 et boîte av1C
+        run: python3 BuildScripts/test-av1.py
+
       - name: Modes écran (capacités et choix par PC)
         run: python3 BuildScripts/test-screen-modes.py
 

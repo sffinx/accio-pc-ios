@@ -1,5 +1,5 @@
 // Accio PC — jusqu'à quatre manettes, chacune avec ses boutons, sticks, gâchettes, pavé
-// tactile, vibrations, capteurs de mouvement, voyant et batterie ; plus les souris
+// tactile, vibrations et batterie ; plus les souris
 // reconnues par GameController.
 
 #import "AccioManettes.h"
@@ -30,11 +30,7 @@ static const int AccioComboSortie = PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG;
     short _sticks[4];             // gauche X, gauche Y, droite X, droite Y
     float _pave[2][2];            // dernière position de chaque doigt sur le pavé tactile
     AccioVibreur *_vibreurs[4];   // poignée gauche, poignée droite, gâchette gauche, gâchette droite
-    NSTimer *_accelerometre;
-    NSTimer *_gyroscope;
     NSTimer *_batterie;
-    GCAcceleration _derniereAcceleration;
-    GCRotationRate _derniereRotation;
     GCDeviceBatteryState _dernierEtat;
     float _dernierNiveau;
     BOOL _annoncee;
@@ -138,15 +134,6 @@ static uint8_t AccioEtatBatterie(GCDeviceBatteryState etat) {
     }
 }
 
-// Minuteur répété sur le fil principal, appelé depuis le fil de la connexion.
-static NSTimer *AccioMinuteurPrincipal(uint16_t frequence, void (^tic)(void)) {
-    __block NSTimer *minuteur = nil;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        minuteur = [NSTimer scheduledTimerWithTimeInterval:1.0 / frequence repeats:YES block:^(NSTimer *t) { tic(); }];
-    });
-    return minuteur;
-}
-
 static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
     return ^(GCControllerButtonInput *entree, float valeur, BOOL appuye) {
         AccioSendMouseButtonEvent(appuye ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, bouton);
@@ -171,12 +158,6 @@ static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
         if (appareil.extendedGamepad != nil) [compatibles addObject:appareil];
     }
     return compatibles;
-}
-
-+ (int)masqueAuLancement:(AccioParametresSession *)config {
-    // Hors mode multi, toujours la manette 1 : certains jeux gèrent mal une manette rebranchée.
-    if (!config.plusieursManettes) return 0x1;
-    return (1 << [self manettesCompatibles].count) - 1;
 }
 
 - (instancetype)initAvecConfig:(AccioParametresSession *)config delegue:(id<AccioManettesDelegue>)delegue {
@@ -293,12 +274,6 @@ static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
 - (void)eteindre:(AccioManette *)m {
     for (int k = 0; k < 4; k++) {
         [m->_vibreurs[k] arreter];
-    }
-    [m->_accelerometre invalidate];
-    [m->_gyroscope invalidate];
-    GCMotion *mouvement = m->_appareil.motion;
-    if (mouvement.sensorsRequireManualActivation) {
-        mouvement.sensorsActive = NO;
     }
     [m->_batterie invalidate];
 }
@@ -563,58 +538,6 @@ static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
     if (m == nil) return;
     [m->_vibreurs[2] intensite:gauche];
     [m->_vibreurs[3] intensite:droite];
-}
-
-- (void)capteur:(uint16_t)numero type:(uint8_t)type frequence:(uint16_t)frequence {
-    AccioManette *manette = [self manetteNumero:numero];
-    if (manette == nil) return;
-    GCMotion *mouvement = manette->_appareil.motion;
-    if (mouvement == nil) return;
-    __weak AccioManette *faible = manette;
-    if (type == LI_MOTION_TYPE_ACCEL) {
-        [manette->_accelerometre invalidate];
-        manette->_accelerometre = nil;
-        if (frequence != 0 && mouvement.hasGravityAndUserAcceleration) {
-            manette->_derniereAcceleration = (GCAcceleration){0, 0, 0};
-            manette->_accelerometre = AccioMinuteurPrincipal(frequence, ^{
-                AccioManette *m = faible;
-                if (m == nil) return;
-                GCAcceleration a = m->_appareil.motion.acceleration;
-                if (memcmp(&a, &m->_derniereAcceleration, sizeof a) == 0) return;
-                m->_derniereAcceleration = a;
-                // g vers m/s².
-                AccioSendControllerMotionEvent((uint8_t)numero, LI_MOTION_TYPE_ACCEL,
-                                               a.x * -9.80665f, a.y * -9.80665f, a.z * -9.80665f);
-            });
-        }
-    } else if (type == LI_MOTION_TYPE_GYRO) {
-        [manette->_gyroscope invalidate];
-        manette->_gyroscope = nil;
-        if (frequence != 0 && mouvement.hasRotationRate) {
-            manette->_derniereRotation = (GCRotationRate){0, 0, 0};
-            manette->_gyroscope = AccioMinuteurPrincipal(frequence, ^{
-                AccioManette *m = faible;
-                if (m == nil) return;
-                GCRotationRate r = m->_appareil.motion.rotationRate;
-                if (memcmp(&r, &m->_derniereRotation, sizeof r) == 0) return;
-                m->_derniereRotation = r;
-                // rad/s vers degrés/s, axes du PC.
-                AccioSendControllerMotionEvent((uint8_t)numero, LI_MOTION_TYPE_GYRO,
-                                               r.x * 57.2957795f, r.z * 57.2957795f, r.y * -57.2957795f);
-            });
-        }
-    }
-    if (mouvement.sensorsRequireManualActivation) {
-        mouvement.sensorsActive = manette->_accelerometre != nil || manette->_gyroscope != nil;
-    }
-}
-
-- (void)couleur:(uint16_t)numero rouge:(uint8_t)rouge vert:(uint8_t)vert bleu:(uint8_t)bleu {
-    AccioManette *m = [self manetteNumero:numero];
-    if (m == nil) return;
-    GCDeviceLight *voyant = m->_appareil.light;
-    if (voyant == nil) return;
-    voyant.color = [[GCColor alloc] initWithRed:rouge / 255.0f green:vert / 255.0f blue:bleu / 255.0f];
 }
 
 @end

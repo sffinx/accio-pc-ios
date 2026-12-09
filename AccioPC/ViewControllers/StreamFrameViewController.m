@@ -1600,25 +1600,6 @@ static __weak BureauHearthCover *BureauCurrentCover;
 }
 @end
 
-// Connection stages of moonlight-common-c (Connection.c, stageNames), in French for the alerts
-static NSString *BureauStageName(const char *stageName) {
-    NSString *name = stageName != NULL ? [NSString stringWithUTF8String:stageName] : nil;
-    NSDictionary<NSString *, NSString *> *french = @{
-        @"platform initialization": @"initialisation",
-        @"name resolution": @"recherche de l'adresse",
-        @"audio stream initialization": @"préparation du son",
-        @"RTSP handshake": @"ouverture de la session",
-        @"control stream initialization": @"préparation du contrôle",
-        @"video stream initialization": @"préparation de l'image",
-        @"input stream initialization": @"préparation des commandes",
-        @"control stream establishment": @"connexion du contrôle",
-        @"video stream establishment": @"connexion de l'image",
-        @"audio stream establishment": @"connexion du son",
-        @"input stream establishment": @"connexion des commandes",
-    };
-    return (name != nil ? french[name] : nil) ?: (name ?: @"?");
-}
-
 // The stream screen on display, for the reports sent by themselves (live figures)
 static __weak StreamFrameViewController *BureauActiveStream;
 
@@ -1823,11 +1804,9 @@ static id BureauSheetBlock(id block) {
     AccioSession *_streamMan;
     AccioSettings *_settings;
     NSTimer *_inactivityTimer;
-    NSTimer *_statsUpdateTimer;
     UITapGestureRecognizer *_menuTapGestureRecognizer;
     UITapGestureRecognizer *_menuDoubleTapGestureRecognizer;
     UITapGestureRecognizer *_playPauseTapGestureRecognizer;
-    UITextView *_overlayView;
     UILabel *_stageLabel;
     UILabel *_tipLabel;
     UIActivityIndicatorView *_spinner;
@@ -2359,59 +2338,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 #endif
 
-- (void)updateStatsOverlay {
-    NSString* overlayText = [self->_streamMan getStatsOverlayText];
-    
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self updateOverlayText:overlayText];
-    });
-}
-
-- (void)updateOverlayText:(NSString*)text {
-    if (_overlayView == nil) {
-        _overlayView = [[UITextView alloc] init];
-        [_overlayView setEditable:NO];
-        [_overlayView setUserInteractionEnabled:NO];
-        [_overlayView setSelectable:NO];
-        [_overlayView setScrollEnabled:NO];
-        
-        // HACK: If not using stats overlay, center the text
-        if (_statsUpdateTimer == nil) {
-            [_overlayView setTextAlignment:NSTextAlignmentCenter];
-        }
-        
-        [_overlayView setTextColor:[UIColor lightGrayColor]];
-        [_overlayView setBackgroundColor:[UIColor blackColor]];
-        [_overlayView setFont:[UIFont systemFontOfSize:12]];
-        [_overlayView setAlpha:0.5];
-        [self.view addSubview:_overlayView];
-    }
-    
-    if (text != nil) {
-        // We set our bounds to the maximum width in order to work around a bug where
-        // sizeToFit interacts badly with the UITextView's line breaks, causing the
-        // width to get smaller and smaller each time as more line breaks are inserted.
-        [_overlayView setBounds:CGRectMake(self.view.frame.origin.x,
-                                           _overlayView.frame.origin.y,
-                                           self.view.frame.size.width,
-                                           _overlayView.frame.size.height)];
-        [_overlayView setText:text];
-        [_overlayView sizeToFit];
-        [_overlayView setCenter:CGPointMake(self.view.frame.size.width / 2, _overlayView.frame.size.height / 2)];
-        [_overlayView setHidden:NO];
-    }
-    else {
-        [_overlayView setHidden:YES];
-    }
-}
-
 - (void) returnToMainFrame {
-    // Reset display mode back to default
-    [self updatePreferredDisplayMode:NO];
-    
-    [_statsUpdateTimer invalidate];
-    _statsUpdateTimer = nil;
-    
     [self.navigationController popToRootViewControllerAnimated:YES];
 }
 
@@ -2533,14 +2460,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         }
 
         [self->_controllerSupport connexionEtablie];
-        
-        if (self->_settings.statsOverlay) {
-            self->_statsUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:1.0f
-                                                                       target:self
-                                                                     selector:@selector(updateStatsOverlay)
-                                                                     userInfo:nil
-                                                                      repeats:YES];
-        }
     });
 }
 
@@ -2657,58 +2576,8 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     [_streamMan arreter];
 }
 
-- (void) stageStarting:(const char*)stageName {
-    AccioTrace(AccioInfo, @"Starting %s", stageName);
-    BureauDiagEvent(@"stage", @{@"n": [NSString stringWithUTF8String:stageName] ?: @"", @"ms": @([self bureauSinceStart])});
-    dispatch_async(dispatch_get_main_queue(), ^{
-    });
-}
-
-- (void) stageComplete:(const char*)stageName {
-    BureauDiagEvent(@"stage_ok", @{@"n": [NSString stringWithUTF8String:stageName] ?: @"", @"ms": @([self bureauSinceStart])});
-}
-
 - (long long)bureauSinceStart {
     return _bureauStreamStart > 0 ? (long long)(([NSProcessInfo processInfo].systemUptime - _bureauStreamStart) * 1000) : -1;
-}
-
-- (void) stageFailed:(const char*)stageName withError:(int)errorCode portTestFlags:(int)portTestFlags {
-    AccioTrace(AccioInfo, @"Stage %s failed: %d", stageName, errorCode);
-    BureauDiagAnomaly(@"stage_fail", [NSString stringWithFormat:@"Étape de connexion « %s » échouée (code %d, ports %d).", stageName, errorCode, portTestFlags]);
-    
-    unsigned int portTestResults = ML_TEST_RESULT_INCONCLUSIVE;
-    portTestFlags = 0;
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        // Allow the display to go to sleep now
-        [UIApplication sharedApplication].idleTimerDisabled = NO;
-        
-        self->_bureauFireOut = YES;
-        [self->_bureauHearth bureauExtinguish];
-        BureauHaptic(BureauHapticError);
-        NSString* message = [NSString stringWithFormat:@"La connexion au PC a échoué à l'étape « %@ ». (code %d)", BureauStageName(stageName), errorCode];
-        if (portTestResults != ML_TEST_RESULT_INCONCLUSIVE && portTestResults != 0) {
-            message = [message stringByAppendingString:@"\n\nLe réseau de l'iPhone bloque la connexion au PC : essaie un autre réseau ou l'accès partout."];
-        }
-        NSArray<NSArray<NSString *> *> *rows = nil;
-        if (portTestFlags != 0) {
-            message = [message stringByAppendingString:@"\n\nPorts à vérifier dans le pare-feu du PC :"];
-            rows = @[];
-        }
-
-        BureauMessageCard* alert = [BureauMessageCard cardWithTitle:@"Connexion impossible" message:message];
-        alert.alwaysDark = YES;
-        alert.rows = rows;
-        [alert addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
-            [self bureauReconnect];
-        }];
-        [alert addButton:@"Fermer" style:BureauMessageCancel handler:^{
-            [self returnToMainFrame];
-        }];
-        [self bureauPresentAfterFire:alert];
-    });
-
-    [_streamMan arreter];
 }
 
 - (void)sessionRefusee:(NSString*)message {
@@ -2750,63 +2619,6 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     AccioTrace(AccioInfo, @"Trigger rumble on gamepad %d: %04x %04x", controllerNumber, leftTrigger, rightTrigger);
     
     [_controllerSupport vibrerGachettes:controllerNumber gauche:leftTrigger droite:rightTrigger];
-}
-
-- (void) setMotionEventState:(uint16_t)controllerNumber motionType:(uint8_t)motionType reportRateHz:(uint16_t)reportRateHz {
-    AccioTrace(AccioInfo, @"Set motion state on gamepad %d: %02x %u Hz", controllerNumber, motionType, reportRateHz);
-    
-    [_controllerSupport capteur:controllerNumber type:motionType frequence:reportRateHz];
-}
-
-- (void) setControllerLed:(uint16_t)controllerNumber r:(uint8_t)r g:(uint8_t)g b:(uint8_t)b {
-    AccioTrace(AccioInfo, @"Set controller LED on gamepad %d: l%02x%02x%02x", controllerNumber, r, g, b);
-    
-    [_controllerSupport couleur:controllerNumber rouge:r vert:g bleu:b];
-}
-
-- (void)connectionStatusUpdate:(int)status {
-    AccioTrace(AccioAlerte, @"Connection status update: %d", status);
-    BureauDiagEvent(@"conn", @{@"s": @(status)});
-    if (status == CONN_STATUS_POOR) {
-        BureauDiagAnomaly(@"conn_poor", @"La connexion est de mauvaise qualité.");
-    }
-
-    // The stats overlay takes precedence over these warnings
-    if (_statsUpdateTimer != nil) {
-        return;
-    }
-    
-    dispatch_async(dispatch_get_main_queue(), ^{
-        // Accio PC: nothing written over the PC; the flame of the round button lowers meanwhile
-        [self bureauSetWeakFire:(status == CONN_STATUS_POOR)];
-        if ((YES)) {
-            return;
-        }
-        switch (status) {
-            case CONN_STATUS_OKAY:
-                [self updateOverlayText:nil];
-                break;
-                
-            case CONN_STATUS_POOR:
-                if (self->_streamConfig.debit > 5000) {
-                    [self updateOverlayText:@"Slow connection to PC\nReduce your bitrate"];
-                }
-                else {
-                    [self updateOverlayText:@"Poor connection to PC"];
-                }
-                break;
-        }
-    });
-}
-
-- (void) updatePreferredDisplayMode:(BOOL)streamActive {
-}
-
-- (void) setHdrMode:(bool)enabled {
-    AccioTrace(AccioInfo, @"HDR is now: %s", enabled ? "active" : "inactive");
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self updatePreferredDisplayMode:YES];
-    });
 }
 
 #pragma mark Opening transition (BureauHearthTransitionTarget)

@@ -16,7 +16,6 @@
 @interface StreamFrameViewController : UIViewController <AccioSessionDelegue, AccioManettesDelegue, AccioVueFluxDelegue, UIScrollViewDelegate>
 @property (nonatomic) AccioParametresSession* streamConfig;
 
--(void)updatePreferredDisplayMode:(BOOL)streamActive;
 
 // Accio PC diagnostic: figures of the session on display (nil when none)
 + (NSDictionary *)bureauCurrentLiveFigures;
