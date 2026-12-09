@@ -1,3 +1,4 @@
+#include "../../AccioPC/Compatibility/InstallationIdentity.h"
 #import <Foundation/Foundation.h>
 #include <assert.h>
 

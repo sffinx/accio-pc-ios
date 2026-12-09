@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 //
 //  Utils.m
 //  Accio PC
@@ -160,7 +161,7 @@ NSString *const deviceName = @"roth";
 #include <unistd.h>
 #include <errno.h>
 
-static NSString *const BUREAU_DIAG_KEY = @"MoonlightBureauDiagnostic";
+static NSString *const BUREAU_DIAG_KEY = AccioKeyDiagnostic;
 static const NSUInteger BUREAU_DIAG_MAX_EVENTS = 600;
 static BOOL bureauDiagOn;
 static NSTimeInterval bureauDiagStart;
@@ -200,7 +201,7 @@ static dispatch_queue_t BureauDiagQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        queue = dispatch_queue_create("moonlight.bureau.diag", DISPATCH_QUEUE_SERIAL);
+        queue = dispatch_queue_create("accio.pc.diag", DISPATCH_QUEUE_SERIAL);
         bureauDiagEvents = [NSMutableArray array];
         bureauDiagAnomalies = [NSMutableDictionary dictionary];
         bureauDiagStats = [NSMutableDictionary dictionary];
@@ -259,7 +260,7 @@ void BureauDiagAnomaly(NSString *code, NSString *detail) {
         bureauDiagAnomalies[code] = @{@"n": @([old[@"n"] integerValue] + 1), @"d": detail ?: @"", @"t": @(t)};
     });
     dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDiagAnomaly" object:nil userInfo:@{@"c": code}];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyDiagAnomaly object:nil userInfo:@{@"c": code}];
     });
 }
 

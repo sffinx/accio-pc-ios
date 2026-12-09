@@ -6,8 +6,8 @@
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
 //
 
-#ifndef Limelight_mkcert_h
-#define Limelight_mkcert_h
+#ifndef AccioPC_mkcert_h
+#define AccioPC_mkcert_h
 
 #include <openssl/x509v3.h>
 #include <openssl/pkcs12.h>

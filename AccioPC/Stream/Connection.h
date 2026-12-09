@@ -9,7 +9,6 @@
 #import "VideoDecoderRenderer.h"
 #import "StreamConfiguration.h"
 
-#define CONN_TEST_SERVER "ios.conntest.moonlight-stream.org"
 
 typedef struct {
     CFTimeInterval startTime;

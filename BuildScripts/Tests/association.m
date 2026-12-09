@@ -1,3 +1,4 @@
+#include "../../AccioPC/Compatibility/InstallationIdentity.h"
 #import <Foundation/Foundation.h>
 #import "../../AccioPC/Network/BureauNativeDiscovery.h"
 #define CHECK(v) do { if (!(v)) { fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #v); exit(1); } } while (0)
@@ -9,6 +10,14 @@
 
 int main(void) {
     @autoreleasepool {
+        CHECK(([BureauManualCodeCandidate(@" 192.0.2.10 ") isEqual:@[@"192.0.2.10", @48989]]));
+        CHECK(([BureauManualCodeCandidate(@"100.64.0.10:52989") isEqual:@[@"100.64.0.10", @52989]]));
+        CHECK(([BureauManualCodeCandidate(@"[2001:db8::1]:52989") isEqual:@[@"2001:db8::1", @52989]]));
+        CHECK(([BureauManualCodeCandidate(@"2001:db8::1") isEqual:@[@"2001:db8::1", @48989]]));
+        CHECK(BureauManualCodeCandidate(nil) == nil);
+        for (NSString *invalid in @[@"", @" ", @"0.0.0.0", @"127.0.0.1", @"255.255.255.255", @"::", @"::1", @"ff02::1",
+             @"192.0.2.10:", @"192.0.2.10:3", @"192.0.2.10:65527", @"192.0.2.10:+12", @"192.0.2.10:12x", @"[2001:db8::1]x", @"[2001:db8::1"])
+            CHECK(BureauManualCodeCandidate(invalid) == nil);
         NSData *proto = [@"punktfunk/2" dataUsingEncoding:NSUTF8StringEncoding];
         struct sockaddr_in address = {.sin_family=AF_INET};
         CHECK(inet_pton(AF_INET, "192.0.2.10", &address.sin_addr) == 1);

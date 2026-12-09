@@ -2,6 +2,42 @@
 #include <arpa/inet.h>
 #include <string.h>
 
+// Une adresse saisie n’accorde aucune confiance : elle cible uniquement l’échange SPAKE2.
+// Le port optionnel est la base Accio, comme dans le QR ; le canal utilise base - 3.
+NS_INLINE NSArray *BureauManualCodeCandidate(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || text.length == 0) return nil;
+    NSString *host = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *number = nil;
+    if ([host hasPrefix:@"["]) {
+        NSRange end = [host rangeOfString:@"]"];
+        if (end.location == NSNotFound) return nil;
+        NSString *suffix = [host substringFromIndex:end.location + 1];
+        if (suffix.length && ![suffix hasPrefix:@":"]) return nil;
+        if (suffix.length) number = [suffix substringFromIndex:1];
+        host = [host substringWithRange:NSMakeRange(1, end.location - 1)];
+    } else {
+        NSArray *parts = [host componentsSeparatedByString:@":"];
+        if (parts.count == 2) { host = parts[0]; number = parts[1]; }
+    }
+    struct in_addr address;
+    struct in6_addr v6;
+    if (inet_pton(AF_INET, host.UTF8String, &address) == 1) {
+        uint32_t ip = ntohl(address.s_addr);
+        if (ip == 0 || (ip >> 24) == 127 || (ip >> 28) >= 14) return nil;
+    } else if (inet_pton(AF_INET6, host.UTF8String, &v6) != 1 ||
+               IN6_IS_ADDR_UNSPECIFIED(&v6) || IN6_IS_ADDR_LOOPBACK(&v6) || IN6_IS_ADDR_MULTICAST(&v6)) {
+        return nil;
+    }
+    NSInteger port = 48989;
+    if (number != nil) {
+        if (number.length == 0 || number.length > 5 ||
+            [number rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location != NSNotFound) return nil;
+        port = number.integerValue;
+    }
+    if (port <= 3 || port > 65526) return nil;
+    return @[host, @(port)];
+}
+
 // Une annonce ne donne que des adresses candidates. Ni son nom ni son empreinte ne sont
 // une preuve d'identité : le code SPAKE2, puis le certificat épinglé, restent obligatoires.
 NS_INLINE NSArray<NSArray *> *BureauNativeCodeCandidates(NSArray<NSData *> *addresses,

@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 //
 //  SettingsViewController.m
 //  Accio PC
@@ -128,7 +129,7 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
         [self.scrollView addSubview:_bureauQuitLabel];
         _bureauQuitSwitch = [[UISwitch alloc] init];
         _bureauQuitSwitch.tag = 4242;
-        _bureauQuitSwitch.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauQuitOnKill"];
+        _bureauQuitSwitch.on = [[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyQuitOnKill];
         [_bureauQuitSwitch addTarget:self action:@selector(bureauQuitSwitchChanged) forControlEvents:UIControlEventValueChanged];
         [self.scrollView addSubview:_bureauQuitSwitch];
     }
@@ -187,7 +188,7 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
 }
 
 - (void) bureauQuitSwitchChanged {
-    [[NSUserDefaults standardUserDefaults] setBool:_bureauQuitSwitch.on forKey:@"MoonlightBureauQuitOnKill"];
+    [[NSUserDefaults standardUserDefaults] setBool:_bureauQuitSwitch.on forKey:AccioKeyQuitOnKill];
 }
 
 // Accio PC: saves the default profile, then shows it in the selectors (which are

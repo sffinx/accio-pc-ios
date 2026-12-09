@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 #import "../Stream/StreamInput.h"
 //
 //  VideoDecoderRenderer.m
@@ -123,7 +124,7 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     }
     [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauRequestVideoReset)
-                                                 name:@"MoonlightBureauVideoReset" object:nil];
+                                                 name:AccioKeyVideoReset object:nil];
 }
 
 - (void)bureauApplyNativeVideoGeometry {
@@ -265,7 +266,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
 - (void)stop
 {
     [_displayLink invalidate];
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauVideoReset" object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AccioKeyVideoReset object:nil];
 }
 
 #define NALU_START_PREFIX_SIZE 3
@@ -649,7 +650,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
         bureauFlushNeeded = displayLayer.requiresFlushToResumeDecoding;
     }
     if (bureauResetPending || bureauFlushNeeded) {
-        Log(LOG_I, @"Moonlight Bureau: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
+        Log(LOG_I, @"Accio PC: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
         BureauDiagEvent(@"vreset", @{@"bg": @(bureauResetPending), @"flush": @(bureauFlushNeeded)});
         if (bureauFlushNeeded && !bureauResetPending) {
             BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause hors arrière-plan (couche vidéo recréée).");

@@ -6,8 +6,8 @@
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
 //
 
-#ifndef Limelight_Logger_h
-#define Limelight_Logger_h
+#ifndef AccioPC_Logger_h
+#define AccioPC_Logger_h
 
 #import <stdarg.h>
 

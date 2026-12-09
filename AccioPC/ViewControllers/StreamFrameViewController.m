@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 #import "../Stream/StreamInput.h"
 //
 //  StreamFrameViewController.m
@@ -33,9 +34,9 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 
-static NSString *const BUREAU_MUTED_KEY = @"MoonlightBureauMuted";
-static NSString *const BUREAU_DATA_KEY = @"MoonlightBureauDataUsage2";
-static NSString *const BUREAU_SHOW_DATA_KEY = @"MoonlightBureauShowData";
+static NSString *const BUREAU_MUTED_KEY = AccioKeyMuted;
+static NSString *const BUREAU_DATA_KEY = AccioKeyDataUsage2;
+static NSString *const BUREAU_SHOW_DATA_KEY = AccioKeyShowData;
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -1634,7 +1635,7 @@ static dispatch_queue_t BureauInputQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        queue = dispatch_queue_create("moonlight.bureau.input", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+        queue = dispatch_queue_create("accio.pc.input", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     });
     return queue;
 }
@@ -2059,7 +2060,7 @@ static id BureauSheetBlock(id block) {
             [_scrollView setMaximumZoomScale:5.0f];
             [[NSNotificationCenter defaultCenter] addObserver:self
                                                      selector:@selector(trackpadCursorMoved:)
-                                                         name:@"MoonlightBureauCursorMoved"
+                                                         name:AccioKeyCursorMoved
                                                        object:nil];
         }
         [_scrollView setShowsHorizontalScrollIndicator:NO];
@@ -2444,7 +2445,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void)bureauBackgroundExpired {
-    Log(LOG_I, @"Moonlight Bureau: 30 minutes in the background, closing the session");
+    Log(LOG_I, @"Accio PC: 30 minutes in the background, closing the session");
     _inactivityTimer = nil;
     [MainFrameViewController bureauRequestResume]; // coming back later still reconnects
     [self returnToMainFrame];
@@ -2457,7 +2458,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         _bureauForegroundAt = [NSDate date];
         [MainFrameViewController bureauCancelResume];
         // Fresh display layer and full picture right away (VideoDecoderRenderer)
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauVideoReset" object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyVideoReset object:nil];
         AccioRequestIdrFrame();
         // Someone may have moved the mouse on the PC meanwhile
         [self bureauSyncCursorSoon];
@@ -2478,7 +2479,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     // After 30 minutes in the background the session is closed to save data and battery;
     // coming back then reconnects automatically. If iOS stops the app anyway (call,
     // another app taking the audio), the reconnection also happens on return.
-    Log(LOG_I, @"Moonlight Bureau: staying connected in the background");
+    Log(LOG_I, @"Accio PC: staying connected in the background");
     _bureauInBackground = YES;
     [MainFrameViewController bureauRequestResume];
     [_inactivityTimer invalidate];
@@ -2566,7 +2567,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
         BOOL justBack = self->_bureauForegroundAt != nil && -[self->_bureauForegroundAt timeIntervalSinceNow] < 20;
         if (errorCode != ML_ERROR_GRACEFUL_TERMINATION && (self->_bureauInBackground || justBack)) {
-            Log(LOG_I, @"Moonlight Bureau: connection lost while away, reconnecting");
+            Log(LOG_I, @"Accio PC: connection lost while away, reconnecting");
             [MainFrameViewController bureauRequestResume];
             [self returnToMainFrame];
             return;
@@ -2769,7 +2770,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     Log(LOG_W, @"Connection status update: %d", status);
     BureauDiagEvent(@"conn", @{@"s": @(status)});
     if (status == CONN_STATUS_POOR) {
-        BureauDiagAnomaly(@"conn_poor", @"Moonlight signale une connexion de mauvaise qualité.");
+        BureauDiagAnomaly(@"conn_poor", @"La connexion est de mauvaise qualité.");
     }
 
     // The stats overlay takes precedence over these warnings
@@ -3064,7 +3065,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 // Accio PC: the stream follows the phone (portrait or landscape, like Chrome Remote
 // Desktop), or stays locked in the orientation chosen with the toolbar's lock button.
-static NSString *const BUREAU_ORIENTATION_LOCK_KEY = @"MoonlightBureauOrientationLock";
+static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
 
 - (UIInterfaceOrientationMask)bureauOrientationLock {
     return (UIInterfaceOrientationMask)[[NSUserDefaults standardUserDefaults] integerForKey:BUREAU_ORIENTATION_LOCK_KEY];
@@ -3234,7 +3235,7 @@ static const short BUREAU_VK_BACK = 0x08, BUREAU_VK_TAB = 0x09, BUREAU_VK_RETURN
                    BUREAU_VK_RIGHT = 0x27, BUREAU_VK_DOWN = 0x28, BUREAU_VK_DELETE = 0x2E,
                    BUREAU_VK_LWIN = 0x5B, BUREAU_VK_LSHIFT = 0xA0, BUREAU_VK_LCONTROL = 0xA2,
                    BUREAU_VK_LMENU = 0xA4, BUREAU_VK_V = 0x56, BUREAU_VK_C = 0x43;
-static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded";
+static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
 
 - (UIButton *)bureauButtonWithSymbol:(NSString *)symbol title:(NSString *)title action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -3474,15 +3475,15 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
 
     [self setupBureauKeyInput];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauToggleKeyboard)
-                                                 name:@"MoonlightBureauToggleKeyboard" object:nil];
+                                                 name:AccioKeyToggleKeyboard object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauDragStarted)
-                                                 name:@"MoonlightBureauDragStarted" object:nil];
+                                                 name:AccioKeyDragStarted object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauDragEnded)
-                                                 name:@"MoonlightBureauDragEnded" object:nil];
+                                                 name:AccioKeyDragEnded object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauNetworkCostChanged)
-                                                 name:@"MoonlightBureauNetworkCostChanged" object:nil];
+                                                 name:AccioKeyNetworkCostChanged object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauStopForQuit)
-                                                 name:@"MoonlightBureauStopStreamForQuit" object:nil];
+                                                 name:AccioKeyStopStreamForQuit object:nil];
 
     // Phone-side mute, remembered between sessions
     BureauSetAudioMuted([[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_MUTED_KEY]);
@@ -3501,7 +3502,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
     wheel.delaysTouchesEnded = NO;
     wheel.delegate = (id<UIGestureRecognizerDelegate>)self;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauTouchBegan:)
-                                                 name:@"MoonlightBureauTouchBegan" object:nil];
+                                                 name:AccioKeyTouchBegan object:nil];
     // Keyboard position from iOS's own notifications (Apple: UIKeyboardWillChangeFrame /
     // UIKeyboardWillHide). keyboardLayoutGuide kept a height without any keyboard (home bar,
     // notch), so the desktop moved up with an empty strip and followed the mouse.
@@ -3566,7 +3567,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = @"MoonlightBureauKeyRowFolded"
 - (void)bureauReadInterfaces:(unsigned long long *)cellular wifi:(unsigned long long *)wifi {
     struct ifaddrs *list = NULL;
     if (getifaddrs(&list) != 0) {
-        Log(LOG_W, @"Moonlight Bureau: getifaddrs failed (%d)", errno);
+        Log(LOG_W, @"Accio PC: getifaddrs failed (%d)", errno);
         return;
     }
     if (_bureauIfLast == nil) {
@@ -3910,7 +3911,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 #pragma mark Menu
 
 - (void)bureauPlaceFab {
-    BOOL left = [[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauFabLeft"];
+    BOOL left = [[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyFabLeft];
     _bureauFabLeft.active = left;
     _bureauFabRight.active = !left;
 }
@@ -4120,10 +4121,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
           ]},
         @{@"h": @"Commandes",
           @"r": @[
-              @{@"t": @"Bouton à gauche", @"k": @"switch", @"v": @([defaults boolForKey:@"MoonlightBureauFabLeft"]),
+              @{@"t": @"Bouton à gauche", @"k": @"switch", @"v": @([defaults boolForKey:AccioKeyFabLeft]),
                 @"set": BureauSheetBlock(^(NSNumber *v) {
                     StreamFrameViewController *strongSelf = weakSelf;
-                    [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:@"MoonlightBureauFabLeft"];
+                    [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:AccioKeyFabLeft];
                     [strongSelf bureauPlaceFab];
                     BureauSpring(BureauMotionStandard, ^{
                         [strongSelf.view layoutIfNeeded];
@@ -4413,7 +4414,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        Log(LOG_I, @"Moonlight Bureau: disconnect, closing the PC session");
+        Log(LOG_I, @"Accio PC: disconnect, closing the PC session");
         BureauDiagEvent(@"disconnect", nil);
         [MainFrameViewController bureauNoteLastHostAlive];
         [MainFrameViewController bureauCancelResume];
@@ -4531,7 +4532,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             });
             return;
         }
-        Log(LOG_W, @"Moonlight Bureau: PC clipboard helper unreachable (%lu ways)", (unsigned long)targets.count);
+        Log(LOG_W, @"Accio PC: PC clipboard helper unreachable (%lu ways)", (unsigned long)targets.count);
         BureauDiagAnomaly(@"clip_helper", @"Service copier-coller du PC injoignable au moment de coller.");
         dispatch_async(dispatch_get_main_queue(), ^{
             pending = NO;

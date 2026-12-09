@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 //
 //  CryptoManager.m
 //  Accio PC
@@ -247,7 +248,7 @@ static NSData* p12 = nil;
         NSMutableDictionary *identity = [NSMutableDictionary dictionary];
         NSDictionary *item = @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                (__bridge id)kSecAttrService: NSBundle.mainBundle.bundleIdentifier,
-                               (__bridge id)kSecAttrAccount: @"SunshineClientIdentity"};
+                               (__bridge id)kSecAttrAccount: AccioKeychainAccount};
         NSMutableDictionary *query = [item mutableCopy];
         query[(__bridge id)kSecReturnData] = @YES;
         CFTypeRef stored = NULL;

@@ -1,3 +1,4 @@
+#include "../../AccioPC/Compatibility/InstallationIdentity.h"
 #import <Foundation/Foundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <AVFoundation/AVFoundation.h>

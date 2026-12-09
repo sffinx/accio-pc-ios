@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 #import "../Stream/StreamInput.h"
 //
 //  RelativeTouchHandler.m
@@ -167,7 +168,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
                              (short)(videoSize.width * scale),
                              (short)(videoSize.height * scale));
 
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauCursorMoved"
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyCursorMoved
                                                         object:nil
                                                       userInfo:@{@"point": [NSValue valueWithCGPoint:cursorLocation]}];
 }
@@ -223,7 +224,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     if (!touchMoved && !isDragging){
         isDragging = true;
         AccioSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragStarted" object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyDragStarted object:nil];
     }
 }
 
@@ -240,7 +241,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     // Like iOS lists: a tap on something still moving stops it, without clicking
     if ([[event allTouches] count] == [touches count]) {
         NSMutableDictionary *info = [NSMutableDictionary dictionary];
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauTouchBegan" object:nil userInfo:info];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyTouchBegan object:nil userInfo:info];
         touchStoppedFling = flingLink != nil || [info[@"stopped"] boolValue];
     }
     [self stopFling];
@@ -331,7 +332,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
             if (isDragging) {
                 isDragging = false;
                 AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-                [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragEnded" object:nil];
+                [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyDragEnded object:nil];
             }
         }
         return;
@@ -369,7 +370,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     if (isDragging) {
         isDragging = false;
         AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragEnded" object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyDragEnded object:nil];
     } else if (!touchMoved) {
         if (peakTouchCount == 2) {
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
@@ -425,7 +426,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     if (isDragging) {
         isDragging = false;
         AccioSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauDragEnded" object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyDragEnded object:nil];
     }
     peakTouchCount = 0;
 }

@@ -1,3 +1,4 @@
+#include "Compatibility/InstallationIdentity.h"
 //
 //  AppDelegate.m
 //  Accio PC
@@ -20,16 +21,15 @@
 
 static NSOperationQueue* mainQueue;
 
-static NSString* DB_NAME = @"Limelight_iOS.sqlite";
+static NSString* DB_NAME = AccioDatabaseFilename;
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     BureauDiagInstall();
     // Accio PC: one accent colour (OKLCH hue 158, light/dark) for the whole interface
     self.window.tintColor = BureauAccent();
     [UISwitch appearance].onTintColor = BureauAccent();
-    // Accio PC: Tailscale inside the app. The node "iphone-moonlight-bureau" relays the
-    // ports of the PC's phone instance (Sunshine Tel, 48984-49010) from 127.0.0.1 to the PC
-    // "pc-maison". Its login is kept in Application Support/tailscale.
+    // Réseau privé intégré : une route native par PC associé.
+    // L’identité existante reste dans Application Support/tailscale.
     NSURL *support = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *tsDir = [support URLByAppendingPathComponent:@"tailscale" isDirectory:YES];
     NSError *stateError = nil;
@@ -37,7 +37,7 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
         ![tsDir setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&stateError]) {
         Log(LOG_E, @"Protection de l’état Tailscale impossible (%ld).", (long)stateError.code);
     } else {
-        MBTailscaleStart((char *)tsDir.fileSystemRepresentation, (char *)"iphone-moonlight-bureau", (char *)"pc-maison", 48984, 49010);
+        MBTailscaleStart((char *)tsDir.fileSystemRepresentation, (char *)"accio-pc-ios", (char *)"", 0, 0);
     }
     [MainFrameViewController bureauStartNetworkWatch];
     UIApplicationShortcutItem* shortcut = [launchOptions valueForKey:UIApplicationLaunchOptionsShortcutItemKey];
@@ -96,8 +96,8 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     // Accio PC: app swiped away from the app switcher. iOS sends this to an app that is
     // running in the background (ours keeps running with background audio), not to a suspended
     // one. Option "Fermer la session sur le PC": ask the PC to close it (a few seconds at most).
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauQuitOnKill"]) {
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauWillTerminate" object:nil];
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyQuitOnKill]) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyWillTerminate object:nil];
     }
     // Saves changes in the application's managed object context before the application terminates.
     [self saveContext];

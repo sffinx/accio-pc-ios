@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 //
 //  DiscoveryWorker.m
 //  Accio PC
@@ -171,7 +172,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     // the iPhone is on that network. Reached through Tailscale, the PC gives its Tailscale address
     // as its local one, so without them a paused or cut Tailscale left it "Hors ligne" at home.
     NSMutableArray *home = [NSMutableArray array];
-    NSArray *known = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][host.uuid] : nil;
+    NSArray *known = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyLanIPs][host.uuid] : nil;
     if ([known isKindOfClass:[NSArray class]]) {
         unsigned short port = native ? nativeBase : 0;
         for (NSString *a in @[host.address ?: @"", host.localAddress ?: @""]) {

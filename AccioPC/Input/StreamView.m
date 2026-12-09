@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 #import "../Stream/StreamInput.h"
 //
 //  StreamView.m
@@ -379,7 +380,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         if ([[event allTouches] count] == 3) {
             // Accio PC: in trackpad mode, three fingers open or close the direct keyboard
             if ([touchHandler isKindOfClass:[RelativeTouchHandler class]]) {
-                [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauToggleKeyboard" object:nil];
+                [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyToggleKeyboard object:nil];
             } else
             if (isInputingText) {
                 Log(LOG_D, @"Closing the keyboard");

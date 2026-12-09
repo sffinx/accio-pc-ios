@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 //  MainFrameViewController.m
 //  Accio PC
 //
@@ -20,6 +21,7 @@
 #import "WakeOnLanManager.h"
 #import "AppListResponse.h"
 #import "DiscoveryWorker.h"
+#import "BureauNativeDiscovery.h"
 #import "StreamFrameViewController.h"
 #import "LoadingFrameViewController.h"
 #import "ComputerScrollView.h"
@@ -79,9 +81,9 @@ static void BureauNoteUsed(NSString *key) {
         return;
     }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSMutableDictionary *used = [[defaults dictionaryForKey:@"MoonlightBureauUsedAt"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *used = [[defaults dictionaryForKey:AccioKeyUsedAt] mutableCopy] ?: [NSMutableDictionary dictionary];
     used[key] = @([NSDate date].timeIntervalSince1970);
-    [defaults setObject:used forKey:@"MoonlightBureauUsedAt"];
+    [defaults setObject:used forKey:AccioKeyUsedAt];
 }
 
 static BOOL BureauRecentlyAlive(NSString *key) {
@@ -130,7 +132,7 @@ static void BureauAfterLanding(void (^then)(void)) {
 static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauSessionDataMode, BureauPathWifi, BureauPathCell;
 // 0 = automatic (on with mobile data), 1 = on by choice (any network, e.g. weak Wi-Fi),
 // -1 = off by choice (forgotten back on an ordinary Wi-Fi)
-static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice";
+static NSString *const BUREAU_DATA_CHOICE_KEY = AccioKeyDataModeChoice;
 
 #include "StreamTypes.h"
 
@@ -193,7 +195,7 @@ static id BureauCopy(id block) {
 
 // Appearance of the app (0.11.2-alpha): like the iPhone (until then the only way: an iPhone in dark
 // mode never showed the light one), light or dark. The session screen keeps its own dark look.
-static NSString *const BUREAU_APPEARANCE_KEY = @"MoonlightBureauAppearance";
+static NSString *const BUREAU_APPEARANCE_KEY = AccioKeyAppearance;
 
 static void BureauApplyAppearance(void) {
     NSInteger choice = [[NSUserDefaults standardUserDefaults] integerForKey:BUREAU_APPEARANCE_KEY];
@@ -865,7 +867,7 @@ typedef NS_ENUM(NSInteger, BureauRemoteState) {
 };
 
 // Signed in to Tailscale once on this iPhone: a login asked again then is a "Reconnexion"
-static NSString *const BUREAU_TS_SIGNED_KEY = @"MoonlightBureauTailscaleSignedIn";
+static NSString *const BUREAU_TS_SIGNED_KEY = AccioKeyTailscaleSignedIn;
 
 // End of a Tailscale login (Unix seconds) as a day: "26 mai 2027", or "26 mai" in a sentence
 static NSString *BureauExpiryDate(long long expiry) {
@@ -965,9 +967,9 @@ typedef NS_ENUM(NSInteger, BureauScreenMode) {
     BureauScreenModeAsIs,     // "Tel quel": the PC's screen as it is, whole or filling the iPhone
 };
 static const NSInteger BureauScreenModeCount = 4;
-static NSString *const BUREAU_SCREEN_CHOICE_KEY = @"MoonlightBureauScreenChoice"; // PC key → identifier
-static NSString *const BUREAU_SCREEN_FILL_KEY = @"MoonlightBureauScreenFill";     // PC key → "Plein écran"
-static NSString *const BUREAU_SCREEN_MODES_KEY = @"MoonlightBureauScreenModes";   // PC key → what it can do
+static NSString *const BUREAU_SCREEN_CHOICE_KEY = AccioKeyScreenChoice; // PC key → identifier
+static NSString *const BUREAU_SCREEN_FILL_KEY = AccioKeyScreenFill;     // PC key → "Plein écran"
+static NSString *const BUREAU_SCREEN_MODES_KEY = AccioKeyScreenModes;   // PC key → what it can do
 #if DEBUG
 // Sample PCs of a simulator screenshot run (bureauCaptureIfAsked): Debug builds only
 static NSArray<TemporaryHost *> *BureauCaptureHosts;
@@ -1903,7 +1905,7 @@ static const CGFloat BureauGridGap = 12;
     _s = [[[DataManager alloc] init] getSettings];
     [self bureauBuild];
     __weak typeof(self) weakSelf = self;
-    _remoteObserver = [[NSNotificationCenter defaultCenter] addObserverForName:@"MoonlightBureauRemoteChanged" object:nil
+    _remoteObserver = [[NSNotificationCenter defaultCenter] addObserverForName:AccioKeyRemoteChanged object:nil
                                                                           queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
         [weakSelf bureauBuild];
         [weakSelf.tableView reloadData];
@@ -1942,7 +1944,7 @@ static const CGFloat BureauGridGap = 12;
 // Closed (OK or swiped down): a change of "Accès partout" made here shows on the list now
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauSettingsClosed" object:nil];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeySettingsClosed object:nil];
 }
 
 - (void)bureauSave {
@@ -2049,8 +2051,8 @@ static const CGFloat BureauGridGap = 12;
         @{@"h": @"Session",
           @"r": @[
               @{@"t": @"Fermer la session en quittant", @"k": @"switch",
-                @"v": @([[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauQuitOnKill"]),
-                @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:@"MoonlightBureauQuitOnKill"]; })},
+                @"v": @([[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyQuitOnKill]),
+                @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:AccioKeyQuitOnKill]; })},
           ]},
         @{@"h": @"Accès partout",
           @"f": @"Par Tailscale.",
@@ -3110,7 +3112,7 @@ static NSString *BureauHostKey(TemporaryHost *host) {
 
 // Name given on this iPhone ("Renommer…"), else the PC's own name
 static NSString *BureauDisplayName(TemporaryHost *host) {
-    NSDictionary *names = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauNames"];
+    NSDictionary *names = [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyNames];
     id custom = host.uuid.length > 0 ? names[host.uuid] : nil;
     if ([custom isKindOfClass:[NSString class]] && [custom length] > 0) {
         return custom;
@@ -3123,14 +3125,14 @@ static void BureauSetDisplayName(TemporaryHost *host, NSString *name) {
         return;
     }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSMutableDictionary *names = [[defaults dictionaryForKey:@"MoonlightBureauNames"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *names = [[defaults dictionaryForKey:AccioKeyNames] mutableCopy] ?: [NSMutableDictionary dictionary];
     NSString *clean = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (clean.length == 0 || [clean isEqualToString:host.name]) {
         [names removeObjectForKey:host.uuid];
     } else {
         names[host.uuid] = clean;
     }
-    [defaults setObject:names forKey:@"MoonlightBureauNames"];
+    [defaults setObject:names forKey:AccioKeyNames];
 }
 
 // What a PC card shows; compared as a signature so only what changed is redrawn
@@ -3469,7 +3471,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     ]];
 
     __weak typeof(self) weakSelf = self;
-    _observer = [[NSNotificationCenter defaultCenter] addObserverForName:@"MoonlightBureauRemoteChanged" object:nil
+    _observer = [[NSNotificationCenter defaultCenter] addObserverForName:AccioKeyRemoteChanged object:nil
                                                                    queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
         [weakSelf bureauRefresh:YES];
     }];
@@ -3502,7 +3504,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     if (self.bureauAlone && self.presentedViewController == nil) {
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauSettingsClosed" object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeySettingsClosed object:nil];
     }
 }
 
@@ -3883,7 +3885,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
             [sections addObject:@{@"h": @"Sur le PC", @"r": @[
                 @{@"k": @"step", @"n": @1, @"t": @"Installe Tailscale", @"s": @"tailscale.com/download", @"link": @YES},
                 @{@"k": @"step", @"n": @2, @"t": @"Connecte-le au même compte", @"s": account.length > 0 ? account : @"Celui de cet iPhone."},
-                @{@"k": @"step", @"n": @3, @"t": @"Laisse-le allumé", @"s": @"Avec Sunshine ouvert."},
+                @{@"k": @"step", @"n": @3, @"t": @"Laisse-le allumé", @"s": @"Avec Accio PC ouvert."},
             ]}];
             if (accountRows.count > 0) {
                 [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
@@ -4782,7 +4784,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
 
 @implementation BureauEmptyCell
 
-static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sunshine apparaissent ici.";
+static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Accio PC apparaissent ici.";
 
 // Height the message needs at this width (hearth, title, text, and its 20 pt lift above the middle)
 + (CGFloat)bureauNeededHeightForWidth:(CGFloat)width {
@@ -4831,7 +4833,7 @@ static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Sun
             [detail.widthAnchor constraintLessThanOrEqualToConstant:320],
         ]];
         self.isAccessibilityElement = YES;
-        self.accessibilityLabel = @"Aucun PC. Les PC du même réseau qui ont Sunshine apparaissent ici.";
+        self.accessibilityLabel = @"Aucun PC. Les PC du même réseau qui ont Accio PC apparaissent ici.";
         self.accessibilityTraits = UIAccessibilityTraitStaticText;
     }
     return self;
@@ -5736,6 +5738,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     BureauGradientView *_bureauGround;         // the dark of the hearth, lighter in the middle
     CFTimeInterval _bureauTouchedAt;           // last touch on the list: the lead never changes under it
     BureauAssociation *_bureauAssociation;     // association under way (QR code or manual code)
+    NSArray *_bureauManualCandidate;           // adresse explicite, jamais une preuve d’identité
     NSUInteger _bureauAssociationGeneration;   // a cancelled association drops its late answers
     CAGradientLayer* _bureauBackground;
     CGFloat _bureauHostsWidth;
@@ -5752,7 +5755,7 @@ static NSMutableSet* hostList;
         }
         NSString *pairTitle = self->_selectedHost != nil ? [NSString stringWithFormat:@"Appairer %@", BureauDisplayName(self->_selectedHost)] : @"Appairer";
         // The code in big and the waiting flame; the card leaves by itself when the PC answers
-        BureauMessageCard *card = [BureauMessageCard cardWithTitle:pairTitle message:@"Sur le PC, saisis ce code dans Sunshine."];
+        BureauMessageCard *card = [BureauMessageCard cardWithTitle:pairTitle message:@"Sur le PC, saisis ce code dans Accio PC."];
         card.hearth = BureauFlameUnpaired;
         card.code = PIN;
         card.waiting = @"En attente du PC…";
@@ -5914,7 +5917,7 @@ static NSMutableSet* hostList;
                 }
                 
                 BureauMessageCard* applistAlert = [BureauMessageCard cardWithTitle:@"Applis du PC indisponibles"
-                                                             message:@"Le PC n'a pas envoyé ses applis. Si ça recommence, redémarre Sunshine sur le PC."];
+                                                             message:@"Le PC n'a pas envoyé ses applis. Si ça recommence, redémarre Accio PC sur le PC."];
                 [applistAlert addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
                     [self bureauOpenHost:host view:nil];
                 }];
@@ -6148,6 +6151,7 @@ static NSMutableSet* hostList;
 // "Ajouter un PC": the camera reads the QR code of the PC; « Saisir le code » and « Saisir une
 // adresse » (a PC without Accio PC) under it
 - (void)bureauShowScanner {
+    _bureauManualCandidate = nil;
     BureauScannerViewController *scanner = [[BureauScannerViewController alloc] init];
     __weak typeof(self) weakSelf = self;
     scanner.onAssociation = ^(BureauAssociation *association) {
@@ -6284,6 +6288,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     NSMutableArray<NSArray *> *first = [NSMutableArray array];
     NSMutableArray<NSArray *> *then = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    if (_bureauManualCandidate != nil) {
+        [first addObject:_bureauManualCandidate];
+        [seen addObject:[NSString stringWithFormat:@"%@:%@", _bureauManualCandidate[0], _bureauManualCandidate[1]]];
+    }
     for (NSArray *candidate in [_discMan bureauNativeCodeCandidates]) {
         NSString *ip = candidate[0];
         if (![DiscoveryWorker bureauIsOnPhoneNetwork:ip]) continue;
@@ -6504,13 +6512,35 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
 
 // "Ajouter un PC". After "PC introuvable", "Modifier l'adresse" comes back here with the address typed.
 - (void)bureauAddHostWithAddress:(NSString *)prefill {
-    [self bureauShowScanner];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Ajouter un PC"
+        message:@"Adresse IP du PC" preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *weakAlert = alert;
+    UIAlertAction *add = [UIAlertAction actionWithTitle:@"Ajouter" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        self->_bureauManualCandidate = BureauManualCodeCandidate(weakAlert.textFields.firstObject.text);
+        if (self->_bureauManualCandidate != nil) [self bureauAskManualCode:nil];
+    }];
+    add.enabled = BureauManualCodeCandidate(prefill) != nil;
+    [alert addAction:add];
+    alert.preferredAction = add;
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = prefill;
+        field.placeholder = @"100.x.x.x";
+        field.keyboardType = UIKeyboardTypeURL;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        __weak UITextField *weakField = field;
+        [field addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
+            add.enabled = BureauManualCodeCandidate(weakField.text) != nil;
+        }] forControlEvents:UIControlEventEditingChanged];
+    }];
+    [[self activeViewController] presentViewController:alert animated:YES completion:nil];
 }
 
 - (void) prepareToStreamApp:(TemporaryApp *)app {
     _bureauSessionHeroKey = BureauHostKey(app.host);
     if (app.host.uuid != nil) {
-        [[NSUserDefaults standardUserDefaults] setObject:app.host.uuid forKey:@"MoonlightBureauLastHost"];
+        [[NSUserDefaults standardUserDefaults] setObject:app.host.uuid forKey:AccioKeyLastHost];
         BureauNoteUsed(app.host.uuid);
     }
     _streamConfig = [[StreamConfiguration alloc] init];
@@ -6555,10 +6585,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     if (BureauSessionDataMode) {
         _streamConfig.frameRate = MIN(_streamConfig.frameRate, 60);
         _streamConfig.bitRate = MIN(_streamConfig.bitRate, [MainFrameViewController bureauDataModeBitrate]);
-        Log(LOG_I, @"Moonlight Bureau: data mode, %d FPS, %d kb/s", _streamConfig.frameRate, _streamConfig.bitRate);
+        Log(LOG_I, @"Accio PC: data mode, %d FPS, %d kb/s", _streamConfig.frameRate, _streamConfig.bitRate);
     }
     [[NSUserDefaults standardUserDefaults] setObject:[NSString stringWithFormat:@"%@x%@@%@", streamSettings.width, streamSettings.height, streamSettings.framerate]
-                                              forKey:@"MoonlightBureauSessionSize"];
+                                              forKey:AccioKeySessionSize];
     BureauDiagEvent(@"prepare", @{@"app": app.name ?: @"", @"w": @(_streamConfig.width), @"h": @(_streamConfig.height),
                                   @"fps": @(_streamConfig.frameRate), @"kbps": @(_streamConfig.bitRate), @"data": @(BureauSessionDataMode)});
     _streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
@@ -6946,7 +6976,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         NSString* wanted = delegate.pcUuidToLoad;
         if ([wanted isEqualToString:@"*"]) {
             // "Bureau du PC": last PC streamed from, otherwise the first paired one
-            wanted = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+            wanted = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
         }
         @synchronized (hostList) {
             for (TemporaryHost* host in hostList) {
@@ -7006,7 +7036,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                                  @"pause": ts[@"paused"] ?: @NO});
         // The settings sheet, if open, shows it
         dispatch_async(dispatch_get_main_queue(), ^{
-            [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+            [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
         });
     }
     if ([ts[@"state"] isEqual:@"Running"] && ![_bureauTailscale[@"state"] isEqual:@"Running"]) {
@@ -7042,7 +7072,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         [session cancel];
         BureauHaptic(BureauHapticSuccess);
         BureauDiagEvent(@"ts_login_ok", nil);
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
     }
     [self bureauCheckRemoteGoal];
     [self bureauMaybeRemindRenewal];
@@ -7060,7 +7090,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         if (!_bureauTailscaleWasForwarding) {
             // Relay just came up (login done, app restarted): look for the PCs again right
             // away, otherwise the phone PC stayed "Hors ligne" until the app was reopened
-            Log(LOG_I, @"Moonlight Bureau: Tailscale relay up, refreshing PCs");
+            Log(LOG_I, @"Accio PC: Tailscale relay up, refreshing PCs");
             [_discMan stopDiscovery];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 if (!self->_background) {
@@ -7076,7 +7106,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _bureauTailscaleWasForwarding = forwarding;
     // First launch: ask once for the Tailscale login (then it is remembered)
     if ([state isEqualToString:@"NeedsLogin"] && authURL.length > 0 && !_bureauTailscaleLoginShown &&
-        ![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauRemoteAsked"] &&
+        ![[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyRemoteAsked] &&
         self.navigationController.topViewController == self && self.presentedViewController == nil &&
         self.view.window != nil) {
         _bureauTailscaleLoginShown = YES;
@@ -7125,8 +7155,8 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     NSString *target = [ts[@"target"] isKindOfClass:[NSString class]] ? ts[@"target"] : @"";
     NSArray *endpoints = [ts[@"lan"] isKindOfClass:[NSArray class]] ? ts[@"lan"] : @[];
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSMutableDictionary *lan = [[defaults dictionaryForKey:@"MoonlightBureauLanIPs"] mutableCopy] ?: [NSMutableDictionary dictionary];
-    NSMutableDictionary *tailnet = [[defaults dictionaryForKey:@"MoonlightBureauTailnetIP"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *lan = [[defaults dictionaryForKey:AccioKeyLanIPs] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *tailnet = [[defaults dictionaryForKey:AccioKeyTailnetIP] mutableCopy] ?: [NSMutableDictionary dictionary];
     BOOL changed = NO;
     NSArray *hosts;
     @synchronized (hostList) {
@@ -7171,8 +7201,8 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
         }
     }
     if (changed) {
-        [defaults setObject:lan forKey:@"MoonlightBureauLanIPs"];
-        [defaults setObject:tailnet forKey:@"MoonlightBureauTailnetIP"];
+        [defaults setObject:lan forKey:AccioKeyLanIPs];
+        [defaults setObject:tailnet forKey:AccioKeyTailnetIP];
     }
 }
 
@@ -7204,7 +7234,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
             if ([host.address isEqualToString:hostRelay]) {
                 continue;
             }
-            Log(LOG_I, @"Moonlight Bureau: %@ reachable through the in-app Tailscale relay", host.name);
+            Log(LOG_I, @"Accio PC: %@ reachable through the in-app Tailscale relay", host.name);
             host.address = hostRelay;
             [[[DataManager alloc] init] updateHost:host];
         }
@@ -7224,7 +7254,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     }
     _bureauLoginStarting = YES;
     BureauDiagEvent(@"ts_login", nil);
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
     // A few seconds while Tailscale prepares the link: the page says it; elsewhere, the waiting box
     UIView *busy = [self bureauRemotePageShown] ? nil : [MainFrameViewController bureauShowBusy:@"Ouverture de la connexion…"];
 
@@ -7238,7 +7268,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
                 NSURL *link = url.length > 0 ? [NSURL URLWithString:url] : nil;
                 if (link == nil) {
                     // Already connected, or no link: the page shows the state
-                    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+                    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
                     [self bureauShowTailscale];
                     return;
                 }
@@ -7264,7 +7294,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
                 BureauDiagEvent(@"ts_renew_cancel", nil);
                 [strongSelf bureauRenewEnded];
             }
-            [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+            [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
         });
     }];
     session.presentationContextProvider = self;
@@ -7273,14 +7303,14 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
     if (![session start]) {
         // Never seen: then Safari, the way of the builds before 0.8.0 (said in the journal)
         _bureauAuthSession = nil;
-        Log(LOG_W, @"Moonlight Bureau: in-app Tailscale sign-in did not start, opening Safari");
+        Log(LOG_W, @"Accio PC: in-app Tailscale sign-in did not start, opening Safari");
         BureauDiagEvent(@"ts_login_safari", nil);
         if (_bureauRenewing) {
             [self bureauRenewEnded];
         }
         [[UIApplication sharedApplication] openURL:link options:@{} completionHandler:nil];
     }
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
 }
 
 - (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:(ASWebAuthenticationSession *)session {
@@ -7340,13 +7370,13 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
             MBTailscaleProbe(0);
         });
     }
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
 }
 
 // The last 14 days of this iPhone's login: said when "Mes PC" shows (never in a session, never over
 // another window), every 3 days, then every day for the last 3. The PC's own end is not reminded
 // here: the PC companion will extend it (AGENTS.md of the phone, "Prolonger").
-static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewRemindedAt";
+static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
 
 - (void)bureauMaybeRemindRenewal {
     NSDictionary *ts = _bureauTailscale;
@@ -7419,7 +7449,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewReminde
 // The "Accès partout" page alone, as a sheet: first launch, the bubble of a hearth ("Comment
 // faire ?"), a login that gave no link. From the settings, the same page is pushed.
 - (void)bureauShowTailscale {
-    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauRemoteAsked"];
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioKeyRemoteAsked];
     if ([self bureauRemotePageShown]) {
         return;
     }
@@ -7466,7 +7496,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewReminde
     if (![goal isEqualToString:@"logout"]) {
         _bureauRemoteFastPoll = [NSTimer scheduledTimerWithTimeInterval:0.3 target:self selector:@selector(bureauPollTailscale) userInfo:nil repeats:YES];
     }
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
 }
 
 - (BOOL)bureauSettingsShown {
@@ -7519,7 +7549,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewReminde
     } else {
         [self bureauRevealModeChange];
     }
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRemoteChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
 }
 
 - (void)bureauSettingsClosed {
@@ -7564,7 +7594,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewReminde
         if (!BureauHostIsPaired(h) || m == nil || m.reach == BureauReachUnknown || [self bureauCardForKey:key] == nil) {
             continue;
         }
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauWallTipShown"];
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioKeyWallTipShown];
         [self bureauShowTipForKey:key automatic:YES];
         return;
     }
@@ -7620,7 +7650,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewReminde
                 [MainFrameViewController bureauSetDataModeChoice:0];
             }
             if (known && wasMobile != (expensive || constrained)) {
-                [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauNetworkCostChanged" object:nil];
+                [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyNetworkCostChanged object:nil];
             }
         });
         nw_path_monitor_start(monitor);
@@ -7865,7 +7895,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
 // PC has one (it works everywhere; a home address on 4G/5G only costs time), otherwise its other
 // addresses. Up to 25 s while Tailscale starts; 8 s per try instead of the usual 60.
 + (void)bureauSendQuitToLastPC:(void (^)(BOOL answered, BOOL closed))done {
-    NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+    NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
     TemporaryHost *host = nil;
     for (TemporaryHost *h in [[[DataManager alloc] init] getHosts]) {
         if ((uuid != nil && [h.uuid isEqualToString:uuid]) || (uuid == nil && h.pairState == PairStatePaired)) {
@@ -7897,7 +7927,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (answered) {
                 [self bureauUpdateQuitShortcut:NO];
-                [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauSessionClosed" object:nil];
+                [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeySessionClosed object:nil];
             }
             done(answered, closed);
         });
@@ -7911,12 +7941,12 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
 // only without the list.
 // The stream reached the PC (connected, or left on purpose): it answers
 + (void)bureauNoteLastHostAlive {
-    NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+    NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
     BureauNoteAlive(uuid);
 }
 
 + (void)bureauCloseSessionOnPC {
-    NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+    NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
     MainFrameViewController *list = BureauMainFrame;
     BureauClosingHostUUID = (list != nil) ? uuid : nil;
     [list bureauHoldOtherRowsExcept:uuid];
@@ -7965,7 +7995,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
         return; // second tap while the first one works
     }
     running = YES;
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauStopStreamForQuit" object:nil];
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyStopStreamForQuit object:nil];
     // Accio PC: the fire of the PC goes out over the whole screen, then back to the home screen
     BureauHearthCover *cover = [BureauHearthCover showWithText:@"Déconnexion du PC…" relight:NO];
     [self bureauSendQuitToLastPC:^(BOOL answered, BOOL closed) {
@@ -8024,7 +8054,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     cv.backgroundView = _bureauGround;
     cv.backgroundColor = BureauPageGround();
     BureauApplyAppearance();
-    _bureauHeroKey = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauHero"];
+    _bureauHeroKey = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyHero];
     // Pulled down even when short: that refreshes the PCs (0.5.0-alpha; before, a still screen)
     cv.alwaysBounceVertical = YES;
     cv.alwaysBounceHorizontal = NO;
@@ -8249,8 +8279,8 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
         return nil;
     }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSDictionary *usedAt = [defaults dictionaryForKey:@"MoonlightBureauUsedAt"] ?: @{};
-    NSString *last = [defaults stringForKey:@"MoonlightBureauLastHost"];
+    NSDictionary *usedAt = [defaults dictionaryForKey:AccioKeyUsedAt] ?: @{};
+    NSString *last = [defaults stringForKey:AccioKeyLastHost];
     NSMutableArray<NSString *> *keys = [NSMutableArray array];
     for (TemporaryHost *h in hosts) {
         NSString *key = BureauHostKey(h);
@@ -8272,7 +8302,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
             return key;
         }
     }
-    NSString *pinned = [defaults stringForKey:@"MoonlightBureauPinned"];
+    NSString *pinned = [defaults stringForKey:AccioKeyPinned];
     if (pinned != nil && models[pinned] != nil && BureauHostIsPaired(models[pinned].host)) {
         return pinned;
     }
@@ -8876,7 +8906,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 - (BOOL)bureauHostIsRelayTarget:(TemporaryHost *)host strict:(BOOL)strict {
     if ([host usesNativeTransport]) return MBTailscaleNativeReady(host.uuid.UTF8String) == 1;
     NSString *target = [_bureauTailscale[@"target"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"target"] : @"";
-    NSString *knownTailnet = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauTailnetIP"][host.uuid] : nil;
+    NSString *knownTailnet = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyTailnetIP][host.uuid] : nil;
     if (target.length > 0 && [knownTailnet isEqual:target]) {
         return YES;
     }
@@ -8944,7 +8974,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 }
 
 - (BureauReach)bureauStoredReach:(NSString *)key {
-    id value = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauReach"][key];
+    id value = [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyReach][key];
     return [value isKindOfClass:[NSNumber class]] ? (BureauReach)[value integerValue] : BureauReachUnknown;
 }
 
@@ -9051,7 +9081,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         // where it was the last time, so nothing jumps at launch
         m.status = @"Recherche…";
         m.flame = BureauFlameSearching;
-        NSString *last = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauSections"][key];
+        NSString *last = [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeySections][key];
         BOOL known = [last isKindOfClass:[NSString class]] && ([last isEqualToString:BureauSectionAvailable] ||
                      [last isEqualToString:BureauSectionOffline] || [last isEqualToString:BureauSectionUnpaired]);
         m.section = known ? last : (paired ? BureauSectionAvailable : BureauSectionUnpaired);
@@ -9107,8 +9137,8 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         bySection[sid] = [NSMutableArray array];
     }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSMutableDictionary *sections = [[defaults dictionaryForKey:@"MoonlightBureauSections"] mutableCopy] ?: [NSMutableDictionary dictionary];
-    NSMutableDictionary *reaches = [[defaults dictionaryForKey:@"MoonlightBureauReach"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *sections = [[defaults dictionaryForKey:AccioKeySections] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *reaches = [[defaults dictionaryForKey:AccioKeyReach] mutableCopy] ?: [NSMutableDictionary dictionary];
     BOOL sectionsChanged = NO, reachesChanged = NO;
     for (TemporaryHost *host in hosts) {
         if (host.state == StateOnline) {
@@ -9131,10 +9161,10 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         }
     }
     if (sectionsChanged) {
-        [defaults setObject:sections forKey:@"MoonlightBureauSections"];
+        [defaults setObject:sections forKey:AccioKeySections];
     }
     if (reachesChanged) {
-        [defaults setObject:reaches forKey:@"MoonlightBureauReach"];
+        [defaults setObject:reaches forKey:AccioKeyReach];
     }
 
     // The PC in the lead (0.11.0-alpha) leaves its section: at the top of the page, or on the left of
@@ -9152,9 +9182,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         }
         BureauDiagEvent(@"hero", @{@"pc": models[hero].host.name ?: @"", @"glide": @(!CGRectIsNull(glideFrom)),
             @"session_choice": @([hero isEqualToString:_bureauSessionHeroKey]),
-            @"pinned": @([hero isEqualToString:[defaults stringForKey:@"MoonlightBureauPinned"]]),
+            @"pinned": @([hero isEqualToString:[defaults stringForKey:AccioKeyPinned]]),
             @"session": @(models[hero].flame == BureauFlameSession)});
-        [defaults setObject:hero forKey:@"MoonlightBureauHero"];
+        [defaults setObject:hero forKey:AccioKeyHero];
     }
     _bureauHeroKey = hero;
     _bureauSplit = split;
@@ -9618,12 +9648,12 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     // resume, so the session is closed and a new one starts with the current settings
     TemporarySettings *now = [[[DataManager alloc] init] getSettings];
     NSString *wanted = [NSString stringWithFormat:@"%@x%@@%@", now.width, now.height, now.framerate];
-    NSString *opened = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauSessionSize"];
+    NSString *opened = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeySessionSize];
     if ([self bureauSessionOpen:host] && opened != nil && ![opened isEqualToString:wanted] && ![MainFrameViewController bureauSessionInDataMode]) {
         BureauDiagEvent(@"restart_for_settings", @{@"was": opened, @"now": wanted});
         _selectedHost = host;
         if (host.uuid != nil) {
-            [[NSUserDefaults standardUserDefaults] setObject:host.uuid forKey:@"MoonlightBureauLastHost"];
+            [[NSUserDefaults standardUserDefaults] setObject:host.uuid forKey:AccioKeyLastHost];
         }
         [MainFrameViewController bureauRestartSessionForNewResolution];
         return;
@@ -9756,7 +9786,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         // A manual pin change deliberately releases the current session's retained position.
         [general addObject:@{@"t": @"Garder en tête", @"i": @"pin",
                              @"on": BureauCopy(^BOOL {
-                                 return [[[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauPinned"] isEqualToString:key];
+                                 return [[[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyPinned] isEqualToString:key];
                              }),
                              @"set": BureauCopy(^(BOOL on) {
                                  MainFrameViewController *owner = weakSelf;
@@ -9764,9 +9794,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
                                  owner->_bureauSessionHeroKey = nil;
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
                                  if (on) {
-                                     [defaults setObject:key forKey:@"MoonlightBureauPinned"];
-                                 } else if ([[defaults stringForKey:@"MoonlightBureauPinned"] isEqualToString:key]) {
-                                     [defaults removeObjectForKey:@"MoonlightBureauPinned"];
+                                     [defaults setObject:key forKey:AccioKeyPinned];
+                                 } else if ([[defaults stringForKey:AccioKeyPinned] isEqualToString:key]) {
+                                     [defaults removeObjectForKey:AccioKeyPinned];
                                  }
                                  BureauDiagEvent(@"pin", @{@"pc": host.name ?: @"", @"on": @(on)});
                                  [owner bureauReloadList];
@@ -9916,7 +9946,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         if (host.uuid != nil) {
-            [[NSUserDefaults standardUserDefaults] setObject:host.uuid forKey:@"MoonlightBureauLastHost"];
+            [[NSUserDefaults standardUserDefaults] setObject:host.uuid forKey:AccioKeyLastHost];
         }
         [MainFrameViewController bureauCloseSessionOnPC];
     }]];
@@ -9934,7 +9964,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
             NSString *key = BureauHostKey(host);
             BureauSetDisplayName(host, @"");
             NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-            for (NSString *store in @[@"MoonlightBureauSections", @"MoonlightBureauReach"]) {
+            for (NSString *store in @[AccioKeySections, AccioKeyReach]) {
                 NSMutableDictionary *values = [[defaults dictionaryForKey:store] mutableCopy];
                 if (values[key] != nil) {
                     [values removeObjectForKey:key];
@@ -10067,7 +10097,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
 
 // The first wall ever shown: its bubble opens by itself, once
 - (void)bureauMaybeShowFirstTip {
-    if (_bureauTipScheduled || [[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauWallTipShown"]) {
+    if (_bureauTipScheduled || [[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyWallTipShown]) {
         return;
     }
     NSMutableArray<NSString *> *keys = [NSMutableArray array];
@@ -10096,7 +10126,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
                 !BureauReachIsWalled(strongSelf->_bureauModels[key].reach)) {
                 return;
             }
-            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauWallTipShown"];
+            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioKeyWallTipShown];
             [strongSelf bureauShowTipForKey:key automatic:YES];
         });
         return;
@@ -10108,13 +10138,30 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [self bureauShowTailscale];
 }
 
-// Ports named by Moonlight ("TCP 47984"…), one row each, with the red dot of a problem
-
-
-// Moonlight's own test: are the streaming ports blocked by this network?
+// Test local à l’application, sur le canal authentifié du PC choisi.
 - (void)bureauNetworkTest {
     TemporaryHost *host = _selectedHost ?: [MainFrameViewController bureauPairedHosts].firstObject;
-    [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil];
+    UIView *busy = [MainFrameViewController bureauShowBusy:@"Test du réseau…"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *state = host.serverCert.length && host.uuid.length ? [[BureauCanal shared]
+            waitForState:host.uuid certificate:host.serverCert timeout:5] : nil;
+        BOOL reachable = BureauNativePin(state[@"diffusion"]) != nil && BureauNativePort(state[@"diffusion"]) != 0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [MainFrameViewController bureauHideBusy:busy then:^{
+                if (reachable) {
+                    BureauHaptic(BureauHapticSuccess);
+                    [MainFrameViewController bureauShowDone:@"PC joignable"];
+                    return;
+                }
+                BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Test impossible"
+                    message:host ? @"Le PC ne répond pas." : @"Aucun PC associé."];
+                card.symbol = @"antenna.radiowaves.left.and.right";
+                [card addButton:@"Réessayer" style:BureauMessagePrimary handler:^{ [self bureauNetworkTest]; }];
+                [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+                BureauPresentMessage(self, card, 0, BureauHapticWarning);
+            }];
+        });
+    });
 }
 
 #pragma mark Accio PC: image mode and interface checks
@@ -10136,9 +10183,9 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         [MainFrameViewController bureauHideBusy:busy];
         BureauDiagEvent(@"relaunch", @{@"ok": @(answered)});
         if (answered) {
-            BureauNoteAlive([[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"]);
+            BureauNoteAlive([[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost]);
         }
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauRelaunch" object:nil];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRelaunch object:nil];
     }];
 }
 
@@ -10243,7 +10290,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 + (void)bureauWatchAnomalies {
     static BOOL pending = NO;
     static NSDate *last = nil;
-    [[NSNotificationCenter defaultCenter] addObserverForName:@"MoonlightBureauDiagAnomaly" object:nil queue:[NSOperationQueue mainQueue]
+    [[NSNotificationCenter defaultCenter] addObserverForName:AccioKeyDiagAnomaly object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
         if (!BureauDiagEnabled() || pending || (last != nil && [last timeIntervalSinceNow] > -120)) {
             return;
@@ -10262,7 +10309,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 + (void)bureauRunDiagnosticForHost:(TemporaryHost *)chosen extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason {
     TemporaryHost *host = chosen;
     if (host == nil) {
-        NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+        NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
         for (TemporaryHost *h in [[[DataManager alloc] init] getHosts]) {
             if ((uuid != nil && [h.uuid isEqualToString:uuid]) || (uuid == nil && h.pairState == PairStatePaired)) {
                 host = h;
@@ -10364,7 +10411,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     if ([tsState isEqualToString:@"NeedsLogin"]) {
         BureauAddIssue(issues, @"ts_login", @"e", @"Accès à distance : connexion au compte Tailscale demandée.");
     } else if ([tsState isEqualToString:@"Running"] && ![ts[@"forwarding"] boolValue]) {
-        BureauAddIssue(issues, @"ts_no_pc", @"e", @"Tailscale connecté, mais aucun PC joignable (PC éteint, Tailscale ou Sunshine arrêté sur le PC).");
+        BureauAddIssue(issues, @"ts_no_pc", @"e", @"Tailscale connecté, mais aucun PC joignable (PC éteint, accès partout ou Accio PC arrêté sur le PC).");
     }
     if ([ts[@"forwarding"] boolValue] && ts[@"direct"] != nil && ![ts[@"direct"] boolValue] && [ts[@"tx"] longLongValue] > 0) {
         BureauAddIssue(issues, @"ts_relay", @"w", [NSString stringWithFormat:@"Liaison Tailscale par relais (%@), pas en direct : débit limité.", ts[@"relay"] ?: @"?"]);
@@ -10381,8 +10428,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }
     // The report only goes to the user's own PC, over mutual TLS: keep the addresses the
     // app learnt (they explain how the PC is reached when "partout" is paused)
-    NSArray *lanKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauLanIPs"][host.uuid] : nil;
-    NSString *tailnetKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"MoonlightBureauTailnetIP"][host.uuid] : nil;
+    NSArray *lanKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyLanIPs][host.uuid] : nil;
+    NSString *tailnetKnown = host.uuid.length > 0 ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:AccioKeyTailnetIP][host.uuid] : nil;
     if ([host usesNativeTransport]) tailnetKnown = [DiscoveryWorker bureauNativeTailnetAddressForHost:host];
     report[@"host"] = @{@"name": host.name ?: @"", @"paired": @(host.pairState == PairStatePaired), @"state": @(host.state),
                         @"addr": masked, @"apps": @(host.appList.count),
@@ -10541,10 +10588,10 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             noPcIssue = noPcIssue || [issue[@"c"] isEqualToString:@"ts_no_pc"];
         }
         if ([partout[@"r"] isEqualToString:@"fail"] && !noPcIssue) {
-            BureauAddIssue(issues, @"path_partout", @"e", @"Accès partout : le PC ne répond pas (PC éteint, ou Tailscale ou Sunshine arrêté sur le PC).");
+            BureauAddIssue(issues, @"path_partout", @"e", @"Accès partout : le PC ne répond pas (PC éteint, ou accès partout ou Accio PC arrêté sur le PC).");
         }
         if ([local[@"r"] isEqualToString:@"fail"]) {
-            BureauAddIssue(issues, @"path_local", @"e", @"Même réseau : le PC ne répond pas (pare-feu ou Sunshine arrêté sur le PC).");
+            BureauAddIssue(issues, @"path_local", @"e", @"Même réseau : le PC ne répond pas (pare-feu ou Accio PC arrêté sur le PC).");
         }
         if (seq != nil && [partout[@"si"] boolValue] && ![partout[@"helper"] boolValue]) {
             BureauAddIssue(issues, @"path_helper", @"w", @"Copier-coller injoignable par l'accès partout.");
@@ -10665,7 +10712,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 - (void)bureauQuitOnTerminate {
     TemporaryHost *host = _selectedHost;
     if (host == nil) {
-        NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:@"MoonlightBureauLastHost"];
+        NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
         @synchronized (hostList) {
             for (TemporaryHost *h in hostList) {
                 if ([h.uuid isEqualToString:uuid]) {
@@ -10677,14 +10724,14 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     if (host == nil || host.pairState != PairStatePaired) {
         return;
     }
-    Log(LOG_I, @"Moonlight Bureau: app closed, quitting the session on %@", host.name);
+    Log(LOG_I, @"Accio PC: app closed, quitting the session on %@", host.name);
     if (BureauUsesNativeHost(host)) {
         BureauQuitNativeHost(host, host.activeAddress);
     }
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"MoonlightBureauResumeAt"];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:AccioKeyResumeAt];
 }
 
-static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
+static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
 
 // Set by the stream screen when iOS sends the app to the background mid-session
 + (void)bureauRequestResume {
@@ -10750,7 +10797,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         }
         return;
     }
-    Log(LOG_I, @"Moonlight Bureau: direct launch of %@", app.name);
+    Log(LOG_I, @"Accio PC: direct launch of %@", app.name);
     [self prepareToStreamApp:app];
     [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
 }
@@ -10864,18 +10911,18 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         [self hostClicked:_selectedHost view:nil];
     }
     
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSessionClosed" object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AccioKeySessionClosed object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(beginForegroundRefresh)
-                                                 name:@"MoonlightBureauSessionClosed" object:nil];
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauSettingsClosed" object:nil];
+                                                 name:AccioKeySessionClosed object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AccioKeySettingsClosed object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauSettingsClosed)
-                                                 name:@"MoonlightBureauSettingsClosed" object:nil];
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauRelaunch" object:nil];
+                                                 name:AccioKeySettingsClosed object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AccioKeyRelaunch object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauRelaunchDesktop)
-                                                 name:@"MoonlightBureauRelaunch" object:nil];
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"MoonlightBureauWillTerminate" object:nil];
+                                                 name:AccioKeyRelaunch object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:AccioKeyWillTerminate object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauQuitOnTerminate)
-                                                 name:@"MoonlightBureauWillTerminate" object:nil];
+                                                 name:AccioKeyWillTerminate object:nil];
     [[NSNotificationCenter defaultCenter] addObserver: self
                                              selector: @selector(handleReturnToForeground)
                                                  name: UIApplicationDidBecomeActiveNotification
@@ -10928,7 +10975,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     // ...except closing the app, which matters most while streaming
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauQuitOnTerminate)
-                                                 name:@"MoonlightBureauWillTerminate" object:nil];
+                                                 name:AccioKeyWillTerminate object:nil];
 }
 
 - (void) retrieveSavedHosts {

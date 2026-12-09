@@ -1,3 +1,4 @@
+#include "../Compatibility/InstallationIdentity.h"
 //
 //  DataManager.m
 //  Accio PC
@@ -139,7 +140,7 @@
 
 #pragma mark - Accio PC default profile
 
-static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
+static NSString* const BUREAU_PROFILE_KEY = AccioKeyProfileV1;
 
 // Safe-area size of this screen in landscape, in physical pixels (same rule as the
 // "Safe Area" resolution in Settings): long side minus the notch / Dynamic Island insets.
@@ -207,8 +208,8 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
     // edges under the Dynamic Island and the rounded corners; it stays one tap away.
     // Once (build 64): 2442x1226 of build 62-63 (portrait guess of the home indicator) becomes
     // the real landscape value
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauVisibleEdgesV4"]) {
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV4"];
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyVisibleEdgesV4]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioKeyVisibleEdgesV4];
         TemporarySettings* cur = [self getSettings];
         CGSize safe = [DataManager bureauSafeAreaSize];
         if ([cur.width intValue] == (int)safe.width && [cur.height intValue] != (int)safe.height &&
@@ -217,9 +218,9 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
         }
     }
     // Once (build 62): "visible edges" also keeps clear of the home indicator
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauVisibleEdgesV3"]) {
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV3"];
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV2"];
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyVisibleEdgesV3]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioKeyVisibleEdgesV3];
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioKeyVisibleEdgesV2];
         TemporarySettings* cur = [self getSettings];
         CGSize safe = [DataManager bureauSafeAreaSize];
         CGSize full = [DataManager bureauFullScreenSize];
@@ -227,8 +228,8 @@ static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
             [self bureauSaveResolution:safe];
         }
     }
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauVisibleEdgesV2"]) {
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"MoonlightBureauVisibleEdgesV2"];
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyVisibleEdgesV2]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioKeyVisibleEdgesV2];
         if ([DataManager bureauImageIsFullScreen]) {
             [self bureauSaveResolution:[DataManager bureauSafeAreaSize]];
         }

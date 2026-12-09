@@ -1,6 +1,6 @@
 //
 //  ConnectionHelper.m
-//  Moonlight macOS
+//  Accio PC
 //
 //  Created by Felix Kratz on 22.03.18.
 //  Copyright © 2018 Felix Kratz. All rights reserved.
