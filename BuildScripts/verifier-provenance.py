@@ -5,6 +5,9 @@ Passe `git blame -w` sur tous les fichiers suivis (le sous-module X1Kit a son pr
 licence MIT) et compte les lignes dont l'auteur n'est pas dans AUTEURS. Cherche aussi les mentions
 d'auteur ou d'attribution laissées dans le texte. Les commits de `provenance-mecaniques.txt` (pur
 renommage ou en-tête) sont ignorés, pour qu'un renommage ne fasse pas passer une ligne pour nôtre.
+Comme git blame ne retrouve pas toujours l'auteur d'une ligne renommée, chaque fichier présent dans
+l'application d'origine et encore suivi (même déplacé ou modifié sur place) est aussi listé : un
+fichier réécrit est supprimé dans un commit, puis son remplaçant ajouté dans un autre.
 
     python3 BuildScripts/verifier-provenance.py            # rapport
     python3 BuildScripts/verifier-provenance.py --strict   # échoue au premier écart
@@ -24,6 +27,9 @@ MENTIONS = re.compile(r"Created by (?!sffinx)|Cameron Gutman|Diego Waxemberg|cgu
 # Fichiers où la mention est légitime : liste des commits ignorés, ce vérificateur, sous-module.
 MENTIONS_PERMISES = {"BuildScripts/verifier-provenance.py", "BuildScripts/provenance-mecaniques.txt", ".gitmodules"}
 
+# Dernier commit de l'application d'origine, juste avant le premier commit d'Accio PC.
+ORIGINE = "02dc9780496eeeac6d01c8bbdccb8b6fe71ef28a"
+
 ICI = os.path.dirname(os.path.abspath(__file__))
 DEPOT = os.path.dirname(ICI)
 
@@ -38,6 +44,31 @@ def fichiers():
         mode, _, _, chemin = entree.split(None, 3)
         if mode != "160000":
             yield chemin
+
+
+def fichiers_herites(suivis):
+    """Fichiers de l'origine encore suivis, en suivant les déplacements commit par commit."""
+    presents = set(git("ls-tree", "-r", "--name-only", "-z", ORIGINE).decode("utf-8").split(chr(0))) - {""}
+    journal = git("-c", "diff.renameLimit=0", "log", "--first-parent", "-m", "--reverse", "-M", "--name-status",
+                  "-z", "--format=", f"{ORIGINE}..HEAD").decode("utf-8")
+    jetons = [j.strip(chr(10)) for j in journal.split(chr(0))]
+    i = 0
+    while i < len(jetons):
+        statut = jetons[i]
+        i += 1
+        if not statut:
+            continue
+        if statut[0] in "RC":
+            ancien, nouveau = jetons[i], jetons[i + 1]
+            i += 2
+            if statut[0] == "R" and ancien in presents:
+                presents.discard(ancien)
+                presents.add(nouveau)
+        else:
+            if statut[0] == "D":
+                presents.discard(jetons[i])
+            i += 1
+    return sorted(presents & set(suivis))
 
 
 def auteurs(chemin, ignores):
@@ -62,7 +93,8 @@ def main():
         ignores = None
 
     ecarts, mentions, total = {}, [], 0
-    for chemin in fichiers():
+    suivis = list(fichiers())
+    for chemin in suivis:
         compte = auteurs(chemin, ignores)
         autres = {a: n for a, n in compte.items() if a not in AUTEURS}
         if autres:
@@ -83,9 +115,13 @@ def main():
         print(f"{sum(autres.values()):7d}  {chemin}  ({detail})")
     for m in mentions:
         print(f"mention : {m}")
-    print(f"Lignes d'autres auteurs : {total} dans {len(ecarts)} fichiers ; mentions : {len(mentions)}")
-    if args.strict and (total or mentions):
-        sys.exit("Provenance : des lignes ou des mentions d'autres auteurs restent.")
+    herites = fichiers_herites(suivis)
+    for chemin in herites:
+        print(f"hérité : {chemin}")
+    print(f"Lignes d'autres auteurs : {total} dans {len(ecarts)} fichiers ; mentions : {len(mentions)} ; "
+          f"fichiers hérités encore suivis : {len(herites)}")
+    if args.strict and (total or mentions or herites):
+        sys.exit("Provenance : des lignes, des mentions ou des fichiers d'autres auteurs restent.")
 
 
 if __name__ == "__main__":
