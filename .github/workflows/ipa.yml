@@ -37,6 +37,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          # Historique complet : verifier-provenance.py passe git blame sur tout le dépôt
+          fetch-depth: 0
 
       - name: Version et nouveautés
         # Version publiée et texte « Quoi de neuf » : la première section de NOUVEAUTES.md. Refuse une
@@ -175,6 +177,12 @@ jobs:
           export SRCROOT="$GITHUB_WORKSPACE" PLATFORM_NAME="iphoneos" ARCHS="arm64"
           export DERIVED_FILE_DIR="$RUNNER_TEMP/accio-native-build"
           /bin/bash BuildScripts/Punktfunk/build.sh
+
+      - name: Projet Xcode à jour
+        run: python3 BuildScripts/generer-projet.py --verifier
+
+      - name: Provenance du code
+        run: python3 BuildScripts/verifier-provenance.py | tail -40
 
       # Le SDK dépend de sa recette épinglée, pas du code UIKit compilé ensuite.
       - name: Conserver le SDK natif compilé

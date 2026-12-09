@@ -89,7 +89,8 @@ jobs:
               -c build-sim/stub/tsbridge_stub.c -o "build-sim/stub/tsbridge_stub_$ARCH.o"
           done
           xcrun lipo -create build-sim/stub/tsbridge_stub_arm64.o build-sim/stub/tsbridge_stub_x86_64.o -output build-sim/stub/tsbridge_stub.o
-          xcrun libtool -static -o libs/opus/lib/iOS-Sim/libtsbridge.a build-sim/stub/tsbridge_stub.o
+          mkdir -p libs/tsbridge/lib/iOS-Sim
+          xcrun libtool -static -o libs/tsbridge/lib/iOS-Sim/libtsbridge.a build-sim/stub/tsbridge_stub.o
 
       - name: Code manuel d'association (simulateur)
         working-directory: libs/acciocode
