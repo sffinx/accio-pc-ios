@@ -11,8 +11,8 @@
 #import "MainFrameViewController.h"
 #import "../Stream/TailscaleBridge.h"
 #import "AccioIdentite.h"
-#import "Connection.h"
-#import "StreamManager.h"
+#import "AccioConnexion.h"
+#import "AccioSession.h"
 #import "AccioOutils.h"
 #import "UIComputerView.h"
 #import "AccioStore.h"
@@ -5644,7 +5644,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     NSString* _uniqueId;
     NSData* _clientCert;
     AccioDecouverte* _discMan;
-    StreamConfiguration* _streamConfig;
+    AccioParametresSession* _streamConfig;
     UIViewController* _pairAlert;
     LoadingFrameViewController* _loadingFrame;
     UIScrollView* hostScrollView;
@@ -6509,11 +6509,11 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         [[NSUserDefaults standardUserDefaults] setObject:app.host.uuid forKey:AccioKeyLastHost];
         BureauNoteUsed(app.host.uuid);
     }
-    _streamConfig = [[StreamConfiguration alloc] init];
-    _streamConfig.host = app.host.activeAddress;
+    _streamConfig = [[AccioParametresSession alloc] init];
+    _streamConfig.hote = app.host.activeAddress;
     _streamConfig.appID = app.id;
     _streamConfig.appName = app.name;
-    _streamConfig.serverCert = app.host.serverCert;
+    _streamConfig.certificat = app.host.serverCert;
     _streamConfig.bureauAddresses = [AccioRoutes bureauAddressesForHost:app.host];
     if (app.host.nativePort) {
         _streamConfig.nativePort = app.host.nativePort;
@@ -6529,40 +6529,40 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     AccioStore* dataMan = AccioStore.shared;
     AccioSettings* streamSettings = [dataMan settings];
     
-    _streamConfig.frameRate = [streamSettings.framerate intValue];
+    _streamConfig.imagesParSeconde = [streamSettings.framerate intValue];
     if (@available(iOS 10.3, *)) {
         // Don't stream more FPS than the display can show
-        if (_streamConfig.frameRate > [UIScreen mainScreen].maximumFramesPerSecond) {
-            _streamConfig.frameRate = (int)[UIScreen mainScreen].maximumFramesPerSecond;
-            AccioTrace(AccioAlerte, @"Clamping FPS to maximum refresh rate: %d", _streamConfig.frameRate);
+        if (_streamConfig.imagesParSeconde > [UIScreen mainScreen].maximumFramesPerSecond) {
+            _streamConfig.imagesParSeconde = (int)[UIScreen mainScreen].maximumFramesPerSecond;
+            AccioTrace(AccioAlerte, @"Clamping FPS to maximum refresh rate: %d", _streamConfig.imagesParSeconde);
         }
     }
     
-    _streamConfig.height = [streamSettings.height intValue];
-    _streamConfig.width = [streamSettings.width intValue];
+    _streamConfig.hauteur = [streamSettings.height intValue];
+    _streamConfig.largeur = [streamSettings.width intValue];
     
-    _streamConfig.bitRate = [streamSettings.bitrate intValue];
+    _streamConfig.debit = [streamSettings.bitrate intValue];
     // Accio PC data mode, decided at each connection. Same definition (text stays
     // sharp); 60 images/s instead of 120 (a desktop does not need more, and it halves the
     // frames to send); bitrate ceiling lowered. A still desktop costs almost nothing in HEVC:
     // the ceiling only matters for video and scrolling.
     BureauSessionDataMode = [MainFrameViewController bureauDataModeWanted];
     if (BureauSessionDataMode) {
-        _streamConfig.frameRate = MIN(_streamConfig.frameRate, 60);
-        _streamConfig.bitRate = MIN(_streamConfig.bitRate, [MainFrameViewController bureauDataModeBitrate]);
-        AccioTrace(AccioInfo, @"Accio PC: data mode, %d FPS, %d kb/s", _streamConfig.frameRate, _streamConfig.bitRate);
+        _streamConfig.imagesParSeconde = MIN(_streamConfig.imagesParSeconde, 60);
+        _streamConfig.debit = MIN(_streamConfig.debit, [MainFrameViewController bureauDataModeBitrate]);
+        AccioTrace(AccioInfo, @"Accio PC: data mode, %d FPS, %d kb/s", _streamConfig.imagesParSeconde, _streamConfig.debit);
     }
     [[NSUserDefaults standardUserDefaults] setObject:[NSString stringWithFormat:@"%@x%@@%@", streamSettings.width, streamSettings.height, streamSettings.framerate]
                                               forKey:AccioKeySessionSize];
-    BureauDiagEvent(@"prepare", @{@"app": app.name ?: @"", @"w": @(_streamConfig.width), @"h": @(_streamConfig.height),
-                                  @"fps": @(_streamConfig.frameRate), @"kbps": @(_streamConfig.bitRate), @"data": @(BureauSessionDataMode)});
+    BureauDiagEvent(@"prepare", @{@"app": app.name ?: @"", @"w": @(_streamConfig.largeur), @"h": @(_streamConfig.hauteur),
+                                  @"fps": @(_streamConfig.imagesParSeconde), @"kbps": @(_streamConfig.debit), @"data": @(BureauSessionDataMode)});
     _streamConfig.optimizeGameSettings = streamSettings.optimizeGames;
     _streamConfig.playAudioOnPC = streamSettings.playAudioOnPC;
-    _streamConfig.useFramePacing = streamSettings.useFramePacing;
-    _streamConfig.swapABXYButtons = streamSettings.swapABXYButtons;
+    _streamConfig.imageReguliere = streamSettings.useFramePacing;
+    _streamConfig.inverserABXY = streamSettings.swapABXYButtons;
     
     // multiController must be set before calling getConnectedGamepadMask
-    _streamConfig.multiController = streamSettings.multiController;
+    _streamConfig.plusieursManettes = streamSettings.multiController;
     _streamConfig.gamepadMask = [AccioManettes masqueAuLancement:_streamConfig];
     
     // Probe for supported channel configurations
@@ -6572,13 +6572,13 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     int numberOfChannels = MIN([streamSettings.audioConfig intValue], physicalOutputChannels);
     AccioTrace(AccioInfo, @"Selected number of audio channels %d", numberOfChannels);
     if (numberOfChannels >= 8) {
-        _streamConfig.audioConfiguration = AUDIO_CONFIGURATION_71_SURROUND;
+        _streamConfig.audio = AUDIO_CONFIGURATION_71_SURROUND;
     }
     else if (numberOfChannels >= 6) {
-        _streamConfig.audioConfiguration = AUDIO_CONFIGURATION_51_SURROUND;
+        _streamConfig.audio = AUDIO_CONFIGURATION_51_SURROUND;
     }
     else {
-        _streamConfig.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
+        _streamConfig.audio = AUDIO_CONFIGURATION_STEREO;
     }
     
     _streamConfig.serverCodecModeSupport = app.host.serverCodecModeSupport;
@@ -6587,7 +6587,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         case AccioCodecAV1:
 #if defined(__IPHONE_16_0) || defined(__TVOS_16_0)
             if (VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
-                _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN8;
+                _streamConfig.formatsVideo |= VIDEO_FORMAT_AV1_MAIN8;
             }
 #endif
             // Fall-through
@@ -6595,30 +6595,30 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         case AccioCodecAuto:
         case AccioCodecHEVC:
             if (VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
-                _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H265;
+                _streamConfig.formatsVideo |= VIDEO_FORMAT_H265;
             }
             // Fall-through
             
         case AccioCodecH264:
-            _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H264;
+            _streamConfig.formatsVideo |= VIDEO_FORMAT_H264;
             break;
     }
     
     // HEVC is supported if the user wants it (or it's required by the chosen resolution) and the SoC supports it
-    if ((_streamConfig.width > 4096 || _streamConfig.height > 4096 || streamSettings.enableHdr) && VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
-        _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H265;
+    if ((_streamConfig.largeur > 4096 || _streamConfig.hauteur > 4096 || streamSettings.enableHdr) && VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)) {
+        _streamConfig.formatsVideo |= VIDEO_FORMAT_H265;
         
         // HEVC Main10 is supported if the user wants it and the display supports it
         if (streamSettings.enableHdr && (AVPlayer.availableHDRModes & AVPlayerHDRModeHDR10) != 0) {
-            _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_H265_MAIN10;
+            _streamConfig.formatsVideo |= VIDEO_FORMAT_H265_MAIN10;
         }
     }
     
 #if defined(__IPHONE_16_0) || defined(__TVOS_16_0)
     // Add the AV1 Main10 format if AV1 and HDR are both enabled and supported
-    if ((_streamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) && streamSettings.enableHdr &&
+    if ((_streamConfig.formatsVideo & VIDEO_FORMAT_MASK_AV1) && streamSettings.enableHdr &&
         VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) && (AVPlayer.availableHDRModes & AVPlayerHDRModeHDR10) != 0) {
-        _streamConfig.supportedVideoFormats |= VIDEO_FORMAT_AV1_MAIN10;
+        _streamConfig.formatsVideo |= VIDEO_FORMAT_AV1_MAIN10;
     }
 #endif
 }

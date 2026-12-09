@@ -8,7 +8,7 @@
 
 #import <UIKit/UIKit.h>
 #import "AccioDecouverte.h"
-#import "StreamConfiguration.h"
+#import "AccioParametresSession.h"
 #import "UIComputerView.h"
 #import "SWRevealViewController.h"
 

@@ -10,11 +10,11 @@
 
 #import "StreamFrameViewController.h"
 #import "MainFrameViewController.h"
-#import "VideoDecoderRenderer.h"
-#import "StreamManager.h"
+#import "AccioRenduVideo.h"
+#import "AccioSession.h"
 #import "AccioManettes.h"
 #import "AccioStore.h"
-#import "Connection.h"
+#import "AccioConnexion.h"
 #import "AccioOutils.h"
 #import "AccioRoutes.h"
 #import "AccioPaveTactile.h"
@@ -1820,7 +1820,7 @@ static id BureauSheetBlock(id block) {
 
 @implementation StreamFrameViewController {
     AccioManettes *_controllerSupport;
-    StreamManager *_streamMan;
+    AccioSession *_streamMan;
     AccioSettings *_settings;
     NSTimer *_inactivityTimer;
     NSTimer *_statsUpdateTimer;
@@ -2002,9 +2002,9 @@ static id BureauSheetBlock(id block) {
     _tipLabel.textAlignment = NSTextAlignmentCenter;
     _tipLabel.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height * 0.9);
     
-    _streamMan = [[StreamManager alloc] initWithConfig:self.streamConfig
-                                            renderView:_streamView
-                                   connectionCallbacks:self];
+    _streamMan = [[AccioSession alloc] initAvecParametres:self.streamConfig
+                                                     vue:_streamView
+                                                 delegue:self];
     NSOperationQueue* opQueue = [[NSOperationQueue alloc] init];
     [opQueue addOperation:_streamMan];
     
@@ -2326,7 +2326,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [self bureauFlushDataUsage];
         [_controllerSupport arreter];
         [UIApplication sharedApplication].idleTimerDisabled = NO;
-        [_streamMan stopStream];
+        [_streamMan arreter];
         if (_inactivityTimer != nil) {
             [_inactivityTimer invalidate];
             _inactivityTimer = nil;
@@ -2457,7 +2457,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         _bureauInBackground = NO;
         _bureauForegroundAt = [NSDate date];
         [MainFrameViewController bureauCancelResume];
-        // Fresh display layer and full picture right away (VideoDecoderRenderer)
+        // Fresh display layer and full picture right away (AccioRenduVideo)
         [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyVideoReset object:nil];
         AccioRequestIdrFrame();
         // Someone may have moved the mouse on the PC meanwhile
@@ -2509,7 +2509,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     [self returnToMainFrame];
 }
 
-- (void) connectionStarted {
+- (void)sessionOuverte {
     AccioTrace(AccioInfo, @"Connection started");
     BureauDiagEvent(@"connected", @{@"ms": @([self bureauSinceStart])});
     [MainFrameViewController bureauNoteLastHostAlive];
@@ -2547,7 +2547,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 // Ports named by Moonlight ("TCP 47984"…), one row each, with the red dot of a problem
 
 
-- (void)connectionTerminated:(int)errorCode {
+- (void)sessionFermee:(int)errorCode {
     AccioTrace(AccioInfo, @"Connection terminated: %d", errorCode);
     BureauDiagEvent(@"stream_end", @{@"err": @(errorCode)});
     if (errorCode != 0) {
@@ -2654,7 +2654,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [self bureauPresentAfterFire:conTermAlert];
     });
 
-    [_streamMan stopStream];
+    [_streamMan arreter];
 }
 
 - (void) stageStarting:(const char*)stageName {
@@ -2708,10 +2708,10 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [self bureauPresentAfterFire:alert];
     });
 
-    [_streamMan stopStream];
+    [_streamMan arreter];
 }
 
-- (void) launchFailed:(NSString*)message {
+- (void)sessionRefusee:(NSString*)message {
     AccioTrace(AccioInfo, @"Launch failed: %@", message);
     BureauDiagAnomaly(@"launch_fail", [NSString stringWithFormat:@"Lancement refusé : %@", message]);
 
@@ -2740,13 +2740,13 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     });
 }
 
-- (void)rumble:(unsigned short)controllerNumber lowFreqMotor:(unsigned short)lowFreqMotor highFreqMotor:(unsigned short)highFreqMotor {
+- (void)vibrationManette:(uint16_t)controllerNumber basse:(uint16_t)lowFreqMotor haute:(uint16_t)highFreqMotor {
     AccioTrace(AccioInfo, @"Rumble on gamepad %d: %04x %04x", controllerNumber, lowFreqMotor, highFreqMotor);
     
     [_controllerSupport vibrer:controllerNumber basse:lowFreqMotor haute:highFreqMotor];
 }
 
-- (void) rumbleTriggers:(uint16_t)controllerNumber leftTrigger:(uint16_t)leftTrigger rightTrigger:(uint16_t)rightTrigger {
+- (void)vibrationGachettes:(uint16_t)controllerNumber gauche:(uint16_t)leftTrigger droite:(uint16_t)rightTrigger {
     AccioTrace(AccioInfo, @"Trigger rumble on gamepad %d: %04x %04x", controllerNumber, leftTrigger, rightTrigger);
     
     [_controllerSupport vibrerGachettes:controllerNumber gauche:leftTrigger droite:rightTrigger];
@@ -2788,7 +2788,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
                 break;
                 
             case CONN_STATUS_POOR:
-                if (self->_streamConfig.bitRate > 5000) {
+                if (self->_streamConfig.debit > 5000) {
                     [self updateOverlayText:@"Slow connection to PC\nReduce your bitrate"];
                 }
                 else {
@@ -2966,7 +2966,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 
-- (void) videoContentShown {
+- (void)premiereImage {
     // The flame of the hearth opens onto the PC
     if (_bureauHearth != nil || _bureauVeil != nil) {
         BureauHearthView *hearth = _bureauHearth;
@@ -3180,7 +3180,7 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
 // the PC is visible). The stream resolution has the same shape as this area.
 - (CGRect)bureauPictureArea {
     CGSize full = [AccioStore bureauFullScreenSize];
-    if (self.streamConfig.width >= (int)full.width && self.streamConfig.height >= (int)full.height) {
+    if (self.streamConfig.largeur >= (int)full.width && self.streamConfig.hauteur >= (int)full.height) {
         return self.view.bounds;
     }
     CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
@@ -4487,7 +4487,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         [seen addObject:key];
         [targets addObject:@[address, @(port)]];
     };
-    add(self.streamConfig.host ?: @"");
+    add(self.streamConfig.hote ?: @"");
     for (NSString *hostPort in self.streamConfig.bureauAddresses) {
         if ([AccioRoutes bureauIsOnPhoneNetwork:[AccioAdresse hote:hostPort] ?: @""]) {
             add(hostPort);
@@ -4514,7 +4514,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     dispatch_async(BureauInputQueue(), ^{
         NSTimeInterval start = [NSProcessInfo processInfo].systemUptime;
         NSString *via = nil;
-        BOOL sent = BureauSendToPCClipboard(targets, self.streamConfig.serverCert, data, &via);
+        BOOL sent = BureauSendToPCClipboard(targets, self.streamConfig.certificat, data, &via);
         BureauDiagEvent(@"clip", @{@"op": @"paste", @"ok": @(sent), @"via": BureauHelperWayName(via), @"ways": @(targets.count),
                                    @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))});
         if (sent) {
@@ -4560,7 +4560,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             // Ctrl+C, then wait until the PC clipboard really changes (up to 1.5 s): ready as
             // soon as the PC app has copied, and an unchanged clipboard means nothing was
             // selected (before, its old content was taken as if it were the selection)
-            long long before = BureauFetchPCClipboardSequence(targets, self.streamConfig.serverCert, &via);
+            long long before = BureauFetchPCClipboardSequence(targets, self.streamConfig.certificat, &via);
             targets = BureauHelperTargetsVia(targets, via);
             [self bureauKeyPressSync:BUREAU_VK_C modifiers:MODIFIER_CTRL];
             if (before < 0) {
@@ -4569,7 +4569,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 nothingSelected = YES;
                 for (int i = 0; i < 15; i++) {
                     usleep(100 * 1000);
-                    long long now = BureauFetchPCClipboardSequence(targets, self.streamConfig.serverCert, NULL);
+                    long long now = BureauFetchPCClipboardSequence(targets, self.streamConfig.certificat, NULL);
                     if (now >= 0 && now != before) {
                         nothingSelected = NO;
                         usleep(50 * 1000); // some apps write several formats one after another
@@ -4582,7 +4582,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         if (nothingSelected) {
             text = @"";
         } else if (targets.count > 0) {
-            text = BureauFetchPCClipboard(targets, self.streamConfig.serverCert, &via);
+            text = BureauFetchPCClipboard(targets, self.streamConfig.certificat, &via);
         }
         BureauDiagEvent(@"clip", @{@"op": @"copy", @"ok": @(text != nil), @"via": BureauHelperWayName(via), @"ways": @(allTargets.count),
                                    @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))});
@@ -4738,9 +4738,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         CGSize area = [self->_streamView tailleImage];
         CGSize view = self->_streamView.bounds.size;
         CGSize video = self->_streamView.bureauVideoSize;
-        BureauDiagEvent(@"stream", @{@"w": @(self.streamConfig.width), @"h": @(self.streamConfig.height),
+        BureauDiagEvent(@"stream", @{@"w": @(self.streamConfig.largeur), @"h": @(self.streamConfig.hauteur),
                                      @"video_w": @(video.width), @"video_h": @(video.height),
-                                     @"fps": @(self.streamConfig.frameRate), @"kbps": @(self.streamConfig.bitRate),
+                                     @"fps": @(self.streamConfig.imagesParSeconde), @"kbps": @(self.streamConfig.debit),
                                      @"data": @([MainFrameViewController bureauSessionInDataMode]),
                                      @"view": @[@(view.width), @(view.height)], @"area": @[@(round(area.width)), @(round(area.height))]});
         // Expected: the stream fitted in the view (the side bands of "visible edges" are normal)
@@ -4785,12 +4785,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 - (NSDictionary *)bureauLiveFigures {
     NSMutableDictionary *extra = [NSMutableDictionary dictionaryWithDictionary:[_streamMan bureauDiagStats] ?: @{}];
-    extra[@"w"] = @(self.streamConfig.width);
-    extra[@"h"] = @(self.streamConfig.height);
+    extra[@"w"] = @(self.streamConfig.largeur);
+    extra[@"h"] = @(self.streamConfig.hauteur);
     extra[@"video_w"] = @(_streamView.bureauVideoSize.width);
     extra[@"video_h"] = @(_streamView.bureauVideoSize.height);
-    extra[@"req_fps"] = @(self.streamConfig.frameRate);
-    extra[@"kbps"] = @(self.streamConfig.bitRate);
+    extra[@"req_fps"] = @(self.streamConfig.imagesParSeconde);
+    extra[@"kbps"] = @(self.streamConfig.debit);
     extra[@"data"] = @([MainFrameViewController bureauSessionInDataMode]);
     extra[@"zoom"] = @(round(_scrollView.zoomScale * 100) / 100);
     extra[@"follow_ms"] = @(round(_bureauPictureDelay * 1000));

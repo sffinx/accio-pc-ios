@@ -3,7 +3,7 @@
 
 #import <UIKit/UIKit.h>
 #import "AccioPC-Swift.h"
-#import "StreamConfiguration.h"
+#import "AccioParametresSession.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -15,7 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface AccioVueFlux : UIView <X1KitMouseDelegate, UITextFieldDelegate, UIPointerInteractionDelegate>
 
-- (void)preparer:(id<AccioVueFluxDelegue>)delegue config:(StreamConfiguration *)config;
+- (void)preparer:(id<AccioVueFluxDelegue>)delegue config:(AccioParametresSession *)config;
 
 // Partie de la vue occupée par l'image, proportions du PC conservées.
 - (CGSize)tailleImage;

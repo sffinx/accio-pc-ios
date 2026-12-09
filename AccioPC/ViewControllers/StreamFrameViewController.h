@@ -6,15 +6,15 @@
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
 //
 
-#import "Connection.h"
-#import "StreamConfiguration.h"
+#import "AccioConnexion.h"
+#import "AccioParametresSession.h"
 #import "AccioVueFlux.h"
 #import "AccioManettes.h"
 
 #import <UIKit/UIKit.h>
 
-@interface StreamFrameViewController : UIViewController <ConnectionCallbacks, AccioManettesDelegue, AccioVueFluxDelegue, UIScrollViewDelegate>
-@property (nonatomic) StreamConfiguration* streamConfig;
+@interface StreamFrameViewController : UIViewController <AccioSessionDelegue, AccioManettesDelegue, AccioVueFluxDelegue, UIScrollViewDelegate>
+@property (nonatomic) AccioParametresSession* streamConfig;
 
 -(void)updatePreferredDisplayMode:(BOOL)streamActive;
 

@@ -95,10 +95,10 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
     BOOL _encoreTouche;
 }
 
-- (void)preparer:(id<AccioVueFluxDelegue>)delegue config:(StreamConfiguration *)config {
+- (void)preparer:(id<AccioVueFluxDelegue>)delegue config:(AccioParametresSession *)config {
     _delegue = delegue;
-    _proportions = (float)config.width / (float)config.height;
-    _bureauVideoSize = CGSizeMake(config.width, config.height);
+    _proportions = (float)config.largeur / (float)config.hauteur;
+    _bureauVideoSize = CGSizeMake(config.largeur, config.hauteur);
     AccioSettings *reglages = [AccioStore.shared settings];
 
     _touchesTenues = [NSMutableSet set];
@@ -229,7 +229,7 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
 }
 
 // Accio PC: portrait support, the video layer is fitted (letterboxed) again when
-// the view size changes, like the initial sizing in VideoDecoderRenderer.
+// the view size changes, like the initial sizing in AccioRenduVideo.
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize videoSize = [self tailleImage];

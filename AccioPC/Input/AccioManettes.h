@@ -1,7 +1,7 @@
 // Accio PC — manettes et souris branchées sur l'iPhone ou l'iPad, transmises au PC.
 
 #import <Foundation/Foundation.h>
-#import "StreamConfiguration.h"
+#import "AccioParametresSession.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface AccioManettes : NSObject
 
-- (instancetype)initAvecConfig:(StreamConfiguration *)config delegue:(id<AccioManettesDelegue>)delegue;
+- (instancetype)initAvecConfig:(AccioParametresSession *)config delegue:(id<AccioManettesDelegue>)delegue;
 - (void)connexionEtablie;
 - (void)arreter;
 
@@ -25,7 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)couleur:(uint16_t)numero rouge:(uint8_t)rouge vert:(uint8_t)vert bleu:(uint8_t)bleu;
 
 // Manettes annoncées au PC au lancement : une par manette en mode multi, la première sinon.
-+ (int)masqueAuLancement:(StreamConfiguration *)config;
++ (int)masqueAuLancement:(AccioParametresSession *)config;
 - (NSUInteger)nombre;
 
 @end

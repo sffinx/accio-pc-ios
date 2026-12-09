@@ -173,19 +173,19 @@ static GCControllerButtonValueChangedHandler AccioBoutonSouris(int bouton) {
     return compatibles;
 }
 
-+ (int)masqueAuLancement:(StreamConfiguration *)config {
++ (int)masqueAuLancement:(AccioParametresSession *)config {
     // Hors mode multi, toujours la manette 1 : certains jeux gèrent mal une manette rebranchée.
-    if (!config.multiController) return 0x1;
+    if (!config.plusieursManettes) return 0x1;
     return (1 << [self manettesCompatibles].count) - 1;
 }
 
-- (instancetype)initAvecConfig:(StreamConfiguration *)config delegue:(id<AccioManettesDelegue>)delegue {
+- (instancetype)initAvecConfig:(AccioParametresSession *)config delegue:(id<AccioManettesDelegue>)delegue {
     if (!(self = [super init])) return nil;
     _delegue = delegue;
     _verrou = [[NSLock alloc] init];
     _manettes = [NSMutableDictionary dictionary];
-    _multi = config.multiController;
-    _inverserABXY = config.swapABXYButtons;
+    _multi = config.plusieursManettes;
+    _inverserABXY = config.inverserABXY;
 
     NSArray<GCController *> *presentes = [AccioManettes manettesCompatibles];
     AccioTrace(AccioInfo, @"Manettes : %lu, mode multi : %d", (unsigned long)presentes.count, _multi);
