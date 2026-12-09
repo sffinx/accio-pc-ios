@@ -107,6 +107,12 @@ jobs:
       - name: Modes écran (capacités et choix par PC)
         run: python3 BuildScripts/test-screen-modes.py
 
+      - name: Base locale (données de la version 160)
+        run: python3 BuildScripts/test-donnees.py
+
+      - name: Identité TLS neuve
+        run: python3 BuildScripts/test-identite.py
+
       - name: Go (Tailscale intégré)
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:

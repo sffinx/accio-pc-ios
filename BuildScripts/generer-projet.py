@@ -142,7 +142,7 @@ def reglages_cible(config):
         "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "iPhone Developer",
         "CURRENT_PROJECT_VERSION": "1",
         "GCC_PRECOMPILE_PREFIX_HEADER": "YES",
-        "GCC_PREFIX_HEADER": "AccioPC/AccioPC-Prefix.pch",
+        "GCC_PREFIX_HEADER": "AccioPC/Prefixe.pch",
         "HEADER_SEARCH_PATHS": [
             "$(inherited)",
             "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include",
@@ -164,7 +164,6 @@ def reglages_cible(config):
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "PROVISIONING_PROFILE": "",
         "SKIP_INSTALL": "NO",
-        "SWIFT_OBJC_BRIDGING_HEADER": "AccioPC/Input/AccioPC-Bridging-Header.h",
         "SWIFT_OBJC_INTERFACE_HEADER_NAME": "AccioPC-Swift.h",
         "SWIFT_SWIFT3_OBJC_INFERENCE": "Default",
         "SWIFT_VERSION": "5.0",
