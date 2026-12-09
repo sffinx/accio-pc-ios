@@ -1850,6 +1850,7 @@ static id BureauSheetBlock(id block) {
     UIButton *_bureauKeyRowButton;  // small button above the menu button, unfolds the row
     NSTimer *_bureauDiagTimer;      // live figures every 5 s while the diagnostic mode is on
     NSTimeInterval _bureauStreamStart; // uptime when this screen was created (connection timings)
+    BOOL _bureauLiaisonFaible; // diagnostic : dernier état de la liaison noté (« conn »)
     BureauHearthView *_bureauHearth;   // hearth while connecting, nil once the picture is there
     UIView *_bureauToast;              // message on screen, replaced by the next one
     UIView *_bureauVeil;               // dark of the hearth over the picture until the first image
@@ -2385,6 +2386,20 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [self returnToMainFrame];
     }];
     [self bureauPresentAfterFire:carte];
+}
+
+// Diagnostic : étapes de la connexion, en ms depuis l'ouverture de cet écran.
+- (void)etapeCommencee:(NSString *)etape {
+    BureauDiagEvent(@"stage", @{@"n": etape, @"ms": @([self bureauSinceStart])});
+}
+
+- (void)etape:(NSString *)etape finie:(int)statut {
+    if (statut == 0) {
+        BureauDiagEvent(@"stage_ok", @{@"n": etape, @"ms": @([self bureauSinceStart])});
+        return;
+    }
+    BureauDiagEvent(@"stage_fail", @{@"n": etape, @"ms": @([self bureauSinceStart]), @"err": @(statut)});
+    BureauDiagAnomaly(@"stage_fail", [NSString stringWithFormat:@"Échec à l'étape « %@ » (code %d).", etape, statut]);
 }
 
 - (long long)bureauSinceStart {
@@ -4369,6 +4384,17 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     }
     if ([live[@"rtt"] doubleValue] > 150) {
         BureauDiagAnomaly(@"rtt_high", [NSString stringWithFormat:@"Latence réseau élevée : %@ ms.", live[@"rtt"]]);
+    }
+    // Punktfunk ne donne pas d'état de liaison : les deux seuils ci-dessus en tiennent lieu,
+    // notés seulement quand l'état change.
+    BOOL faible = [live[@"drop_pct"] doubleValue] > 3 || [live[@"rtt"] doubleValue] > 150;
+    if (faible != _bureauLiaisonFaible) {
+        _bureauLiaisonFaible = faible;
+        BureauDiagEvent(@"conn", @{@"s": @(faible ? 1 : 0)});
+        if (faible) {
+            BureauDiagAnomaly(@"conn_poor", [NSString stringWithFormat:@"Liaison faible : %@ %% d'images perdues, %@ ms de latence.",
+                                             live[@"drop_pct"] ?: @"?", live[@"rtt"] ?: @"?"]);
+        }
     }
 }
 

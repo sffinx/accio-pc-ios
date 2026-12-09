@@ -309,6 +309,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     if (!host.length || config.nativeServerPin.length != 32 || !config.nativeClientCertificate.length ||
         !config.nativeClientKey.length || config.largeur < 2 || config.hauteur < 2 ||
         config.imagesParSeconde < 1 || config.debit < 1) {
+        [_delegue etape:@"réglages" finie:status];
         [_delegue sessionFermee:status];
         return;
     }
@@ -317,8 +318,10 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     options.host = host.UTF8String;
     options.port = config.nativePort;
     if ([host isEqual:@"127.0.0.1"]) {
+        [_delegue etapeCommencee:@"relais"];
         options.port = MBTailscaleNativeMediaPort(config.nativeRelayKey.UTF8String,
             [AccioAdresse port:config.hote], config.nativePort);
+        [_delegue etape:@"relais" finie:options.port ? PUNKTFUNK_STATUS_OK : PUNKTFUNK_STATUS_INVALID_ARG];
         if (!options.port) {
             [_delegue sessionFermee:PUNKTFUNK_STATUS_INVALID_ARG];
             return;
@@ -343,14 +346,22 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         ((options.video_codecs & PUNKTFUNK_CODEC_HEVC) ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_H264);
     if (formats & ACCIO_FORMATS_10_BITS) options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT | PUNKTFUNK_VIDEO_CAP_HDR;
     if (atomic_load(&_nativeStop)) return;
+    [_delegue etapeCommencee:@"connexion"];
     PunktfunkConnection *connection = AccioPunktfunkOpen(&options, &status);
     if (!connection) {
-        if (!atomic_load(&_nativeStop)) [_delegue sessionFermee:status];
+        if (!atomic_load(&_nativeStop)) {
+            [_delegue etape:@"connexion" finie:status];
+            [_delegue sessionFermee:status];
+        }
         return;
     }
+    [_delegue etape:@"connexion" finie:PUNKTFUNK_STATUS_OK];
 
     BOOL videoStarted = NO;
     AccioSon *son = nil;
+    // Étape en cours jusqu'à l'ouverture de la session ; un échec la note dans cleanup.
+    NSString *etape = @"format";
+    [_delegue etapeCommencee:etape];
     uint8_t codec = 0, depth = 0, chroma = 0, channels = 0;
     uint32_t width = 0, height = 0, rate = 0, sampleRate = 0;
     uint16_t frameUs = 0;
@@ -376,12 +387,17 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         status = PUNKTFUNK_STATUS_UNSUPPORTED;
         goto cleanup;
     }
+    [_delegue etape:etape finie:PUNKTFUNK_STATUS_OK];
+    etape = @"son";
+    [_delegue etapeCommencee:etape];
     son = [[AccioSon alloc] initAvecFrequence:sampleRate canaux:channels
         imagesParTampon:(uint32_t)MAX(1, MIN(UINT16_MAX, (uint64_t)sampleRate * frameUs / 1000000))];
     if (!son) {
         status = PUNKTFUNK_STATUS_IO;
         goto cleanup;
     }
+    [_delegue etape:etape finie:PUNKTFUNK_STATUS_OK];
+    etape = nil;
     if (atomic_load(&_nativeStop)) goto cleanup;
     [self demarrerRendu:rendu format:format imagesParSeconde:(int)rate connexion:connection];
     videoStarted = YES;
@@ -427,6 +443,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         }
     }
 cleanup:
+    if (etape && !atomic_load(&_nativeStop)) [_delegue etape:etape finie:status];
     SelectInput(NULL);
     if (videoStarted) for (uint16_t pad = 0; pad < 16; ++pad) {
         [_delegue vibrationManette:pad basse:0 haute:0];
