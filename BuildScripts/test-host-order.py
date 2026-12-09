@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-source = (root / "Limelight/ViewControllers/MainFrameViewController.m").read_text(encoding="utf-8")
+source = (root / "AccioPC/ViewControllers/MainFrameViewController.m").read_text(encoding="utf-8")
 start = source.index("- (NSString *)bureauChooseHero:")
 end = source.index("\n// The lead never changes", start)
 prepare_start = source.index("- (void) prepareToStreamApp:")

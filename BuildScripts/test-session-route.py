@@ -4,8 +4,8 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-manager = (root / "Limelight/Stream/StreamManager.m").read_text(encoding="utf-8")
-connection = (root / "Limelight/Stream/Connection.m").read_text(encoding="utf-8")
+manager = (root / "AccioPC/Stream/StreamManager.m").read_text(encoding="utf-8")
+connection = (root / "AccioPC/Stream/Connection.m").read_text(encoding="utf-8")
 launch = manager[manager.index("- (void)main {"):manager.index("- (void)startConnection {")]
 route = connection[connection.index("static PunktfunkConnection *nativeInput;"):
                    connection.index("int AccioSendMouseMoveEvent(")]

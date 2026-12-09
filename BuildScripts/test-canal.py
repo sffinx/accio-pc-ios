@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-utils = (root / "Limelight/Utility/Utils.m").read_text(encoding="utf-8")
+utils = (root / "AccioPC/Utility/Utils.m").read_text(encoding="utf-8")
 # Ces fonctions réelles sont compilées sans UIKit. Seuls le trousseau et l'adresse
 # de laboratoire sont fournis par le banc, pas une réécriture du transport.
 socket_code = utils[utils.index("static int BureauConnect("):utils.index('#import "BureauCanal.h"')]
@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="accio-canal-") as temporary:
                         "-out", str(work / f"{who}.pem")], check=True, capture_output=True)
     executable = work / "test-canal"
     subprocess.run(["clang", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
-                    "-framework", "Foundation", "-I", str(work), "-I", str(root / "Limelight/Utility"),
+                    "-framework", "Foundation", "-I", str(work), "-I", str(root / "AccioPC/Utility"),
                     "-I", str(openssl / "include"), "-L", str(openssl / "lib"), "-lssl", "-lcrypto",
                     str(root / "BuildScripts/Tests/canal.m"), "-o", str(executable)], check=True)
     subprocess.run([str(executable), str(work)], check=True, timeout=30)

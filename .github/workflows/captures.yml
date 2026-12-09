@@ -104,7 +104,7 @@ jobs:
       - name: Build Debug (simulateur)
         run: |
           set -o pipefail
-          xcodebuild -project Moonlight.xcodeproj -scheme Moonlight -configuration Debug \
+          xcodebuild -project AccioPC.xcodeproj -scheme AccioPC -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO 'OTHER_LDFLAGS=$(inherited) -ltsbridge -lacciocode' \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \

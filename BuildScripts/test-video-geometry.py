@@ -4,8 +4,8 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parent.parent
-view = (root / "Limelight/Input/StreamView.m").read_text(encoding="utf-8")
-renderer = (root / "Limelight/Stream/VideoDecoderRenderer.m").read_text(encoding="utf-8")
+view = (root / "AccioPC/Input/StreamView.m").read_text(encoding="utf-8")
+renderer = (root / "AccioPC/Stream/VideoDecoderRenderer.m").read_text(encoding="utf-8")
 
 
 def method(source, signature):
