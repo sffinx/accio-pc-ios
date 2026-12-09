@@ -74,7 +74,6 @@ NSDictionary<NSString *, NSData *> *AccioIdentiteNeuve(void) {
 + (void)preparer {
     @synchronized(self) {
         if (AccioCertificat && AccioP12 && AccioCle) return;
-        if (cert && p12 && key) return;
         NSArray *names = @[@"client.crt", @"client.key", @"client.p12"];
         NSMutableDictionary *identity = [NSMutableDictionary dictionary];
         NSDictionary *item = @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
