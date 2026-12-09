@@ -31,13 +31,13 @@
 			isa = PBXBuildFile;
 			fileRef = AFAD13EFED86FFDF3432CE9D /* CoreData.framework */;
 		};
-		1C49072025736A02085A56B0 /* SettingsViewController.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = F0C3E1707503F83C26DD2ADF /* SettingsViewController.m */;
-		};
 		1C7ACACA950574BF68007629 /* AccioSchema.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = A5AA9877A1AD513D9B2148BB /* AccioSchema.m */;
+		};
+		1D9B0E8FA72F42E02724052D /* AccioAppli.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 159AF0B7DD3DD212AF5A3DB0 /* AccioAppli.m */;
 		};
 		1F4CBF57A1C03511961A55F8 /* AccioOutils.m in sources */ = {
 			isa = PBXBuildFile;
@@ -47,13 +47,9 @@
 			isa = PBXBuildFile;
 			fileRef = 8C0CBC3FCF43B873D8110CFF /* AccioHost.m */;
 		};
-		22C643489FB81B42ABF76CB9 /* iPad.storyboard in ressources */ = {
+		22868965221D7B3256C91D8E /* AccioVoile.m in sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 0EA9C105B80D242C542C9A51 /* iPad.storyboard */;
-		};
-		30AF08EE576F375ADD0912FB /* Launch Screen.xib in ressources */ = {
-			isa = PBXBuildFile;
-			fileRef = C0A4D9FF7AA8A73D7937105F /* Launch Screen.xib */;
+			fileRef = 0B94CC39F6A9FA10BC8E10EF /* AccioVoile.m */;
 		};
 		363CA277EAFCC7387FCC4B0F /* Journal.m in sources */ = {
 			isa = PBXBuildFile;
@@ -71,17 +67,9 @@
 			isa = PBXBuildFile;
 			fileRef = 998B4697CF175B2BB22B5AAA /* AccioVibreur.m */;
 		};
-		53352AD10B03A9DF172EFCCD /* SWRevealViewController.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 39AE9D783C9E48A97AC2F1B8 /* SWRevealViewController.m */;
-		};
 		55D197E2F0B90A9401FEE57C /* OpenSSL in liens */ = {
 			isa = PBXBuildFile;
 			productRef = 5FBF184CC7E4C7845AEC77F6 /* OpenSSL */;
-		};
-		5E65CC7BF3816C2F15ADDD82 /* AppDelegate.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 15965CB2BF3B449FB1A740FB /* AppDelegate.m */;
 		};
 		6B9105D75BB02E93952406FD /* UIKit.framework in liens */ = {
 			isa = PBXBuildFile;
@@ -127,6 +115,14 @@
 			isa = PBXBuildFile;
 			fileRef = 01FFB7D57EF6641DBCC99190 /* AccioRenduVideo.m */;
 		};
+		9333B5D7CE882E15B613F345 /* AccioEcranSession.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 85F8D6F936137EDD7A3E810A /* AccioEcranSession.m */;
+		};
+		98B447BF106CCDA87BADDFCD /* AccioNavigation.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = A6A317F968257F93D5BE16F6 /* AccioNavigation.m */;
+		};
 		A33F36C633B8603F9981F49A /* AccioIdentite.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 4490D9B7BD3445ED6E0B117F /* AccioIdentite.m */;
@@ -134,10 +130,6 @@
 		A70ACAE10D499195A5EE7A35 /* Images.xcassets in ressources */ = {
 			isa = PBXBuildFile;
 			fileRef = ACAF3FE200D28E114FAD693D /* Images.xcassets */;
-		};
-		A868E6D34BA7B58A314F7844 /* LoadingFrameViewController.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 5A086FDEBECD46FA351489E0 /* LoadingFrameViewController.m */;
 		};
 		A99F40167E3243F1AC91FDF3 /* AccioRoutes.m in sources */ = {
 			isa = PBXBuildFile;
@@ -147,17 +139,9 @@
 			isa = PBXBuildFile;
 			fileRef = 4184791E2322895154317AC8 /* AccioSession.m */;
 		};
-		BB1633923A3B1C102548226E /* StreamFrameViewController.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 3E6EB41898BD48A35483A836 /* StreamFrameViewController.m */;
-		};
 		BEAF02E1EB5E6A73ACEDA347 /* AccioReveil.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 74496BCA769B2D239BC71580 /* AccioReveil.m */;
-		};
-		BEB6C19AD960D370978AAB11 /* iPhone.storyboard in ressources */ = {
-			isa = PBXBuildFile;
-			fileRef = 7C83FCD0D9BA321FBBC4B8D0 /* iPhone.storyboard */;
 		};
 		BF778CCFBF9F41230184AE49 /* AccioSon.m in sources */ = {
 			isa = PBXBuildFile;
@@ -175,29 +159,21 @@
 			isa = PBXBuildFile;
 			fileRef = BDDBC327A8927E5F1E5B14A8 /* AccioApp.m */;
 		};
+		D68E20EB752102B52B7BEF82 /* AccioAccueil.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 336346E79131549B64582335 /* AccioAccueil.m */;
+		};
 		D7CF8F66ADF7FE7C7F181DB9 /* CoreGraphics.framework in liens */ = {
 			isa = PBXBuildFile;
 			fileRef = D7F7C9D2B266B2E84A9DA275 /* CoreGraphics.framework */;
-		};
-		E2945425859C256470172370 /* ComputerScrollView.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 93E3A6B6E338B29CE830770A /* ComputerScrollView.m */;
 		};
 		EB748610BF73ADEB0A89BAD5 /* AccioAV1.c in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 92243264AF88BC381B135740 /* AccioAV1.c */;
 		};
-		EE901A420575F2AF2BEE32E9 /* MainFrameViewController.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 94F95DEEC1A5FA5E215DC665 /* MainFrameViewController.m */;
-		};
 		F320E28BC6C52E57EFF3BFA3 /* AccioParametresSession.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 4B2CA60A9ADBFCF7D1343B3C /* AccioParametresSession.m */;
-		};
-		F8964BCAE7F053536DEFAEEA /* UIComputerView.m in sources */ = {
-			isa = PBXBuildFile;
-			fileRef = 122421E348B0BD6819287939 /* UIComputerView.m */;
 		};
 		FD6468D7F3EA9B17547E58CD /* AccioStore.m in sources */ = {
 			isa = PBXBuildFile;
@@ -227,12 +203,12 @@
 			path = BureauAssociation.h;
 			sourceTree = "<group>";
 		};
-		0EA9C105B80D242C542C9A51 /* iPad.storyboard */ = {
+		0B94CC39F6A9FA10BC8E10EF /* AccioVoile.m */ = {
 			isa = PBXFileReference;
-			lastKnownFileType = file.storyboard;
-			name = iPad.storyboard;
-			path = iPad.storyboard;
-			sourceTree = SOURCE_ROOT;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioVoile.m;
+			sourceTree = "<group>";
 		};
 		101CC1A44D7E964068DA0026 /* Foundation.framework */ = {
 			isa = PBXFileReference;
@@ -240,20 +216,6 @@
 			name = Foundation.framework;
 			path = System/Library/Frameworks/Foundation.framework;
 			sourceTree = SDKROOT;
-		};
-		122421E348B0BD6819287939 /* UIComputerView.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = UIComputerView.m;
-			sourceTree = "<group>";
-		};
-		1421AF2C9410B0476231895D /* UIComputerView.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = UIComputerView.h;
-			sourceTree = "<group>";
 		};
 		14E7B7198D48FAC300DDA064 /* AccioToucherDirect.h */ = {
 			isa = PBXFileReference;
@@ -269,11 +231,11 @@
 			path = AccioDecouverte.h;
 			sourceTree = "<group>";
 		};
-		15965CB2BF3B449FB1A740FB /* AppDelegate.m */ = {
+		159AF0B7DD3DD212AF5A3DB0 /* AccioAppli.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
-			path = AppDelegate.m;
+			path = AccioAppli.m;
 			sourceTree = "<group>";
 		};
 		17CD0C60BF6EC4177B426AD6 /* AccioConnexion.h */ = {
@@ -281,13 +243,6 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioConnexion.h;
-			sourceTree = "<group>";
-		};
-		188CE8E0C69069D123978C06 /* AppDelegate.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = AppDelegate.h;
 			sourceTree = "<group>";
 		};
 		1973F3431325AC8084B18A34 /* AccioVoisinage.m */ = {
@@ -354,26 +309,19 @@
 			path = AccioStore.m;
 			sourceTree = "<group>";
 		};
+		336346E79131549B64582335 /* AccioAccueil.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioAccueil.m;
+			sourceTree = "<group>";
+		};
 		3770C4FC47620028EA9A8CAE /* CoreMotion.framework */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = wrapper.framework;
 			name = CoreMotion.framework;
 			path = System/Library/Frameworks/CoreMotion.framework;
 			sourceTree = SDKROOT;
-		};
-		39AE9D783C9E48A97AC2F1B8 /* SWRevealViewController.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = SWRevealViewController.m;
-			sourceTree = "<group>";
-		};
-		3E6EB41898BD48A35483A836 /* StreamFrameViewController.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = StreamFrameViewController.m;
-			sourceTree = "<group>";
 		};
 		3F5278A1F4FCA7BC753BC024 /* AccioReveil.h */ = {
 			isa = PBXFileReference;
@@ -452,20 +400,6 @@
 			path = AccioAV1.h;
 			sourceTree = "<group>";
 		};
-		5929187594E8CD07AA5849F7 /* StreamFrameViewController.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = StreamFrameViewController.h;
-			sourceTree = "<group>";
-		};
-		5A086FDEBECD46FA351489E0 /* LoadingFrameViewController.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = LoadingFrameViewController.m;
-			sourceTree = "<group>";
-		};
 		5BE0F652D02C7294E0E4AAD1 /* AccioSonde.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -486,6 +420,13 @@
 			name = CoreFoundation.framework;
 			path = System/Library/Frameworks/CoreFoundation.framework;
 			sourceTree = SDKROOT;
+		};
+		615636EDA325865BD6F45530 /* AccioNavigation.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioNavigation.h;
+			sourceTree = "<group>";
 		};
 		638F4487D4044FCAA47E2315 /* BureauPalette.h */ = {
 			isa = PBXFileReference;
@@ -522,13 +463,6 @@
 			path = AccioReveil.m;
 			sourceTree = "<group>";
 		};
-		7C83FCD0D9BA321FBBC4B8D0 /* iPhone.storyboard */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = file.storyboard;
-			name = iPhone.storyboard;
-			path = iPhone.storyboard;
-			sourceTree = SOURCE_ROOT;
-		};
 		80A4116DCD961E8F72F38BCD /* BureauMotion.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -543,18 +477,18 @@
 			path = AccioVueFlux.h;
 			sourceTree = "<group>";
 		};
-		82A0418C83866C65E04A3E2A /* ComputerScrollView.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = ComputerScrollView.h;
-			sourceTree = "<group>";
-		};
 		84CDEAD66CA7D11F98279E14 /* AccioSon.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
 			path = AccioSon.m;
+			sourceTree = "<group>";
+		};
+		85F8D6F936137EDD7A3E810A /* AccioEcranSession.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioEcranSession.m;
 			sourceTree = "<group>";
 		};
 		87C804BFACBEF8F6F89A116E /* BureauFire.h */ = {
@@ -585,6 +519,19 @@
 			path = AccioClavier.m;
 			sourceTree = "<group>";
 		};
+		8FB2B127BC055B1E5169CE0D /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		909A2C28CD4523A76A71CAA5 /* AccioAppli.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioAppli.h;
+			sourceTree = "<group>";
+		};
 		92243264AF88BC381B135740 /* AccioAV1.c */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -606,26 +553,12 @@
 			path = BureauMessageCard.h;
 			sourceTree = "<group>";
 		};
-		93E3A6B6E338B29CE830770A /* ComputerScrollView.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = ComputerScrollView.m;
-			sourceTree = "<group>";
-		};
 		93F3FBF8E1B0C90A1650313C /* UIKit.framework */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = wrapper.framework;
 			name = UIKit.framework;
 			path = System/Library/Frameworks/UIKit.framework;
 			sourceTree = SDKROOT;
-		};
-		94F95DEEC1A5FA5E215DC665 /* MainFrameViewController.m */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = MainFrameViewController.m;
-			sourceTree = "<group>";
 		};
 		998B4697CF175B2BB22B5AAA /* AccioVibreur.m */ = {
 			isa = PBXFileReference;
@@ -676,6 +609,13 @@
 			path = StreamTypes.h;
 			sourceTree = "<group>";
 		};
+		A6A317F968257F93D5BE16F6 /* AccioNavigation.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioNavigation.m;
+			sourceTree = "<group>";
+		};
 		A6F522CD82FAB546C81401D3 /* BureauCanal.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -694,13 +634,6 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioSon.h;
-			sourceTree = "<group>";
-		};
-		AE0A3E189829ADF391922553 /* SettingsViewController.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = SettingsViewController.h;
 			sourceTree = "<group>";
 		};
 		AE9BF7EF00A2D46ACD4E81D0 /* BureauDiag.h */ = {
@@ -724,19 +657,19 @@
 			path = AccioRoutes.m;
 			sourceTree = "<group>";
 		};
+		B9D2F6A43DFA07EBBA1893CB /* AccioEcranSession.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioEcranSession.h;
+			sourceTree = "<group>";
+		};
 		BDDBC327A8927E5F1E5B14A8 /* AccioApp.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
 			path = AccioApp.m;
 			sourceTree = "<group>";
-		};
-		C0A4D9FF7AA8A73D7937105F /* Launch Screen.xib */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = file.xib;
-			name = "Launch Screen.xib";
-			path = "Launch Screen.xib";
-			sourceTree = SOURCE_ROOT;
 		};
 		C1A70B29488C744B57649096 /* AccioRenduVideo.h */ = {
 			isa = PBXFileReference;
@@ -750,12 +683,6 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioVibreur.h;
-			sourceTree = "<group>";
-		};
-		C74D4086206988D85005FD09 /* AccioPC-Info.plist */ = {
-			isa = PBXFileReference;
-			lastKnownFileType = text.plist.xml;
-			path = "AccioPC-Info.plist";
 			sourceTree = "<group>";
 		};
 		CABE3EC986DE1AFF8B31D110 /* Journal.m */ = {
@@ -785,6 +712,13 @@
 			name = CoreGraphics.framework;
 			path = System/Library/Frameworks/CoreGraphics.framework;
 			sourceTree = SDKROOT;
+		};
+		D8204EF8C6EC47A04DA3220B /* AccioVoile.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioVoile.h;
+			sourceTree = "<group>";
 		};
 		D9DB9016E749F32B0F8E58D9 /* AccioDecouverte.m */ = {
 			isa = PBXFileReference;
@@ -857,11 +791,11 @@
 			path = libs/acciopunktfunk/src/accio_punktfunk.c;
 			sourceTree = SOURCE_ROOT;
 		};
-		F0C3E1707503F83C26DD2ADF /* SettingsViewController.m */ = {
+		F235315B13D4B54E374085FE /* AccioAccueil.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.objc;
-			path = SettingsViewController.m;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioAccueil.h;
 			sourceTree = "<group>";
 		};
 		F358AEA32A2A0D4540F3B6C9 /* AccioOutils.m */ = {
@@ -869,27 +803,6 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
 			path = AccioOutils.m;
-			sourceTree = "<group>";
-		};
-		F67A7E84A776046BDA5850F9 /* MainFrameViewController.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = MainFrameViewController.h;
-			sourceTree = "<group>";
-		};
-		F9AA41840A96B3E56DABACDD /* SWRevealViewController.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = SWRevealViewController.h;
-			sourceTree = "<group>";
-		};
-		FCF640E5C9237576BEEC1548 /* LoadingFrameViewController.h */ = {
-			isa = PBXFileReference;
-			fileEncoding = 4;
-			lastKnownFileType = sourcecode.c.h;
-			path = LoadingFrameViewController.h;
 			sourceTree = "<group>";
 		};
 /* End PBXFileReference section */
@@ -912,23 +825,6 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		17D8B8EC11555FE06462E8BB /* ViewControllers */ = {
-			isa = PBXGroup;
-			children = (
-				FCF640E5C9237576BEEC1548 /* LoadingFrameViewController.h */,
-				5A086FDEBECD46FA351489E0 /* LoadingFrameViewController.m */,
-				F67A7E84A776046BDA5850F9 /* MainFrameViewController.h */,
-				94F95DEEC1A5FA5E215DC665 /* MainFrameViewController.m */,
-				F9AA41840A96B3E56DABACDD /* SWRevealViewController.h */,
-				39AE9D783C9E48A97AC2F1B8 /* SWRevealViewController.m */,
-				AE0A3E189829ADF391922553 /* SettingsViewController.h */,
-				F0C3E1707503F83C26DD2ADF /* SettingsViewController.m */,
-				5929187594E8CD07AA5849F7 /* StreamFrameViewController.h */,
-				3E6EB41898BD48A35483A836 /* StreamFrameViewController.m */,
-			);
-			path = ViewControllers;
-			sourceTree = "<group>";
-		};
 		1E3B18DF2D6C7437A463BBCF /* Compatibility */ = {
 			isa = PBXGroup;
 			children = (
@@ -942,9 +838,6 @@
 			children = (
 				ED4AE0958CC5A6914B2842EA /* accio_punktfunk.c */,
 				2152B1D232C45C5AFDDDDB4C /* X1Kit.swift */,
-				C0A4D9FF7AA8A73D7937105F /* Launch Screen.xib */,
-				7C83FCD0D9BA321FBBC4B8D0 /* iPhone.storyboard */,
-				0EA9C105B80D242C542C9A51 /* iPad.storyboard */,
 			);
 			name = Externes;
 			sourceTree = "<group>";
@@ -998,24 +891,20 @@
 		AED6BD686F21BC5B12868B0F /* AccioPC */ = {
 			isa = PBXGroup;
 			children = (
-				C74D4086206988D85005FD09 /* AccioPC-Info.plist */,
-				188CE8E0C69069D123978C06 /* AppDelegate.h */,
-				15965CB2BF3B449FB1A740FB /* AppDelegate.m */,
+				909A2C28CD4523A76A71CAA5 /* AccioAppli.h */,
+				159AF0B7DD3DD212AF5A3DB0 /* AccioAppli.m */,
 				1E3B18DF2D6C7437A463BBCF /* Compatibility */,
-				82A0418C83866C65E04A3E2A /* ComputerScrollView.h */,
-				93E3A6B6E338B29CE830770A /* ComputerScrollView.m */,
 				BE14F8963E2A080A02028B45 /* Crypto */,
 				D472FE89DD88768B969980C7 /* Donnees */,
+				EDA229ACB9743800CEEEDAA8 /* Ecrans */,
 				ACAF3FE200D28E114FAD693D /* Images.xcassets */,
+				8FB2B127BC055B1E5169CE0D /* Info.plist */,
 				39CAB594E8DCEDD1737898D2 /* Input */,
 				A24779A255ECDC289DFA07BB /* Lancement.m */,
 				C69F20254CF1B8467B466F5C /* Network */,
 				1F46DA74E3C3FCDF6E093B5D /* Prefixe.pch */,
 				F51E0B6973D03B4FABA82ED0 /* Stream */,
-				1421AF2C9410B0476231895D /* UIComputerView.h */,
-				122421E348B0BD6819287939 /* UIComputerView.m */,
 				550B84D290C933187FEAD833 /* Utility */,
-				17D8B8EC11555FE06462E8BB /* ViewControllers */,
 			);
 			path = AccioPC;
 			sourceTree = "<group>";
@@ -1064,6 +953,21 @@
 				32CA174CA0E42F2C8DCA261F /* AccioStore.m */,
 			);
 			path = Donnees;
+			sourceTree = "<group>";
+		};
+		EDA229ACB9743800CEEEDAA8 /* Ecrans */ = {
+			isa = PBXGroup;
+			children = (
+				F235315B13D4B54E374085FE /* AccioAccueil.h */,
+				336346E79131549B64582335 /* AccioAccueil.m */,
+				B9D2F6A43DFA07EBBA1893CB /* AccioEcranSession.h */,
+				85F8D6F936137EDD7A3E810A /* AccioEcranSession.m */,
+				615636EDA325865BD6F45530 /* AccioNavigation.h */,
+				A6A317F968257F93D5BE16F6 /* AccioNavigation.m */,
+				D8204EF8C6EC47A04DA3220B /* AccioVoile.h */,
+				0B94CC39F6A9FA10BC8E10EF /* AccioVoile.m */,
+			);
+			path = Ecrans;
 			sourceTree = "<group>";
 		};
 		F1102588BB63593F2251A4A7 /* Bibliothèques */ = {
@@ -1173,9 +1077,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				A70ACAE10D499195A5EE7A35 /* Images.xcassets in ressources */,
-				30AF08EE576F375ADD0912FB /* Launch Screen.xib in ressources */,
-				BEB6C19AD960D370978AAB11 /* iPhone.storyboard in ressources */,
-				22C643489FB81B42ABF76CB9 /* iPad.storyboard in ressources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1206,14 +1107,17 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5E65CC7BF3816C2F15ADDD82 /* AppDelegate.m in sources */,
-				E2945425859C256470172370 /* ComputerScrollView.m in sources */,
+				1D9B0E8FA72F42E02724052D /* AccioAppli.m in sources */,
 				A33F36C633B8603F9981F49A /* AccioIdentite.m in sources */,
 				D586335BBCD2967249A9228F /* AccioApp.m in sources */,
 				21837213621C138C100F8EC1 /* AccioHost.m in sources */,
 				6BDB0C16B5336498E3F0B18F /* AccioProfil.m in sources */,
 				1C7ACACA950574BF68007629 /* AccioSchema.m in sources */,
 				FD6468D7F3EA9B17547E58CD /* AccioStore.m in sources */,
+				D68E20EB752102B52B7BEF82 /* AccioAccueil.m in sources */,
+				9333B5D7CE882E15B613F345 /* AccioEcranSession.m in sources */,
+				98B447BF106CCDA87BADDFCD /* AccioNavigation.m in sources */,
+				22868965221D7B3256C91D8E /* AccioVoile.m in sources */,
 				3C9FFF82031DBC916C10DAC8 /* AccioClavier.m in sources */,
 				76D4AE5E7237C3F9497C2190 /* AccioManettes.m in sources */,
 				C43B317DC2F51C04595FA46C /* AccioPaveTactile.m in sources */,
@@ -1233,15 +1137,9 @@
 				8FD1E395E5746114B6C79D13 /* AccioRenduVideo.m in sources */,
 				AC49D3582963DA8BC0DF3AFC /* AccioSession.m in sources */,
 				BF778CCFBF9F41230184AE49 /* AccioSon.m in sources */,
-				F8964BCAE7F053536DEFAEEA /* UIComputerView.m in sources */,
 				1F4CBF57A1C03511961A55F8 /* AccioOutils.m in sources */,
 				CB60035E2E15516C77AF3F65 /* BureauServices.m in sources */,
 				363CA277EAFCC7387FCC4B0F /* Journal.m in sources */,
-				A868E6D34BA7B58A314F7844 /* LoadingFrameViewController.m in sources */,
-				EE901A420575F2AF2BEE32E9 /* MainFrameViewController.m in sources */,
-				53352AD10B03A9DF172EFCCD /* SWRevealViewController.m in sources */,
-				1C49072025736A02085A56B0 /* SettingsViewController.m in sources */,
-				BB1633923A3B1C102548226E /* StreamFrameViewController.m in sources */,
 				82005AE5F254F5944C1992AC /* accio_punktfunk.c in sources */,
 				6E2A5C5E20E510E962884A06 /* X1Kit.swift in sources */,
 			);
@@ -1325,7 +1223,7 @@
 					"$(PROJECT_DIR)/libs/**",
 					"$(PROJECT_DIR)/AccioPC/Stream",
 				);
-				INFOPLIST_FILE = "AccioPC/AccioPC-Info.plist";
+				INFOPLIST_FILE = AccioPC/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1397,7 +1295,7 @@
 					"$(PROJECT_DIR)/libs/**",
 					"$(PROJECT_DIR)/AccioPC/Stream",
 				);
-				INFOPLIST_FILE = "AccioPC/AccioPC-Info.plist";
+				INFOPLIST_FILE = AccioPC/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (

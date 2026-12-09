@@ -26,7 +26,7 @@ SOURCES_EXTERNES = [
     "X1Kit/Sources/X1Kit/X1Kit.swift",
 ]
 # Ressources hors du dossier de l'appli.
-RESSOURCES_EXTERNES = ["Launch Screen.xib", "iPhone.storyboard", "iPad.storyboard"]
+RESSOURCES_EXTERNES = []
 # Bibliothèques statiques fournies dans le dépôt, liées à l'appli.
 ARCHIVES = []
 # Bibliothèques du système liées explicitement (les autres viennent des modules Clang).
@@ -141,7 +141,7 @@ def reglages_cible(config):
             "$(PROJECT_DIR)/libs/**",
             "$(PROJECT_DIR)/AccioPC/Stream",
         ],
-        "INFOPLIST_FILE": "AccioPC/AccioPC-Info.plist",
+        "INFOPLIST_FILE": "AccioPC/Info.plist",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.games",
         "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
         "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks"],
