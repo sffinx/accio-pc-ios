@@ -1,7 +1,7 @@
 #import "../Stream/StreamInput.h"
 //
 //  StreamFrameViewController.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 1/18/14.
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
@@ -49,7 +49,7 @@ static NSString *const BUREAU_SHOW_DATA_KEY = @"MoonlightBureauShowData";
 - (id)initWithRefreshRate:(float)arg1 videoDynamicRange:(int)arg2;
 @end
 
-// Moonlight Bureau: in Chrome Remote Desktop (Chromium remoting/ios/client_gestures.mm and
+// Accio PC: in Chrome Remote Desktop (Chromium remoting/ios/client_gestures.mm and
 // client/gesture_interpreter.cc) a two-finger scroll only sends the wheel: the view never
 // moves during it, and zoom and scroll exclude each other. Here the zoomed image lives in a
 // UIScrollView whose own pinch and pan also moved it with the fingers; disabling them was
@@ -1837,7 +1837,7 @@ static id BureauSheetBlock(id block) {
     
     UIScreenEdgePanGestureRecognizer *_exitSwipeRecognizer;
 
-    // Moonlight Bureau toolbar
+    // Accio PC toolbar
     UIButton *_bureauHandle;
     UIVisualEffectView *_bureauBar;
     UIScrollView *_bureauKeysRow;
@@ -1985,7 +1985,7 @@ static id BureauSheetBlock(id block) {
     _exitSwipeRecognizer.delaysTouchesBegan = NO;
     _exitSwipeRecognizer.delaysTouchesEnded = NO;
     
-    // Moonlight Bureau: no left-edge swipe to disconnect (too easy to trigger by mistake);
+    // Accio PC: no left-edge swipe to disconnect (too easy to trigger by mistake);
     // disconnecting goes through the toolbar button, with a confirmation.
     // [self.view addGestureRecognizer:_exitSwipeRecognizer];
     
@@ -2037,14 +2037,14 @@ static id BureauSheetBlock(id block) {
 #endif
     
     // Scroll and zoom in absolute touch mode.
-    // Moonlight Bureau: also pinch-to-zoom in trackpad mode on iOS. There, two-finger
+    // Accio PC: also pinch-to-zoom in trackpad mode on iOS. There, two-finger
     // dragging stays the mouse wheel (no manual pan) and the zoomed view follows the
     // cursor tracked by RelativeTouchHandler.
     if (_settings.absoluteTouchMode || !TARGET_OS_TV) {
         BureauStreamScrollView *bureauScroll = [[BureauStreamScrollView alloc] initWithFrame:self.view.frame];
         bureauScroll.bureauNoBuiltInGestures = !_settings.absoluteTouchMode;
         _scrollView = bureauScroll;
-        // Moonlight Bureau: no automatic insets for the notch / home bar. They differ between
+        // Accio PC: no automatic insets for the notch / home bar. They differ between
         // portrait and landscape and shifted the image (with some play) after each rotation.
         // The only inset is ours, for the keyboard (bureauUpdateKeyboardOverlap).
         _scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -2135,7 +2135,7 @@ static id BureauSheetBlock(id block) {
     return _streamView;
 }
 
-// Moonlight Bureau: viewport of Chrome Remote Desktop's trackpad mode
+// Accio PC: viewport of Chrome Remote Desktop's trackpad mode
 // (Chromium remoting/client/input/trackpad_input_strategy.cc, ui/desktop_viewport.cc):
 // - the center of the visible part is the cursor (SetViewportCenter after every pan and zoom
 //   step), so the image moves under a still cursor; pinch-zoom turns around it (HandleZoom);
@@ -2420,7 +2420,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [_inactivityTimer invalidate];
     }
     
-    // Moonlight Bureau: the session stays open while inactive or in the background
+    // Accio PC: the session stays open while inactive or in the background
     // (see applicationDidEnterBackground:), no 60-second limit
     [self bureauShowPrivacyBlur];
     if ((YES)) {
@@ -2472,7 +2472,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 // This fires when the home button is pressed
 - (void)applicationDidEnterBackground:(UIApplication *)application {
-    // Moonlight Bureau: the stream stays connected in the background (UIBackgroundModes
+    // Accio PC: the stream stays connected in the background (UIBackgroundModes
     // audio: iOS keeps an app running while it plays sound; the PC's sound, or silence
     // when muted, keeps playing). Back in the app, the PC screen is still there.
     // After 30 minutes in the background the session is closed to save data and battery;
@@ -2497,7 +2497,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         _inactivityTimer = nil;
     }
 
-    // Moonlight Bureau: coming back to the app reconnects to the PC session
+    // Accio PC: coming back to the app reconnects to the PC session
     [MainFrameViewController bureauRequestResume];
     [self returnToMainFrame];
 }
@@ -3035,7 +3035,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 // Require a confirmation when streaming to activate a system gesture
 // All edges: a swipe from an edge (home at the bottom, notifications at the top) first goes to
-// the PC as a mouse move; the system gesture needs a second swipe. Moonlight Bureau: this only
+// the PC as a mouse move; the system gesture needs a second swipe. Accio PC: this only
 // works since the navigation and reveal controllers forward it to this screen (end of file).
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
     return UIRectEdgeAll;
@@ -3062,7 +3062,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     return YES;
 }
 
-// Moonlight Bureau: the stream follows the phone (portrait or landscape, like Chrome Remote
+// Accio PC: the stream follows the phone (portrait or landscape, like Chrome Remote
 // Desktop), or stays locked in the orientation chosen with the toolbar's lock button.
 static NSString *const BUREAU_ORIENTATION_LOCK_KEY = @"MoonlightBureauOrientationLock";
 
@@ -3222,7 +3222,7 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = @"MoonlightBureauOrientatio
     return [GCMouse mice].count > 0;
 }
 
-#pragma mark - Moonlight Bureau toolbar
+#pragma mark - Accio PC toolbar
 // Translucent toolbar in the spirit of Chrome Remote Desktop: a small handle at the top
 // shows/hides it, it hides itself after a few seconds unless pinned. It gives a text
 // composer above the iOS keyboard (accents, dictation and autocorrect are composed on the
@@ -5108,7 +5108,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 @end
 
-// Moonlight Bureau: containers ask the visible screen which orientations it supports
+// Accio PC: containers ask the visible screen which orientations it supports
 // (navigation controller -> top screen, reveal controller -> front screen).
 @implementation UINavigationController (MoonlightBureauOrientation)
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {

@@ -1,6 +1,6 @@
 //
 //  StreamFrameViewController.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 1/18/14.
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
@@ -17,7 +17,7 @@
 
 -(void)updatePreferredDisplayMode:(BOOL)streamActive;
 
-// Moonlight Bureau diagnostic: figures of the session on display (nil when none)
+// Accio PC diagnostic: figures of the session on display (nil when none)
 + (NSDictionary *)bureauCurrentLiveFigures;
 
 @end

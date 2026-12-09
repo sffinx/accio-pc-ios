@@ -1,6 +1,6 @@
 //
 //  MainFrameViewController.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 1/17/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -19,7 +19,7 @@
 @property (weak, nonatomic) IBOutlet UIBarButtonItem *settingsButton;
 @property (weak, nonatomic) IBOutlet UIBarButtonItem *upButton;
 
-// Moonlight Bureau: reconnect when the app comes back from the background
+// Accio PC: reconnect when the app comes back from the background
 + (void)bureauRequestResume;
 + (void)bureauCancelResume;
 

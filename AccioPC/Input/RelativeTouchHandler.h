@@ -1,6 +1,6 @@
 //
 //  RelativeTouchHandler.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Cameron Gutman on 11/1/20.
 //  Copyright © 2020 Moonlight Game Streaming Project. All rights reserved.
@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 -(id)initWithView:(StreamView*)view;
 
-// Moonlight Bureau: places the PC cursor where the trackpad believes it is (center at first),
+// Accio PC: places the PC cursor where the trackpad believes it is (center at first),
 // so the first finger movement does not make it jump across the screen
 - (void)bureauSyncCursor;
 

@@ -1,6 +1,6 @@
 //
 //  Logger.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 2/10/15.
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.

@@ -1,7 +1,7 @@
 #import "../Stream/StreamInput.h"
 //
 //  StreamView.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Cameron Gutman on 10/19/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -183,7 +183,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     [self layoutIfNeeded];
 }
 
-// Moonlight Bureau: portrait support, the video layer is fitted (letterboxed) again when
+// Accio PC: portrait support, the video layer is fitted (letterboxed) again when
 // the view size changes, like the initial sizing in VideoDecoderRenderer.
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -377,7 +377,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         [touchHandler touchesBegan:touches withEvent:event];
         
         if ([[event allTouches] count] == 3) {
-            // Moonlight Bureau: in trackpad mode, three fingers open or close the direct keyboard
+            // Accio PC: in trackpad mode, three fingers open or close the direct keyboard
             if ([touchHandler isKindOfClass:[RelativeTouchHandler class]]) {
                 [[NSNotificationCenter defaultCenter] postNotificationName:@"MoonlightBureauToggleKeyboard" object:nil];
             } else
@@ -419,7 +419,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 
 - (UIBarButtonItem *)createButtonWithImageNamed:(NSString *)imageName backgroundColor:(UIColor *)backgroundColor target:(id)target action:(SEL)action keyCode:(NSInteger)keyCode isToggleable:(BOOL)isToggleable {
     UIImage *image = [UIImage imageNamed:imageName];
-    // Moonlight Bureau: the close (X) key in red
+    // Accio PC: the close (X) key in red
     if (keyCode == 0) {
         image = [image imageWithTintColor:UIColor.systemRedColor renderingMode:UIImageRenderingModeAlwaysOriginal];
     }
@@ -441,7 +441,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     objc_setAssociatedObject(button, "isToggleable", @(isToggleable), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(button, "isOn", @(NO), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIBarButtonItem *barButton = [[UIBarButtonItem alloc] initWithCustomView:button];
-    // Moonlight Bureau: on iOS 26+ each item gets a glass capsule that misaligns the key icons
+    // Accio PC: on iOS 26+ each item gets a glass capsule that misaligns the key icons
     if (@available(iOS 26.0, *)) {
         barButton.hidesSharedBackground = YES;
     }

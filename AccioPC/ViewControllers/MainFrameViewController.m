@@ -1,5 +1,5 @@
 //  MainFrameViewController.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 1/17/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -134,7 +134,7 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice"
 
 #include "StreamTypes.h"
 
-// Moonlight Bureau: gradient background whose layer always has the view's size (rotation
+// Accio PC: gradient background whose layer always has the view's size (rotation
 // included). A sublayer kept the old width after a rotation: a lighter band cut on one side.
 @interface BureauGradientView : UIView
 @end
@@ -184,7 +184,7 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = @"MoonlightBureauDataModeChoice"
 @end
 
 
-#pragma mark - Moonlight Bureau: native settings sheet
+#pragma mark - Accio PC: native settings sheet
 
 // Blocks kept in dictionaries must live on the heap
 static id BureauCopy(id block) {
@@ -5671,7 +5671,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     NSCache* _boxArtCache;
     bool _background;
     NSUInteger _catalogueGeneration;
-    // Moonlight Bureau: launch the PC's app as soon as its list is known (shortcut, resume)
+    // Accio PC: launch the PC's app as soon as its list is known (shortcut, resume)
     NSDate* _bureauAutoLaunchUntil;
     NSArray<TemporaryHost*>* _bureauHostRows;   // PCs shown in the list, in order
     NSString* _bureauListSignature;             // what the rows showed at the last refresh
@@ -5825,7 +5825,7 @@ static NSMutableSet* hostList;
 - (void)disableUpButton {
     [self->_upButton setTitle:nil];
     [self->_upButton setImage:nil];
-    // Moonlight Bureau: an untitled bar button still draws an empty glass capsule on iOS 26+
+    // Accio PC: an untitled bar button still draws an empty glass capsule on iOS 26+
     if (@available(iOS 16.0, *)) {
         self->_upButton.hidden = YES;
     }
@@ -6089,7 +6089,7 @@ static NSMutableSet* hostList;
     }
     
     void (^showLoading)(void (^)(void)) = ^(void (^work)(void)) {
-        // Moonlight Bureau: a refresh nobody asked for (back from a session, relay up) runs
+        // Accio PC: a refresh nobody asked for (back from a session, relay up) runs
         // quietly; the list row shows the state
         if (view == nil) {
             work();
@@ -6547,7 +6547,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _streamConfig.width = [streamSettings.width intValue];
     
     _streamConfig.bitRate = [streamSettings.bitrate intValue];
-    // Moonlight Bureau data mode, decided at each connection. Same definition (text stays
+    // Accio PC data mode, decided at each connection. Same definition (text stays
     // sharp); 60 images/s instead of 120 (a desktop does not need more, and it halves the
     // frames to send); bitrate ceiling lowered. A still desktop costs almost nothing in HEVC:
     // the ceiling only matters for video and scrolling.
@@ -6780,7 +6780,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     // If we moved back to the center position, we should save the settings
     if (position == FrontViewPositionLeft) {
         [(SettingsViewController*)[revealController rearViewController] saveSettings];
-        // Moonlight Bureau: back from the settings, the PC cards (or the app tiles) are laid
+        // Accio PC: back from the settings, the PC cards (or the app tiles) are laid
         // out again from scratch; they could stay missing after the panel closed
         [self bureauReloadList];
     }
@@ -6848,12 +6848,12 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     [self disableUpButton];
     
     // Set the gesture
-    // Moonlight Bureau: the gradient runs under the (transparent) navigation bar too
+    // Accio PC: the gradient runs under the (transparent) navigation bar too
     self.extendedLayoutIncludesOpaqueBars = YES;
     self.edgesForExtendedLayout = UIRectEdgeAll;
     self.navigationController.navigationBar.translucent = YES;
 
-    // Moonlight Bureau: in-app Tailscale status (green: connected, orange: login needed)
+    // Accio PC: in-app Tailscale status (green: connected, orange: login needed)
     _bureauTailscaleItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"network"]
                                                             style:UIBarButtonItemStylePlain
                                                            target:self
@@ -6864,7 +6864,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _bureauTailscaleTimer = [NSTimer scheduledTimerWithTimeInterval:2 target:self selector:@selector(bureauPollTailscale) userInfo:nil repeats:YES];
     [self bureauPollTailscale];
 
-    // Moonlight Bureau: no sideways swipe (it moved the whole screen); gear button only
+    // Accio PC: no sideways swipe (it moved the whole screen); gear button only
     [_settingsButton setTitle:nil];
     [_settingsButton setImage:[UIImage systemImageNamed:@"gearshape"]];
     _settingsButton.accessibilityLabel = @"Réglages";
@@ -6974,7 +6974,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
             delegate.shortcutCompletionHandler = nil;
         }
         
-        // Moonlight Bureau: the home-screen shortcut connects straight to the PC
+        // Accio PC: the home-screen shortcut connects straight to the PC
         // (running app, otherwise "Desktop"), instead of only opening its app list
         if (matchingHost != nil) {
             _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:60];
@@ -6983,7 +6983,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     }
 }
 
-#pragma mark Moonlight Bureau: in-app Tailscale
+#pragma mark Accio PC: in-app Tailscale
 
 - (void)bureauPollTailscale {
     char *raw = MBTailscaleStatus();
@@ -7592,7 +7592,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewReminde
     [[self activeViewController] presentViewController:confirm animated:YES completion:nil];
 }
 
-#pragma mark Moonlight Bureau: data mode
+#pragma mark Accio PC: data mode
 
 
 // Watches the network: mobile data or a phone hotspot ("expensive"), or iOS Low Data Mode
@@ -7655,7 +7655,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = @"MoonlightBureauRenewReminde
     return BureauPathConstrained ? 4000 : 6000;
 }
 
-#pragma mark Moonlight Bureau: close the PC session from the home screen
+#pragma mark Accio PC: close the PC session from the home screen
 
 static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
 
@@ -7995,7 +7995,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     }];
 }
 
-#pragma mark Moonlight Bureau: native PC list
+#pragma mark Accio PC: native PC list
 
 // "Mes PC": the title with the gear, then one card per PC in sections ("Disponible(s)",
 // "Hors ligne", "À appairer", each hidden when empty) and "Ajouter un PC" at the bottom, within
@@ -8165,7 +8165,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     }
 }
 
-#pragma mark Moonlight Bureau: the PC in the lead (0.11.0-alpha, "Le foyer")
+#pragma mark Accio PC: the PC in the lead (0.11.0-alpha, "Le foyer")
 
 // Hearth of the lead: 16 % of the screen's height between 96 and 148 pt (SE 107, mini 130, Pro Max
 // 148); in landscape on the left, 26 % between 80 and 112 pt; with the largest text sizes, 120 at
@@ -8552,7 +8552,7 @@ static NSString *BureauQuitNativeHost(TemporaryHost *host, NSString *address) {
     [self bureauRefreshTrack];
 }
 
-#pragma mark Moonlight Bureau: pull to refresh
+#pragma mark Accio PC: pull to refresh
 
 static const CGFloat BureauRefreshPull = 96;   // pull that fills the ring
 static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs are looked for
@@ -8870,7 +8870,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
         && _bureauAutoLaunchUntil != nil && [_bureauAutoLaunchUntil timeIntervalSinceNow] > 0;
 }
 
-#pragma mark Moonlight Bureau: reachable everywhere or on the same network only
+#pragma mark Accio PC: reachable everywhere or on the same network only
 
 // Native PCs each own a relay; only historical profiles use the global destination.
 - (BOOL)bureauHostIsRelayTarget:(TemporaryHost *)host strict:(BOOL)strict {
@@ -8986,7 +8986,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     return BureauReachIsWalled(reach) ? @"seulement sur le même réseau" : nil;
 }
 
-#pragma mark Moonlight Bureau: cards
+#pragma mark Accio PC: cards
 
 // Shown online: it answers, or it answered moments ago and one search failed since
 - (BOOL)bureauHostShownOnline:(TemporaryHost *)host {
@@ -9572,7 +9572,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     return animator;
 }
 
-#pragma mark Moonlight Bureau: what the buttons of a card do
+#pragma mark Accio PC: what the buttons of a card do
 
 - (void)bureauCardMain:(NSString *)key {
     _bureauTouchedAt = CACurrentMediaTime();
@@ -9701,7 +9701,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [self appClicked:app view:nil];
 }
 
-#pragma mark Moonlight Bureau: the ⋯ panel of a PC
+#pragma mark Accio PC: the ⋯ panel of a PC
 
 - (void)bureauShowPanelForKey:(NSString *)key {
     _bureauTouchedAt = CACurrentMediaTime();
@@ -9953,7 +9953,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-#pragma mark Moonlight Bureau: the bubble of a hearth
+#pragma mark Accio PC: the bubble of a hearth
 
 - (void)bureauShowTipForKey:(NSString *)key automatic:(BOOL)automatic {
     BureauCardModel *m = _bureauModels[key];
@@ -10117,7 +10117,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
     [MainFrameViewController bureauRunDiagnosticForHost:host extra:nil];
 }
 
-#pragma mark Moonlight Bureau: image mode and interface checks
+#pragma mark Accio PC: image mode and interface checks
 
 // A new session on the same PC (after its session was closed): used when the resolution changes,
 // which a resumed session would not apply to the PC's virtual screen
@@ -10200,7 +10200,7 @@ static BOOL BureauHostCanWake(TemporaryHost *host) {
              @"full": @([DataManager bureauImageIsFullScreen])};
 }
 
-#pragma mark Moonlight Bureau: diagnostic report
+#pragma mark Accio PC: diagnostic report
 
 // Public addresses are partly hidden (a.b.x.x); local, Tailscale and relay addresses are kept
 // The in-app Tailscale status as a dictionary (empty if unreadable)
@@ -10658,7 +10658,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     [self bureauShowDone:(on ? @"Mode diagnostic activé" : @"Mode diagnostic coupé")];
 }
 
-#pragma mark Moonlight Bureau: direct launch and resume
+#pragma mark Accio PC: direct launch and resume
 
 // App closed from the app switcher with the option on: close the session on the PC
 // (synchronous: iOS ends the app right after applicationWillTerminate returns)
@@ -10777,7 +10777,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [_discMan stopDiscovery];
 }
 
-// Moonlight Bureau: the main screen follows the phone (portrait or landscape)
+// Accio PC: the main screen follows the phone (portrait or landscape)
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
     return UIInterfaceOrientationMaskAllButUpsideDown;
 }
@@ -10817,7 +10817,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
         [self.navigationController.parentViewController setNeedsUpdateOfHomeIndicatorAutoHidden];
     }
 
-    // Moonlight Bureau: default phone profile on first launch
+    // Accio PC: default phone profile on first launch
     [[[DataManager alloc] init] applyBureauProfileIfNeeded];
 #if DEBUG
     [self bureauCaptureIfAsked];
@@ -10832,7 +10832,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     
     self.view.window.tintColor = BureauAccent();
     self.navigationController.delegate = self;
-    // Moonlight Bureau: plain system bar, same look whether the list is scrolled or not (no title
+    // Accio PC: plain system bar, same look whether the list is scrolled or not (no title
     // folding away), and without the storyboard's night-blue bar tint (the "blue band")
     UINavigationBar* navBar = self.navigationController.navigationBar;
     navBar.prefersLargeTitles = NO;
@@ -10859,7 +10859,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     // Check for a pending shortcut action when appearing
     [self handlePendingShortcutAction];
 
-    // Moonlight Bureau: back from the background after the stream was cut by iOS
+    // Accio PC: back from the background after the stream was cut by iOS
     if ([self bureauTakeResumeRequest]) {
         [self hostClicked:_selectedHost view:nil];
     }
@@ -11121,7 +11121,7 @@ static NSString *const BUREAU_RESUME_KEY = @"MoonlightBureauResumeAt";
     [self bureauLayoutHostCards];
 }
 
-// Moonlight Bureau: PC cards in a centered grid that fits the width (2 per row on a phone
+// Accio PC: PC cards in a centered grid that fits the width (2 per row on a phone
 // in portrait, more in landscape); centered vertically when they fit, scrolls otherwise.
 - (void)bureauLayoutHostCards {
     // Only the PC cards: iOS 26+ adds its own full-size views inside every scroll view (scroll

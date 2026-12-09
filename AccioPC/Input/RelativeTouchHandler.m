@@ -1,7 +1,7 @@
 #import "../Stream/StreamInput.h"
 //
 //  RelativeTouchHandler.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Cameron Gutman on 11/1/20.
 //  Copyright © 2020 Moonlight Game Streaming Project. All rights reserved.
@@ -13,7 +13,7 @@
 #include "StreamTypes.h"
 
 
-// Moonlight Bureau: the trackpad cursor is tracked here and sent as an absolute position,
+// Accio PC: the trackpad cursor is tracked here and sent as an absolute position,
 // so the zoomed view can follow it and its speed doesn't depend on the host resolution.
 // As in Chrome Remote Desktop's trackpad mode (remoting/client/input/trackpad_input_strategy.cc:
 // the finger translation goes through the inverse view transform), the cursor moves exactly as
@@ -52,7 +52,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
     CFTimeInterval lastMoveTime;
     CGPoint velocity;                  // points per second, smoothed
     CADisplayLink* flingLink;
-    // Moonlight Bureau: a two-finger gesture (wheel, zoom, right click) is under way; the finger
+    // Accio PC: a two-finger gesture (wheel, zoom, right click) is under way; the finger
     // left on screen while the other lifts must not move the cursor (the view would follow it)
     BOOL multiTouchSequence;
     // A touch that only stops a moving cursor or wheel (fling) must not click
@@ -306,7 +306,7 @@ static const CFTimeInterval FLING_MAX_IDLE = 0.05;  // finger must still be movi
         CGPoint secondLocation = [[[[event allTouches] allObjects] objectAtIndex:1] locationInView:view];
         
         CGPoint avgLocation = CGPointMake((firstLocation.x + secondLocation.x) / 2, (firstLocation.y + secondLocation.y) / 2);
-        // Moonlight Bureau (iOS): the wheel is sent by StreamFrameViewController (bureauWheel:),
+        // Accio PC (iOS): the wheel is sent by StreamFrameViewController (bureauWheel:),
         // measured on screen so it does not depend on the zoom.
 
         // If we've moved far enough to confirm this wasn't just human/machine error,

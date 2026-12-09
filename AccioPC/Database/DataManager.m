@@ -1,6 +1,6 @@
 //
 //  DataManager.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/28/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -137,7 +137,7 @@
     }];
 }
 
-#pragma mark - Moonlight Bureau default profile
+#pragma mark - Accio PC default profile
 
 static NSString* const BUREAU_PROFILE_KEY = @"MoonlightBureauProfileV1";
 

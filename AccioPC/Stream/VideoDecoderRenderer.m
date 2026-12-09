@@ -1,7 +1,7 @@
 #import "../Stream/StreamInput.h"
 //
 //  VideoDecoderRenderer.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Cameron Gutman on 10/18/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -38,7 +38,7 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     
     CADisplayLink* _displayLink;
     BOOL framePacing;
-    // Moonlight Bureau: back from the background, the picture restarts from a fresh layer
+    // Accio PC: back from the background, the picture restarts from a fresh layer
     BOOL bureauResetPending;
     PunktfunkConnection *_nativeConnection;
     uint64_t _nativePtsOrigin;
@@ -639,7 +639,7 @@ int DrSubmitNativeFrame(const PunktfunkFrame *frame, uint8_t codec, uint64_t pre
     }
     
     if (du->frameType == FRAME_TYPE_IDR) [self bureauApplyNativeVideoGeometry];
-    // Moonlight Bureau: while the app was in the background iOS paused the decoder. It then
+    // Accio PC: while the app was in the background iOS paused the decoder. It then
     // ignores new frames until flushed (requiresFlushToResumeDecoding), and the frames missed
     // meanwhile break the chain of partial updates: only the parts of the PC screen that
     // changed were redrawn, windows looked wrong until the app was restarted. A fresh layer

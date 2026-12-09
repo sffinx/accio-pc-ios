@@ -1,6 +1,6 @@
 //
 //  BureauDiag.h
-//  Moonlight Bureau
+//  Accio PC
 //
 //  Diagnostic journal, off by default (long press on a PC > "Mode diagnostic"). When on, the
 //  app records compact events, statistics and detected anomalies in memory (no typed text, no

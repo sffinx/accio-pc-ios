@@ -1,6 +1,6 @@
 //
 //  Connection.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 1/19/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -23,7 +23,7 @@ typedef struct {
     int minHostProcessingLatency;
 } video_stats_t;
 
-// Moonlight Bureau: phone-side mute (the PC keeps its sound) and received-data counter
+// Accio PC: phone-side mute (the PC keeps its sound) and received-data counter
 // (video + audio payloads, without network overhead).
 void BureauSetAudioMuted(bool muted);
 unsigned long long BureauTakeReceivedBytes(void);

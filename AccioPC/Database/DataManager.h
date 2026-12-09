@@ -1,6 +1,6 @@
 //
 //  DataManager.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/28/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -38,10 +38,10 @@
 
 - (TemporarySettings*) getSettings;
 
-// Moonlight Bureau: default profile for this phone (Safe Area, 120 FPS, 30 Mb/s, touchpad, HEVC...)
+// Accio PC: default profile for this phone (Safe Area, 120 FPS, 30 Mb/s, touchpad, HEVC...)
 - (void) applyBureauProfile;
 - (void) applyBureauProfileIfNeeded;
-// Whole screen in landscape, physical pixels (Moonlight Bureau default resolution)
+// Whole screen in landscape, physical pixels (Accio PC default resolution)
 + (CGSize) bureauFullScreenSize;
 + (CGSize) bureauSafeAreaSize;
 + (BOOL) bureauImageIsFullScreen;

@@ -1,6 +1,6 @@
 //
 //  StreamManager.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/20/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -102,7 +102,7 @@
     return d;
 }
 
-// Moonlight Bureau: the PC draws the cursor in the picture. A position sent now shows after the
+// Accio PC: the PC draws the cursor in the picture. A position sent now shows after the
 // network round trip (there and back), the PC's capture and encoding (measured by the PC for each
 // picture), about one and a half pictures of waiting (the PC captures and the phone displays once
 // per picture) and the decoding (about 3 ms). Capped at 300 ms.

@@ -1,6 +1,6 @@
 //
 //  Utils.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/20/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -150,7 +150,7 @@ NSString *const deviceName = @"roth";
 
 @end
 
-#pragma mark - Moonlight Bureau diagnostics (BureauDiag.h)
+#pragma mark - Accio PC diagnostics (BureauDiag.h)
 
 #import "BureauDiag.h"
 #include <fcntl.h>

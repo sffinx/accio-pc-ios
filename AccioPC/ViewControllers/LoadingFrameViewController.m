@@ -1,6 +1,6 @@
 //
 //  LoadingFrameViewController.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 2/24/15.
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
@@ -24,7 +24,7 @@
     [self.view addSubview:flame];
 }
 
-// Moonlight Bureau: centered again after a rotation (it stayed where the first layout put it,
+// Accio PC: centered again after a rotation (it stayed where the first layout put it,
 // next to the app tiles in landscape)
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];

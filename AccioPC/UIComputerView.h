@@ -1,6 +1,6 @@
 //
 //  UIComputerView.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/22/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.

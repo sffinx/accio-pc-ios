@@ -1,6 +1,6 @@
 //
 //  UIAppView.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/22/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -139,7 +139,7 @@ static UIImage* noImage;
     
     if ([_app.id isEqualToString:_app.host.currentGame]) {
         // Only create the app overlay if needed
-        // Moonlight Bureau: small green "running" badge in the corner, over nothing important
+        // Accio PC: small green "running" badge in the corner, over nothing important
         _appOverlay = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"play.circle.fill"]];
         _appOverlay.tintColor = UIColor.systemGreenColor;
         _appOverlay.backgroundColor = UIColor.whiteColor;

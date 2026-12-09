@@ -1,6 +1,6 @@
 //
 //  SettingsViewController.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/27/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -102,7 +102,7 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
         }
     }
     
-    // Moonlight Bureau: "default phone profile" button below the last setting
+    // Accio PC: "default phone profile" button below the last setting
     if (_bureauProfileButton == nil) {
         _bureauProfileButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [_bureauProfileButton setTitle:@"Profil iPhone par défaut" forState:UIControlStateNormal];
@@ -117,7 +117,7 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
     _bureauProfileButton.frame = CGRectMake(buttonX, highestViewY + 20, buttonWidth, 44);
     highestViewY += 20 + 44;
 
-    // Moonlight Bureau: what closing the app from the app switcher does to the PC session
+    // Accio PC: what closing the app from the app switcher does to the PC session
     if (_bureauQuitSwitch == nil) {
         _bureauQuitLabel = [[UILabel alloc] init];
         _bureauQuitLabel.tag = 4242;
@@ -146,7 +146,7 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
                                              highestViewY + 20);
 }
 
-// Moonlight Bureau: the storyboard places the settings at fixed widths (450 pt) made for a
+// Accio PC: the storyboard places the settings at fixed widths (450 pt) made for a
 // landscape panel of 510 pt. In portrait the panel is narrower than that: every control is
 // narrowed to the visible width, with a smaller font in the segmented controls when needed.
 - (void) bureauFitWidth {
@@ -190,7 +190,7 @@ CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
     [[NSUserDefaults standardUserDefaults] setBool:_bureauQuitSwitch.on forKey:@"MoonlightBureauQuitOnKill"];
 }
 
-// Moonlight Bureau: saves the default profile, then shows it in the selectors (which are
+// Accio PC: saves the default profile, then shows it in the selectors (which are
 // what saveSettings reads when the settings screen closes).
 - (void) bureauApplyProfile {
     DataManager* dataMan = [[DataManager alloc] init];
@@ -263,7 +263,7 @@ BOOL isCustomResolution(CGSize res) {
     if (@available(iOS 13.0, tvOS 13.0, *)) {
         self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     }
-    // Moonlight Bureau: same night-blue as the main screen
+    // Accio PC: same night-blue as the main screen
     self.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.08 blue:0.15 alpha:1];
     self.scrollView.backgroundColor = UIColor.clearColor;
     

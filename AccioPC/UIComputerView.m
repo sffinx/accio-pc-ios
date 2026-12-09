@@ -1,6 +1,6 @@
 //
 //  UIComputerView.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/22/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -16,7 +16,7 @@
     UIActivityIndicatorView* _hostSpinner;
     id<HostCallback> _callback;
     CGSize _labelSize;
-    // Moonlight Bureau: card look (rounded tile, SF Symbol, status line)
+    // Accio PC: card look (rounded tile, SF Symbol, status line)
     UIView* _card;
     UILabel* _statusLabel;
     UIView* _statusDot;

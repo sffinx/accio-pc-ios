@@ -1,6 +1,6 @@
 //
 //  TailscaleBridge.h
-//  Moonlight Bureau
+//  Accio PC
 //
 //  Tailscale inside the app (libs/tsbridge, Go tsnet built as a C archive): no Tailscale app,
 //  no iOS VPN. Each PC uses an authenticated native route over the tailnet.

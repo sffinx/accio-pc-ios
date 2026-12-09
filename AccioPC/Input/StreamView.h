@@ -1,6 +1,6 @@
 //
 //  StreamView.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Cameron Gutman on 10/19/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -25,7 +25,7 @@
                   config:(StreamConfiguration*)streamConfig;
 - (void) showOnScreenControls;
 - (OnScreenControlsLevel) getCurrentOscState;
-// Moonlight Bureau: used by the trackpad cursor to send absolute positions
+// Accio PC: used by the trackpad cursor to send absolute positions
 - (CGSize) getVideoAreaSize;
 @property (nonatomic, readonly) CGSize bureauVideoSize;
 - (void)bureauSetVideoSize:(CGSize)size;

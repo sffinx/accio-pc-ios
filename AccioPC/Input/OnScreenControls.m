@@ -1,6 +1,6 @@
 //
 //  OnScreenControls.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 12/28/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.

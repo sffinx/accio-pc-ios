@@ -1,6 +1,6 @@
 //
 //  DiscoveryWorker.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 1/2/15.
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
@@ -167,7 +167,7 @@ static const float POLL_RATE = 2.0f; // Poll every 2 seconds
     // Preserve the first occurrence of each address.
     array = [[NSOrderedSet orderedSetWithArray:array].array mutableCopy];
     
-    // Moonlight Bureau: the PC's addresses on its home network (learned by the PC list), only when
+    // Accio PC: the PC's addresses on its home network (learned by the PC list), only when
     // the iPhone is on that network. Reached through Tailscale, the PC gives its Tailscale address
     // as its local one, so without them a paused or cut Tailscale left it "Hors ligne" at home.
     NSMutableArray *home = [NSMutableArray array];

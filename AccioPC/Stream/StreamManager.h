@@ -1,6 +1,6 @@
 //
 //  StreamManager.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 10/20/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -17,7 +17,7 @@
 
 - (NSString*) getStatsOverlayText;
 
-// Moonlight Bureau diagnostic
+// Accio PC diagnostic
 - (NSDictionary*) bureauDiagStats;
 // Seconds between sending a cursor position and seeing it in the picture; 0 if not measured yet
 - (double) bureauPictureDelay;

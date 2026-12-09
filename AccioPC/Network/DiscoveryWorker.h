@@ -1,6 +1,6 @@
 //
 //  DiscoveryWorker.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 1/2/15.
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
@@ -14,7 +14,7 @@
 - (void) discoverHost;
 - (TemporaryHost*) getHost;
 
-// Moonlight Bureau: whether the in-app Tailscale relay reaches a PC now (set by the PC list).
+// Accio PC: whether the in-app Tailscale relay reaches a PC now (set by the PC list).
 // When it does not (Tailscale paused, off or starting), a PC's home-network address goes first.
 + (void)bureauSetRelayUp:(BOOL)up;
 // The addresses of a PC in the order to try them: the relay while it reaches the PC, its home-network

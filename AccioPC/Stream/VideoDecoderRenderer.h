@@ -1,6 +1,6 @@
 //
 //  VideoDecoderRenderer.h
-//  Moonlight
+//  Accio PC
 //
 //  Created by Cameron Gutman on 10/18/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.

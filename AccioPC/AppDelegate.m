@@ -1,6 +1,6 @@
 //
 //  AppDelegate.m
-//  Moonlight
+//  Accio PC
 //
 //  Created by Diego Waxemberg on 1/17/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
@@ -27,7 +27,7 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     // Accio PC: one accent colour (OKLCH hue 158, light/dark) for the whole interface
     self.window.tintColor = BureauAccent();
     [UISwitch appearance].onTintColor = BureauAccent();
-    // Moonlight Bureau: Tailscale inside the app. The node "iphone-moonlight-bureau" relays the
+    // Accio PC: Tailscale inside the app. The node "iphone-moonlight-bureau" relays the
     // ports of the PC's phone instance (Sunshine Tel, 48984-49010) from 127.0.0.1 to the PC
     // "pc-maison". Its login is kept in Application Support/tailscale.
     NSURL *support = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
@@ -93,7 +93,7 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 
 - (void)applicationWillTerminate:(UIApplication *)application
 {
-    // Moonlight Bureau: app swiped away from the app switcher. iOS sends this to an app that is
+    // Accio PC: app swiped away from the app switcher. iOS sends this to an app that is
     // running in the background (ours keeps running with background audio), not to a suspended
     // one. Option "Fermer la session sur le PC": ask the PC to close it (a few seconds at most).
     if ([[NSUserDefaults standardUserDefaults] boolForKey:@"MoonlightBureauQuitOnKill"]) {
