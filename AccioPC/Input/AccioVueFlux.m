@@ -454,7 +454,8 @@ static BOOL AccioSourisGameController(void) {
     _touchesSpeciales = @{@"\r": @0x0D, @"\b": @0x08, UIKeyInputEscape: @0x1B, UIKeyInputUpArrow: @0x26,
                           UIKeyInputDownArrow: @0x28, UIKeyInputLeftArrow: @0x25, UIKeyInputRightArrow: @0x27};
     NSMutableArray<UIKeyCommand *> *commandes = [NSMutableArray array];
-    UIKeyModifierFlags simples[] = {0, UIKeyModifierShift, UIKeyModifierControl, UIKeyModifierAlternate};
+    // Statique : un bloc ne peut pas capturer un tableau C.
+    static const UIKeyModifierFlags simples[] = {0, UIKeyModifierShift, UIKeyModifierControl, UIKeyModifierAlternate};
     [caracteres enumerateSubstringsInRange:NSMakeRange(0, caracteres.length) options:NSStringEnumerationByComposedCharacterSequences
                                 usingBlock:^(NSString *caractere, NSRange r, NSRange e, BOOL *fin) {
         for (int k = 0; k < 4; k++) {

@@ -18,6 +18,7 @@
 #import "../Utility/BureauFire.h"
 #import "../Utility/BureauMessageCard.h"
 @import CoreHaptics;
+@import GameController;
 
 #include <errno.h>
 #include <fcntl.h>

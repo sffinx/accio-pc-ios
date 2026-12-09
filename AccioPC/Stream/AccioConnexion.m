@@ -285,6 +285,20 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     return available;
 }
 
+// Rendu préparé et démarré sur le fil principal. Dans sa propre méthode : un bloc écrit dans
+// runNativeConnection vivrait jusqu'à la fin de sa portée, et ses « goto cleanup » ne pourraient
+// plus le sauter.
+- (void)demarrerRendu:(AccioRenduVideo *)rendu format:(int)format imagesParSeconde:(int)rate
+            connexion:(PunktfunkConnection *)connection {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [rendu preparerFormat:format imagesParSeconde:rate];
+        AccioRepartirImages();
+        atomic_store(&self->_format, format);
+        [rendu setNativeConnection:connection];
+        [rendu demarrer];
+    });
+}
+
 // This operation owns the transport until every media consumer has stopped.
 - (void)runNativeConnection {
     SelectInput(NULL);
@@ -369,13 +383,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         goto cleanup;
     }
     if (atomic_load(&_nativeStop)) goto cleanup;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        [rendu preparerFormat:format imagesParSeconde:(int)rate];
-        AccioRepartirImages();
-        atomic_store(&self->_format, format);
-        [rendu setNativeConnection:connection];
-        [rendu demarrer];
-    });
+    [self demarrerRendu:rendu format:format imagesParSeconde:(int)rate connexion:connection];
     videoStarted = YES;
     SelectInput(connection);
     [_delegue sessionOuverte];

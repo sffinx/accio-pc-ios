@@ -2,6 +2,7 @@
 // d'un clavier américain qui les produit, avec ou sans Maj.
 
 #import "AccioClavier.h"
+#import "../Stream/StreamInput.h"
 #include "StreamTypes.h"
 
 // Bit qui signale au PC un code VK (et non un code de balayage).
