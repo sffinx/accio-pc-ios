@@ -1947,22 +1947,7 @@ static const CGFloat BureauGridGap = 12;
 }
 
 - (void)bureauSave {
-    [AccioStore.shared saveSettingsWithBitrate:[_s.bitrate integerValue]
-                                              framerate:[_s.framerate integerValue]
-                                                 height:[_s.height integerValue]
-                                                  width:[_s.width integerValue]
-                                            audioConfig:[_s.audioConfig integerValue]
-                                       onscreenControls:[_s.onscreenControls integerValue]
-                                          optimizeGames:_s.optimizeGames
-                                        multiController:_s.multiController
-                                        swapABXYButtons:_s.swapABXYButtons
-                                              audioOnPC:_s.playAudioOnPC
-                                         preferredCodec:_s.preferredCodec
-                                         useFramePacing:_s.useFramePacing
-                                              enableHdr:_s.enableHdr
-                                         btMouseSupport:_s.btMouseSupport
-                                      absoluteTouchMode:_s.absoluteTouchMode
-                                           statsOverlay:_s.statsOverlay];
+    [AccioStore.shared saveSettings:_s];
 }
 
 // Rows: @{t: title, k: kind (menu, switch, action, value), o: options [[label, value]], v: current value,
@@ -6544,7 +6529,6 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     }
     _streamConfig = [[StreamConfiguration alloc] init];
     _streamConfig.host = app.host.activeAddress;
-    _streamConfig.httpsPort = app.host.httpsPort;
     _streamConfig.appID = app.id;
     _streamConfig.appName = app.name;
     _streamConfig.serverCert = app.host.serverCert;

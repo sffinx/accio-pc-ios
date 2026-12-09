@@ -672,22 +672,25 @@ BOOL isCustomResolution(CGSize res) {
     BOOL absoluteTouchMode = [self.touchModeSelector selectedSegmentIndex] == 1;
     BOOL statsOverlay = [self.statsOverlaySelector selectedSegmentIndex] == 1;
     BOOL enableHdr = [self.hdrSelector selectedSegmentIndex] == 1;
-    [dataMan saveSettingsWithBitrate:_bitrate
-                           framerate:framerate
-                              height:height
-                               width:width
-                         audioConfig:2 // Stereo
-                    onscreenControls:onscreenControls
-                       optimizeGames:optimizeGames
-                     multiController:multiController
-                     swapABXYButtons:swapABXYButtons
-                           audioOnPC:audioOnPC
-                      preferredCodec:preferredCodec
-                      useFramePacing:useFramePacing
-                           enableHdr:enableHdr
-                      btMouseSupport:btMouseSupport
-                   absoluteTouchMode:absoluteTouchMode
-                        statsOverlay:statsOverlay];
+    NSInteger bitrate = _bitrate;
+    [dataMan changeSettings:^(AccioSettings *s) {
+        s.bitrate = @(bitrate);
+        s.framerate = @(framerate);
+        s.height = @(height);
+        s.width = @(width);
+        s.audioConfig = @2;
+        s.onscreenControls = @(onscreenControls);
+        s.optimizeGames = optimizeGames;
+        s.multiController = multiController;
+        s.swapABXYButtons = swapABXYButtons;
+        s.playAudioOnPC = audioOnPC;
+        s.preferredCodec = (AccioCodec)preferredCodec;
+        s.useFramePacing = useFramePacing;
+        s.enableHdr = enableHdr;
+        s.btMouseSupport = btMouseSupport;
+        s.absoluteTouchMode = absoluteTouchMode;
+        s.statsOverlay = statsOverlay;
+    }];
 }
 
 - (void)didReceiveMemoryWarning {

@@ -127,15 +127,15 @@ static int MBTailscaleNativeFinishProbe(const char *key, int base, int authentic
 static BOOL BureauRelayUp;
 static BOOL onLAN = YES;
 static BOOL BureauOnPhoneLAN(NSString *ip) { (void)ip; return onLAN; }
-@interface Utils : NSObject
-+ (unsigned short)addressPortStringToPort:(NSString *)address;
-+ (NSString *)addressAndPortToAddressPortString:(NSString *)address port:(unsigned short)port;
+@interface AccioAdresse : NSObject
++ (unsigned short)port:(NSString *)address;
++ (NSString *)avecHote:(NSString *)address port:(unsigned short)port;
 @end
-@implementation Utils
-+ (unsigned short)addressPortStringToPort:(NSString *)address {
+@implementation AccioAdresse
++ (unsigned short)port:(NSString *)address {
     return (unsigned short)[address componentsSeparatedByString:@":"].lastObject.intValue;
 }
-+ (NSString *)addressAndPortToAddressPortString:(NSString *)address port:(unsigned short)port {
++ (NSString *)avecHote:(NSString *)address port:(unsigned short)port {
     return [NSString stringWithFormat:@"%@:%u", address, port];
 }
 @end

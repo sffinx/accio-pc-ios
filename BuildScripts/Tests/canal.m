@@ -13,21 +13,21 @@
 #define CHECK(v) do { if (!(v)) { fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #v); exit(1); } } while (0)
 static NSString *fixture;
 static NSString *nativePin = @"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-@interface CryptoManager : NSObject
-+ (NSData *)readCertFromFile;
-+ (NSData *)readKeyFromFile;
+@interface AccioIdentite : NSObject
++ (NSData *)certificat;
++ (NSData *)cle;
 @end
-@implementation CryptoManager
-+ (NSData *)readCertFromFile { return [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"client.pem"]]; }
-+ (NSData *)readKeyFromFile { return [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"client.key"]]; }
+@implementation AccioIdentite
++ (NSData *)certificat { return [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"client.pem"]]; }
++ (NSData *)cle { return [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"client.key"]]; }
 @end
-@interface Utils : NSObject
-+ (unsigned short)addressPortStringToPort:(NSString *)value;
-+ (NSString *)addressPortStringToAddress:(NSString *)value;
+@interface AccioAdresse : NSObject
++ (unsigned short)port:(NSString *)value;
++ (NSString *)hote:(NSString *)value;
 @end
-@implementation Utils
-+ (unsigned short)addressPortStringToPort:(NSString *)value { return (unsigned short)[value.pathExtension intValue]; }
-+ (NSString *)addressPortStringToAddress:(NSString *)value { (void)value; return @"127.0.0.1"; }
+@implementation AccioAdresse
++ (unsigned short)port:(NSString *)value { return (unsigned short)[value.pathExtension intValue]; }
++ (NSString *)hote:(NSString *)value { (void)value; return @"127.0.0.1"; }
 @end
 #include "canal-under-test.inc"
 
