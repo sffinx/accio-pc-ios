@@ -4,13 +4,15 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 publish = false
-description = "Code manuel d'association d'Accio PC, côté appli : SPAKE2, preuve et boîte du PC"
+description = "Association d'Accio PC, côté appli : association v3 (Argon2id, HMAC), code manuel"
 
 [lib]
 crate-type = ["staticlib", "rlib"]
 
 # Bibliothèques de licence permissive seulement (MIT, Apache-2.0, BSD) : voir README.md
 [dependencies]
+# Argon2id (RFC 9106) de l'association v3, comme le compagnon : RustCrypto, MIT ou Apache-2.0.
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
 base64 = "0.22.1"
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 hmac = "0.12.1"
@@ -24,3 +26,17 @@ lto = true
 codegen-units = 1
 opt-level = "s"
 strip = "debuginfo"
+
+# Argon2id : 64 Mio par association, optimisé pour la vitesse plutôt que la taille (et pour
+# garder des essais rapides).
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release.package.argon2]
+opt-level = 3
+
+[profile.release.package.blake2]
+opt-level = 3

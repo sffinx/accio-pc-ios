@@ -356,6 +356,82 @@ static void pqScenario(int reply, uint8_t held, NSString *refusal) {
     }
     withoutPQIdentity = NO;
 }
+// The association key of the companion's fixed vector (secret "0123456789", fingerprint 0x11 × 16;
+// securite/src/association.rs and libs/acciocode).
+static NSData *hexData(const char *hex) {
+    NSMutableData *data = [NSMutableData dataWithLength:strlen(hex) / 2];
+    for (size_t i = 0; i < data.length; i++) {
+        unsigned int byte = 0;
+        CHECK(sscanf(hex + 2 * i, "%2x", &byte) == 1);
+        ((uint8_t *)data.mutableBytes)[i] = (uint8_t)byte;
+    }
+    return data;
+}
+static NSString *hexString(const uint8_t *bytes, size_t length) {
+    NSMutableString *text = [NSMutableString string];
+    for (size_t i = 0; i < length; i++) [text appendFormat:@"%02x", bytes[i]];
+    return text;
+}
+// Association v3 (ACCIOASSOC3), the PC side as the companion does it: hybrid preamble, then the
+// app's proof checked for this connection. reply 0: the PC's proof; 1: a refusal; 2: the PC's
+// proof for another connection; 3: a proof with another key.
+static NSData *assocScenario(NSData *key, int reply, BOOL *refused, BOOL *pinnedNow) {
+    @synchronized (diagnostics) { [diagnostics removeAllObjects]; }
+    int listener = socket(AF_INET, SOCK_STREAM, 0); CHECK(listener >= 0);
+    struct sockaddr_in address = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    CHECK(bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0);
+    CHECK(listen(listener, 1) == 0);
+    socklen_t length = sizeof(address);
+    CHECK(getsockname(listener, (struct sockaddr *)&address, &length) == 0);
+    unsigned short port = ntohs(address.sin_port);
+    dispatch_group_t server = dispatch_group_create();
+    dispatch_group_async(server, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        int fd = accept(listener, NULL, NULL); CHECK(fd >= 0); close(listener);
+        int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+        struct timeval timeout = {3, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        SSL_CTX *ctx = SSL_CTX_new(TLS_server_method()); CHECK(ctx);
+        CHECK(SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION));
+        CHECK(SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768"));
+        CHECK(SSL_CTX_use_certificate_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.pem"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_use_PrivateKey_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.key"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_load_verify_locations(ctx, [[fixture stringByAppendingPathComponent:@"client.pem"] fileSystemRepresentation], NULL));
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+        SSL *tls = SSL_new(ctx); CHECK(tls); CHECK(SSL_set_fd(tls, fd));
+        CHECK(SSL_accept(tls) == 1);
+        // The device names the PC's native identity, as on the companion
+        const char *sni = SSL_get_servername(tls, TLSEXT_NAMETYPE_host_name);
+        CHECK(sni && strncmp(sni, "accio.", 6) == 0);
+        pqServe(tls, 0, 0);
+        uint8_t exporter[32], expected[32];
+        CHECK(SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauAssocLabel, strlen(BureauAssocLabel),
+                                         NULL, 0, 0) == 1);
+        char line[100] = {0};
+        size_t used = 0;
+        while (used + 1 < sizeof(line) && SSL_read(tls, line + used, 1) == 1 && line[used] != '\n') used++;
+        CHECK(line[used] == '\n'); line[used] = 0;
+        CHECK(used == 12 + 64 && strncmp(line, "ACCIOASSOC3 ", 12) == 0);
+        CHECK(BureauAssociationMAC(key, 'A', exporter, expected));
+        CHECK([[NSString stringWithUTF8String:line + 12] isEqual:hexString(expected, 32)]);
+        // Bound to its role
+        CHECK(BureauAssociationMAC(key, 'P', exporter, expected));
+        CHECK(![[NSString stringWithUTF8String:line + 12] isEqual:hexString(expected, 32)]);
+        NSString *answer = @"refus";
+        if (reply != 1) {
+            uint8_t other[32] = {0};
+            NSMutableData *otherKey = [key mutableCopy];
+            ((uint8_t *)otherKey.mutableBytes)[0] ^= 1;
+            CHECK(BureauAssociationMAC(reply == 3 ? otherKey : key, 'P', reply == 2 ? other : exporter, expected));
+            answer = hexString(expected, 32);
+        }
+        CHECK(BureauCanalWrite(tls, [[NSString stringWithFormat:@"ACCIOASSOC3 %@\n", answer] dataUsingEncoding:NSUTF8StringEncoding]));
+        SSL_free(tls); SSL_CTX_free(ctx); close(fd);
+    });
+    NSData *certificate = BureauAssociationProve(@"127.0.0.1", port, BureauCertificateHash(der(@"pc")), key, refused, pinnedNow);
+    CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+    return certificate;
+}
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc == 2); fixture = [NSString stringWithUTF8String:argv[1]];
@@ -406,6 +482,31 @@ int main(int argc, const char **argv) {
         CHECK([BureauHostPQPin(pc) isEqual:pcPQ] && BureauHostPQHeld(pc) == 2);
         pqScenario(0, 2, nil);
         [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+        // Association v3: the companion's vectors (also OpenSSL 3.5.9 and libs/acciocode).
+        NSData *key = hexData("9079ed0c4cede2b123aa244127fc6f545e01c959085a4bc836b1bbbeef24b3c6");
+        uint8_t vectorExporter[32], mac[32];
+        memset(vectorExporter, 0x22, sizeof(vectorExporter));
+        CHECK(BureauAssociationMAC(key, 'A', vectorExporter, mac));
+        CHECK([hexString(mac, 32) isEqual:@"d22607984acaa9a0f796f494b15e99f8900db40c572667bc4c20af4e84b0ea2b"]);
+        CHECK(BureauAssociationMAC(key, 'P', vectorExporter, mac));
+        CHECK([hexString(mac, 32) isEqual:@"42fe0bb1dd20866ea2f5af16d7540b3eadf32864ab5cd4a0822a76d0891d55b1"]);
+        // A refusal, a PC proof made for another connection, a PC without the key: nothing kept,
+        // not even the PC's ML-DSA-87 key seen in the preamble.
+        BOOL refused = NO, pinnedNow = NO;
+        CHECK(!assocScenario(key, 1, &refused, &pinnedNow) && refused && !pinnedNow && diagnosed(@"assoc_refus"));
+        CHECK(BureauHostPQPin(pc) == nil);
+        CHECK(!assocScenario(key, 2, &refused, &pinnedNow) && refused && diagnosed(@"assoc_pc_preuve_fausse"));
+        CHECK(BureauHostPQPin(pc) == nil);
+        CHECK(!assocScenario(key, 3, &refused, &pinnedNow) && refused && diagnosed(@"assoc_pc_preuve_fausse"));
+        CHECK(BureauHostPQPin(pc) == nil);
+        // The PC proves: its certificate and its ML-DSA-87 key are kept.
+        CHECK([assocScenario(key, 0, &refused, &pinnedNow) isEqual:pc] && !refused && pinnedNow);
+        CHECK([BureauHostPQPin(pc) isEqual:pcPQ] && diagnosed(@"assoc_pc_prouve"));
+        // A later failed association with this PC keeps the key known before it.
+        CHECK(!assocScenario(key, 1, &refused, &pinnedNow) && refused && !pinnedNow);
+        CHECK([BureauHostPQPin(pc) isEqual:pcPQ]);
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+        puts("Association v3 : vecteurs du compagnon, preuve liée à la connexion, PC gardé seulement après sa propre preuve.");
         puts("Preuve hybride ML-DSA-87 : liée à la connexion dans les deux sens, clé du PC retenue puis exigée (autre clé, absence et signature fausse refusées).");
         puts("Canal ACCIO1 : TLS 1.3 hybride ML-KEM imposé (X25519MLKEM768, SecP256r1MLKEM768), serveurs TLS 1.2/1.3 classiques refusés et signalés, authentification et protocole validés.");
     }

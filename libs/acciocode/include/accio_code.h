@@ -27,4 +27,15 @@ bool accio_code_normaliser(const char *saisie, char *sortie);
 int32_t accio_code_demander(const char *adresse, uint16_t port, const char *code, uint32_t delai_ms,
                             uint8_t *sortie, size_t sortie_max, size_t *sortie_len, uint32_t *restants);
 
+// Association v3 (docs/collage.md du compagnon, « Première association native ») : clé tirée du
+// secret du QR code ou de la boîte (texte, longueur octets) et des 16 premiers octets de
+// l'empreinte du PC, par Argon2id (64 Mio, une fraction de seconde : hors du fil principal).
+bool accio_association_cle(const uint8_t *secret, size_t longueur, const uint8_t *empreinte, uint8_t *cle);
+// Nom de la demande d'appairage au moteur : 16 caractères et un zéro final (17 octets).
+bool accio_association_nom(const uint8_t *cle, char *nom);
+// Preuve de role ('A' appli, 'P' PC) sur l'exportateur TLS de 32 octets : 32 octets.
+bool accio_association_preuve(const uint8_t *cle, uint8_t role, const uint8_t *exportateur, uint8_t *preuve);
+// Vrai si preuve (32 octets) est celle de role sur cet exportateur (temps constant).
+bool accio_association_verifier(const uint8_t *cle, uint8_t role, const uint8_t *exportateur, const uint8_t *preuve);
+
 #endif

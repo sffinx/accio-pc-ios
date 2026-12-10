@@ -26,6 +26,16 @@ BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *ce
 NSData *BureauHostPQPin(NSData *serverCert);
 int BureauHostPQHeld(NSData *serverCert);
 void BureauHostPQNoteHeld(NSData *serverCert, int held);
+// Forgets the PC's ML-DSA-87 key kept for this certificate (association that did not complete).
+void BureauHostPQForget(NSData *serverCert);
+// Association v3: proves on the channel (port of the PC's channel) that this app saw the QR code,
+// with the key drawn from its secret (32 bytes), the PC's certificate being pinned by its full
+// SHA-256 (fingerprint). Returns the PC's certificate once the PC has approved this app's engine
+// request and proved it too; nil otherwise, *refused = YES when the PC answered (refusal or a
+// proof that does not hold), NO on a network failure worth retrying. *pinnedNow = YES when this
+// exchange kept the PC's ML-DSA-87 key for the first time.
+NSData *BureauAssociationProve(NSString *address, unsigned short port, NSData *fingerprint, NSData *key,
+                               BOOL *refused, BOOL *pinnedNow);
 
 @interface BureauCanal : NSObject
 + (instancetype)shared;

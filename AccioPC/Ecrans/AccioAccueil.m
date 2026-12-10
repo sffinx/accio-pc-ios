@@ -5082,9 +5082,11 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     return [AccioAdresse avecHote:self.address port:self.port];
 }
 
-// ACCIO:<version>:<token>:<fingerprint>:<code>:<address>[:<port>] (v1 legacy, v2 native):
-// fingerprint = the first 128 bits of the SHA-256 of the engine certificate in base 32, address =
-// the IPv4 in 8 hexadecimal digits, port only when it is not 48989
+// ACCIO:3:<secret>:<fingerprint>:<address>[:<port>] (companion docs/collage.md, « Première
+// association native »): secret = 80 bits in base 32, never sent (the name of the engine request
+// and the proofs on the channel come from the key drawn from it); fingerprint = the first 128 bits
+// of the SHA-256 of the engine certificate in base 32; address = the IPv4 in 8 hexadecimal digits;
+// port only when it is not 48989
 + (instancetype)associationFromQRCode:(NSString *)text newer:(BOOL *)newer {
     if (newer != NULL) {
         *newer = NO;
@@ -5093,74 +5095,73 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     if (parts.count < 2 || ![parts[0] isEqualToString:@"ACCIO"]) {
         return nil;
     }
-    if (![parts[1] isEqualToString:@"1"] && ![parts[1] isEqualToString:@"2"]) {
-        if (newer != NULL && BureauAllCharacters(parts[1], @"0123456789") && parts[1].integerValue > 2) {
+    if (![parts[1] isEqualToString:@"3"]) {
+        if (newer != NULL && BureauAllCharacters(parts[1], @"0123456789") && parts[1].integerValue > 3) {
             *newer = YES;
         }
         return nil;
     }
-    if (parts.count != 6 && parts.count != 7) {
+    if (parts.count != 5 && parts.count != 6) {
         return nil;
     }
-    NSString *token = parts[2];
+    NSString *secret = parts[2];
     NSData *fingerprint = parts[3].length == 26 ? BureauBase32Decode(parts[3]) : nil;
-    NSString *pin = parts[4];
-    NSString *hex = parts[5];
-    if (token.length != 16 || !BureauAllCharacters(token, BureauBase32Alphabet) || fingerprint.length != 16 ||
-        pin.length != 4 || !BureauAllCharacters(pin, @"0123456789") ||
+    NSString *hex = parts[4];
+    if (secret.length != 16 || !BureauAllCharacters(secret, BureauBase32Alphabet) || fingerprint.length != 16 ||
         hex.length != 8 || !BureauAllCharacters(hex, @"0123456789ABCDEF")) {
         return nil;
     }
     unsigned int port = 48989;
-    if (parts.count == 7) {
-        if (parts[6].length > 5 || !BureauAllCharacters(parts[6], @"0123456789")) {
+    if (parts.count == 6) {
+        if (parts[5].length > 5 || !BureauAllCharacters(parts[5], @"0123456789")) {
             return nil;
         }
-        port = (unsigned int)parts[6].integerValue;
-        if (port == 0 || port > 65535) {
-            return nil;
-        }
+        port = (unsigned int)parts[5].integerValue;
+    }
+    // The engine listens 9 ports above, the channel 3 below
+    if (port < 4 || port > 65526) {
+        return nil;
     }
     unsigned int ip = 0;
     [[NSScanner scannerWithString:hex] scanHexInt:&ip];
     BureauAssociation *association = [[BureauAssociation alloc] init];
-    association.token = token;
+    association.secret = secret;
     association.fingerprint = fingerprint;
-    association.pin = pin;
     association.address = [NSString stringWithFormat:@"%u.%u.%u.%u", (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF];
     association.port = (unsigned short)port;
-    association.native = [parts[1] isEqualToString:@"2"];
-    if (association.native && (port < 4 || port > 65526)) return nil;
+    association.native = YES;
     return association;
 }
 
-// What the PC's box holds after the manual code: {"jeton", "empreinte" (64 hexadecimal digits),
-// "code", "port", "nom"} (companion, docs/collage.md)
++ (BOOL)isOlderQRCode:(NSString *)text {
+    NSArray<NSString *> *parts = [text componentsSeparatedByString:@":"];
+    return parts.count >= 2 && [parts[0] isEqualToString:@"ACCIO"] &&
+        ([parts[1] isEqualToString:@"1"] || [parts[1] isEqualToString:@"2"]);
+}
+
+// What the PC's box holds after the manual code: {"secret", "empreinte" (64 hexadecimal digits),
+// "port", "nom", "moteur": "natif"} (companion, docs/collage.md)
 + (instancetype)associationFromBox:(NSData *)box address:(NSString *)address {
     NSDictionary *content = [NSJSONSerialization JSONObjectWithData:box options:0 error:NULL];
     if (![content isKindOfClass:[NSDictionary class]]) {
         return nil;
     }
-    NSString *token = content[@"jeton"], *hex = content[@"empreinte"], *pin = content[@"code"], *name = content[@"nom"];
+    NSString *secret = content[@"secret"], *hex = content[@"empreinte"], *name = content[@"nom"];
     NSNumber *port = content[@"port"];
-    id engine = content[@"moteur"];
-    if (engine && ![engine isEqual:@"natif"] && ![engine isEqual:@"historique"]) return nil;
-    if (![token isKindOfClass:[NSString class]] || token.length != 16 || !BureauAllCharacters(token, BureauBase32Alphabet) ||
+    if (![content[@"moteur"] isEqual:@"natif"] ||
+        ![secret isKindOfClass:[NSString class]] || secret.length != 16 || !BureauAllCharacters(secret, BureauBase32Alphabet) ||
         ![hex isKindOfClass:[NSString class]] || hex.length != 64 || !BureauAllCharacters(hex.lowercaseString, @"0123456789abcdef") ||
-        ![pin isKindOfClass:[NSString class]] || pin.length != 4 || !BureauAllCharacters(pin, @"0123456789") ||
-        ![port isKindOfClass:[NSNumber class]] || port.integerValue <= 0 || port.integerValue > 65535) {
+        ![port isKindOfClass:[NSNumber class]] || port.integerValue < 4 || port.integerValue > 65526) {
         return nil;
     }
     BureauAssociation *association = [[BureauAssociation alloc] init];
-    association.token = token;
+    association.secret = secret;
     association.fingerprint = [AccioOctets depuisHex:hex];
-    association.pin = pin;
     association.address = address;
     association.port = (unsigned short)port.integerValue;
     association.name = [name isKindOfClass:[NSString class]] ? name : nil;
     association.manual = YES;
-    association.native = [engine isEqual:@"natif"];
-    if (association.native && (port.integerValue < 4 || port.integerValue > 65526)) return nil;
+    association.native = YES;
     return association.fingerprint.length == 32 ? association : nil;
 }
 @end
@@ -5478,7 +5479,8 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
         if (![text isEqualToString:_lastSeen]) {
             _lastSeen = text;
             BureauHaptic(BureauHapticWarning);
-            [self bureauHint:newer ? @"Mets à jour Accio PC sur l'iPhone" : @"Ce n'est pas le code d'un PC"];
+            [self bureauHint:newer ? @"Mets à jour Accio PC sur l'iPhone"
+                : [BureauAssociation isOlderQRCode:text] ? @"Mets à jour Accio PC sur le PC" : @"Ce n'est pas le code d'un PC"];
         }
         return;
     }
@@ -5512,7 +5514,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
         return;
     }
     CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
-    [filter setValue:[@"ACCIO:1:K7F2QXM4TRDA3VW8:Q4ZT7M2KX9FWD3RB6NYC8PHV5G:4821:C0A8010A" dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    [filter setValue:[@"ACCIO:3:K7F2QXM4TRDA3VW2:Q4ZT7M2KX2FWD3RB6NYC3PHV5E:C0A8010A" dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
     [filter setValue:@"H" forKey:@"inputCorrectionLevel"];
     CIImage *code = [filter.outputImage imageByApplyingTransform:CGAffineTransformMakeScale(12, 12)];
     CGImageRef cg = [[CIContext context] createCGImage:code fromRect:code.extent];
@@ -6198,9 +6200,56 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     });
 }
 
+// Association v3: the engine request under the name drawn from the secret and, while it waits,
+// the proof on the channel. The PC approves the request only after this app's proof; this app
+// keeps the PC only after the PC's own proof, on the same connection. Returns the channel's
+// certificate of the PC, nil otherwise. Blocking: at most about 16 s.
+- (NSData *)bureauProveAssociation:(BureauAssociation *)association pin:(NSData *)pin generation:(NSUInteger)generation {
+    NSData *secret = [association.secret dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableData *key = [NSMutableData dataWithLength:32];
+    char requestName[17] = {0};
+    if (secret.length != 16 || association.fingerprint.length < 16 || pin.length != 32 ||
+        !accio_association_cle(secret.bytes, secret.length, association.fingerprint.bytes, key.mutableBytes) ||
+        !accio_association_nom(key.bytes, requestName)) {
+        BureauDiagEvent(@"assoc_cle", nil);
+        return nil;
+    }
+    NSString *cert = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
+    NSString *clientKey = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
+    if (!cert.length || !clientKey.length) {
+        memset_s(key.mutableBytes, 32, 0, 32);
+        return nil;
+    }
+    NSString *address = association.address, *name = @(requestName);
+    unsigned short enginePort = association.port + 9;
+    NSMutableData *approved = [NSMutableData dataWithLength:32];
+    __block PunktfunkStatus knock = PUNKTFUNK_STATUS_TIMEOUT;
+    dispatch_group_t request = dispatch_group_create();
+    dispatch_group_async(request, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        knock = punktfunk_request_access(address.UTF8String, enginePort, cert.UTF8String, clientKey.UTF8String,
+            pin.bytes, name.UTF8String, approved.mutableBytes, 15000);
+    });
+    NSData *certificate = nil;
+    BOOL refused = NO, pinnedNow = NO;
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:14];
+    while (!certificate && !refused && end.timeIntervalSinceNow > 0 && _bureauAssociationGeneration == generation) {
+        certificate = BureauAssociationProve(address, association.port - 3, pin, key, &refused, &pinnedNow);
+        if (!certificate && !refused) [NSThread sleepForTimeInterval:0.3];
+    }
+    memset_s(key.mutableBytes, 32, 0, 32);
+    dispatch_group_wait(request, dispatch_time(DISPATCH_TIME_NOW, (int64_t)17 * NSEC_PER_SEC));
+    BOOL approvedHere = knock == PUNKTFUNK_STATUS_OK && memcmp(approved.bytes, pin.bytes, 32) == 0;
+    BureauDiagEvent(@"assoc_v3", @{@"preuve": @(certificate != nil), @"refus": @(refused), @"demande": @((int)knock)});
+    if (certificate && !approvedHere) {
+        if (pinnedNow) BureauHostPQForget(certificate);
+        return nil;
+    }
+    return certificate;
+}
+
 - (void)bureauAssociateNative:(BureauAssociation *)association generation:(NSUInteger)generation {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        uint8_t observed[32], approved[32];
+        uint8_t observed[32];
         unsigned short port = association.port + 9;
         PunktfunkStatus status = punktfunk_probe(association.address.UTF8String, port, 3000, observed);
         BOOL pinned = status == PUNKTFUNK_STATUS_OK &&
@@ -6209,20 +6258,9 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         __block BOOL current = NO;
         dispatch_sync(dispatch_get_main_queue(), ^{ current = self->_bureauAssociationGeneration == generation; });
         if (!current) return;
-        NSData *certificate = nil;
-        if (pinned) {
-            NSString *cert = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
-            NSString *key = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
-            if (cert.length && key.length) {
-                status = punktfunk_request_access(association.address.UTF8String, port, cert.UTF8String, key.UTF8String,
-                    observed, association.token.UTF8String, approved, 15000);
-                if (status == PUNKTFUNK_STATUS_OK && memcmp(observed, approved, 32) == 0) {
-                    certificate = BureauNativeCertificate(association.address, association.port - 3,
-                        [NSData dataWithBytes:approved length:32]);
-                }
-            }
-        }
-        NSData *approvedPin = certificate.length ? [NSData dataWithBytes:approved length:32] : nil;
+        NSData *observedPin = [NSData dataWithBytes:observed length:32];
+        NSData *certificate = pinned ? [self bureauProveAssociation:association pin:observedPin generation:generation] : nil;
+        NSData *approvedPin = certificate.length ? observedPin : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self->_bureauAssociationGeneration != generation) return;
             if (!certificate.length) {

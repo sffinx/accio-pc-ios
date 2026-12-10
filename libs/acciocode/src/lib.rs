@@ -12,6 +12,8 @@
 //!
 //! Interface C pour l'appli : `include/accio_code.h`.
 
+pub mod association;
+
 use std::ffi::{c_char, CStr};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};

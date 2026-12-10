@@ -386,6 +386,14 @@ void BureauHostPQNoteHeld(NSData *serverCert, int held) {
     @synchronized (table) { table[key] = @(held); }
 }
 
+void BureauHostPQForget(NSData *serverCert) {
+    NSString *key = BureauPQKey(serverCert);
+    if (!key) return;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    NSMutableDictionary<NSString *, NSNumber *> *table = BureauPQHeldTable();
+    @synchronized (table) { [table removeObjectForKey:key]; }
+}
+
 static NSData *BureauPQMessage(uint8_t role, const uint8_t exporter[32]) {
     NSMutableData *message = [NSMutableData dataWithBytes:BureauPQContext length:sizeof(BureauPQContext)];
     [message appendBytes:&role length:1];
@@ -569,6 +577,98 @@ NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *
 
 BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *certificate) {
     return certificate.length && [BureauNativeCertificate(address, port, BureauCertificateHash(certificate)) isEqual:certificate];
+}
+
+// Association v3 (companion docs/collage.md, « Première association native »): while the engine
+// request waits, this app proves on the channel that it saw the QR code. HMAC-SHA-256 of the key
+// drawn from the secret (libs/acciocode, Argon2id) over this connection's TLS exporter, role 'A';
+// the PC answers with its own, role 'P', only after approving the request of this certificate.
+static const char BureauAssocLabel[] = "EXPORTER-Accio-association-v3";
+static const char BureauAssocContext[] = "Accio PC association 3 preuve"; // with its final NUL
+
+static BOOL BureauAssociationMAC(NSData *key, uint8_t role, const uint8_t exporter[32], uint8_t out[32]) {
+    uint8_t message[sizeof(BureauAssocContext) + 1 + 32];
+    memcpy(message, BureauAssocContext, sizeof(BureauAssocContext));
+    message[sizeof(BureauAssocContext)] = role;
+    memcpy(message + sizeof(BureauAssocContext) + 1, exporter, 32);
+    size_t length = 0;
+    return key.length == 32 &&
+        EVP_Q_mac(NULL, "HMAC", NULL, "SHA256", NULL, key.bytes, 32, message, sizeof(message), out, 32, &length) != NULL &&
+        length == 32;
+}
+
+NSData *BureauAssociationProve(NSString *address, unsigned short port, NSData *fingerprint, NSData *key,
+                               BOOL *refused, BOOL *pinnedNow) {
+    if (refused) *refused = NO;
+    if (pinnedNow) *pinnedNow = NO;
+    if (fingerprint.length != 32 || key.length != 32) return nil;
+    NSData *cert = [AccioIdentite certificat], *keyData = [AccioIdentite cle];
+    if (!cert.length || !keyData.length) return nil;
+    // The PC may wait a few seconds for the engine request before it answers
+    int fd = BureauConnect(address, port, 12);
+    if (fd < 0) return nil;
+    BIO *certBio = BIO_new_mem_buf(cert.bytes, (int)cert.length);
+    BIO *keyBio = BIO_new_mem_buf(keyData.bytes, (int)keyData.length);
+    X509 *client = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *clientKey = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *tls = NULL;
+    NSData *result = nil;
+    __attribute__((objc_precise_lifetime)) NSData *pin = fingerprint;
+    if (ctx && client && clientKey && BureauTLSHybrid(ctx) &&
+        SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, clientKey) && SSL_CTX_check_private_key(ctx)) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyFingerprint, (__bridge void *)pin);
+        tls = SSL_new(ctx);
+    }
+    if (tls && BureauSelectIdentity(tls, pin) && SSL_set_fd(tls, fd) && BureauTLSConnect(tls)) {
+        X509 *peer = SSL_get1_peer_certificate(tls);
+        unsigned char *der = NULL;
+        int length = peer ? i2d_X509(peer, &der) : 0;
+        NSData *serverCert = length > 0 ? [NSData dataWithBytes:der length:(NSUInteger)length] : nil;
+        OPENSSL_free(der); X509_free(peer);
+        BOOL known = serverCert && BureauHostPQPin(serverCert) != nil;
+        uint8_t exporter[32], proof[32], expected[32];
+        if (serverCert && SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauAssocLabel,
+                                                     strlen(BureauAssocLabel), NULL, 0, 0) == 1 &&
+            BureauPQExchange(tls, serverCert) && BureauAssociationMAC(key, 'A', exporter, proof)) {
+            char line[12 + 64 + 2] = "ACCIOASSOC3 ";
+            for (int i = 0; i < 32; i++) snprintf(line + 12 + 2 * i, 3, "%02x", proof[i]);
+            line[12 + 64] = '\n';
+            char reply[96];
+            size_t used = 0;
+            BOOL complete = NO;
+            if (SSL_write(tls, line, 12 + 64 + 1) == 12 + 64 + 1) {
+                while (used < sizeof(reply) && SSL_read(tls, reply + used, 1) == 1) {
+                    if (reply[used] == '\n') { complete = YES; break; }
+                    used++;
+                }
+            }
+            uint8_t received[32];
+            BOOL readable = complete && used == 12 + 64 && memcmp(reply, "ACCIOASSOC3 ", 12) == 0;
+            for (int i = 0; readable && i < 32; i++) {
+                unsigned int byte = 0;
+                char pair[3] = {reply[12 + 2 * i], reply[13 + 2 * i], 0};
+                readable = isxdigit((unsigned char)pair[0]) && isxdigit((unsigned char)pair[1]) && sscanf(pair, "%2x", &byte) == 1;
+                received[i] = (uint8_t)byte;
+            }
+            if (readable && BureauAssociationMAC(key, 'P', exporter, expected) && CRYPTO_memcmp(received, expected, 32) == 0) {
+                result = serverCert;
+                if (pinnedNow) *pinnedNow = !known;
+                BureauDiagEvent(@"assoc_pc_prouve", nil);
+            } else if (complete) {
+                // A refusal, or a PC that cannot prove it saw the QR code: never kept
+                if (refused) *refused = YES;
+                BureauDiagEvent(readable ? @"assoc_pc_preuve_fausse" : @"assoc_refus", nil);
+            }
+            OPENSSL_cleanse(proof, sizeof(proof));
+            OPENSSL_cleanse(expected, sizeof(expected));
+        }
+        if (!result && serverCert && !known) BureauHostPQForget(serverCert);
+    }
+    SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(clientKey);
+    BIO_free(certBio); BIO_free(keyBio); close(fd);
+    return result;
 }
 
 NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *serverCert, NSData *payload, BOOL textReply, double timeoutSeconds) {
