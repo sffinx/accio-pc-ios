@@ -4392,7 +4392,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // Every 5 s: frame rate, losses, latency, with automatic thresholds
 - (void)bureauDiagTick {
     NSDictionary *live = [_streamMan bureauDiagStats];
-    if (live == nil) {
+    // In the background iOS pauses the decoder and the figures describe nothing on screen.
+    if (live == nil || _bureauInBackground) {
         return;
     }
     // Gestures that do not reach the PC (12/2026: "image bloquée", the picture still came).

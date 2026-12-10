@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.16.2-alpha
+
+- Sur un Wi-Fi qui bloque Tailscale (école, entreprise, hôtel), l’accès partout passe seul par les données mobiles au bout de quelques secondes.
+- Diagnostic : les images que l’iPhone saute en arrière-plan ne comptent plus comme des pertes réseau, et une même alerte n’envoie plus de rapport toutes les 2 minutes.
+
 ## 0.16.1-alpha
 
 - Diagnostic : repère les gestes qui n’arrivent plus au PC ; plus de fausse alerte sur le nombre d’images quand le bureau bouge peu.

@@ -31,6 +31,9 @@ void MBTailscaleLogout(void);
 void MBTailscaleSuspend(void);
 void MBTailscaleResume(void);
 
+// Tailscale goes out through this interface (en0: Wi-Fi, pdp_ip0: mobile data). Returns at once.
+void MBTailscaleUseInterface(const char *name);
+
 // "Chercher à nouveau": looks for the PC at once instead of within 15 s. Returns at once.
 void MBTailscaleSearch(void);
 

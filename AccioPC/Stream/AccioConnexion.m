@@ -157,33 +157,47 @@ int AccioSendPenEvent(uint8_t event, uint8_t tool, uint8_t buttons, float x, flo
 }
 
 // The window in progress becomes the published one after a full second.
+// Lost: pictures the network did not deliver (the core's unrecoverable drops). A number
+// skipped on the phone (app in the background, decoder behind) is no network loss.
 static os_unfair_lock verrouImages = OS_UNFAIR_LOCK_INIT;
 static AccioFenetreVideo fenetreEnCours, fenetreFinie;
-static int derniereImage;
+static BOOL imagesCommencees;
+static uint64_t pertesReseauVues;
+static BOOL pertesReseauConnues;
 
 static void AccioRepartirImages(void) {
     os_unfair_lock_lock(&verrouImages);
-    derniereImage = 0;
+    imagesCommencees = NO;
+    pertesReseauConnues = NO;
     fenetreEnCours = fenetreFinie = (AccioFenetreVideo){0};
     os_unfair_lock_unlock(&verrouImages);
 }
 
-static void AccioCompterImage(int numero, uint16_t traitementPC) {
+void AccioCompterPertesReseau(uint64_t total) {
+    os_unfair_lock_lock(&verrouImages);
+    if (pertesReseauConnues && total > pertesReseauVues) {
+        int nouvelles = (int)MIN(total - pertesReseauVues, (uint64_t)INT_MAX / 2);
+        fenetreEnCours.perdues += nouvelles;
+        fenetreEnCours.images += nouvelles;
+    }
+    pertesReseauVues = total;
+    pertesReseauConnues = YES;
+    os_unfair_lock_unlock(&verrouImages);
+}
+
+static void AccioCompterImage(uint16_t traitementPC) {
     CFTimeInterval maintenant = CACurrentMediaTime();
     os_unfair_lock_lock(&verrouImages);
-    if (derniereImage) {
+    if (imagesCommencees) {
         if (maintenant - fenetreEnCours.debut >= 1) {
             fenetreEnCours.fin = maintenant;
             fenetreFinie = fenetreEnCours;
             fenetreEnCours = (AccioFenetreVideo){.debut = maintenant};
         }
-        int sautees = numero - (derniereImage + 1);
-        fenetreEnCours.perdues += sautees;
-        fenetreEnCours.images += sautees;
     } else {
         fenetreEnCours.debut = maintenant;
+        imagesCommencees = YES;
     }
-    derniereImage = numero;
     if (traitementPC) {
         fenetreEnCours.mesurees++;
         fenetreEnCours.traitementPC += traitementPC;
@@ -215,7 +229,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     unit.enqueueTimeUs = unit.receiveTimeUs;
     unit.frameHostProcessingLatency = (uint16_t)MIN(UINT16_MAX, hostUs / 100);
     atomic_fetch_add(&bureauReceivedBytes, (unsigned long long)frame->len);
-    AccioCompterImage(unit.frameNumber, unit.frameHostProcessingLatency);
+    AccioCompterImage(unit.frameHostProcessingLatency);
     cursor = 0;
     size_t written = 0;
     while (AccioPunktfunkNextVideoPart(frame, codec, &cursor, &part, &length, &type) == PUNKTFUNK_STATUS_OK) {

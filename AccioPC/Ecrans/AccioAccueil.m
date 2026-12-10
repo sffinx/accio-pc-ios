@@ -120,6 +120,8 @@ static void BureauAfterLanding(void (^then)(void)) {
     }
 }
 static BOOL BureauPathKnown, BureauPathExpensive, BureauPathConstrained, BureauSessionDataMode, BureauPathWifi, BureauPathCell;
+// Tailscale goes out through mobile data: the Wi-Fi in use blocks it (school, company, hotel).
+static BOOL BureauViaCellulaire;
 // 0 = automatic (on with mobile data), 1 = on by choice (any network, e.g. weak Wi-Fi),
 // -1 = off by choice (forgotten back on an ordinary Wi-Fi)
 static NSString *const BUREAU_DATA_CHOICE_KEY = AccioKeyDataModeChoice;
@@ -939,7 +941,7 @@ static NSString *BureauRemoteWord(void) {
     switch (BureauRemoteStateNow()) {
         case BureauRemoteSetup:     return @"À configurer";
         case BureauRemoteSigningIn: return @"Connexion…";
-        case BureauRemoteActive:    return @"Actif";
+        case BureauRemoteActive:    return BureauViaCellulaire ? @"Données mobiles" : @"Actif";
         case BureauRemoteNoPC:      return @"Aucun PC";
         case BureauRemotePaused:    return @"En pause";
         case BureauRemoteRelogin:   return @"Reconnexion";
@@ -3754,7 +3756,8 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
             flame = BureauFlameSession;
             wall = NO;
             title = @"Actif";
-            text = [NSString stringWithFormat:@"%@ est accessible partout.%@", relay, paired > 1 ? @" Hors du réseau, un seul PC à la fois." : @""];
+            text = [NSString stringWithFormat:@"%@ est accessible partout.%@%@", relay, paired > 1 ? @" Hors du réseau, un seul PC à la fois." : @"",
+                    BureauViaCellulaire ? @" Ce Wi-Fi bloque Tailscale : il passe par les données mobiles." : @""];
             break;
         case BureauRemoteNoPC:
             flame = BureauFlameUnpaired;
@@ -7374,6 +7377,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     static nw_path_monitor_t monitor;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        [self bureauStartMobileDataRescue];
         monitor = nw_path_monitor_create();
         nw_path_monitor_set_queue(monitor, dispatch_get_main_queue());
         nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
@@ -7381,6 +7385,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
             BOOL constrained = nw_path_is_constrained(path);
             BureauPathWifi = nw_path_uses_interface_type(path, nw_interface_type_wifi);
             BureauPathCell = nw_path_uses_interface_type(path, nw_interface_type_cellular);
+            [self bureauPathChanged:path];
             BureauDiagEvent(@"net", @{@"ok": @(nw_path_get_status(path) == nw_path_status_satisfied), @"exp": @(expensive),
                                       @"con": @(constrained), @"wifi": @(BureauPathWifi), @"cell": @(BureauPathCell)});
             BOOL wasMobile = BureauPathExpensive || BureauPathConstrained;
@@ -7400,8 +7405,150 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     });
 }
 
+#pragma mark Accio PC: mobile data when a Wi-Fi blocks Tailscale
+
+// A Wi-Fi that lets the phone online but blocks Tailscale (filtered school, company or hotel
+// network) left "Accès partout" starting for as long as the phone stayed on it: 37 s on
+// 2026-12-10, until Wi-Fi was turned off by hand. On a Wi-Fi, Tailscale has 6 s to start (2 s
+// on an open network), or 8 s to reach the PC again when it reached it before the change. Then,
+// if mobile data is up, Tailscale's sockets are bound to it (IP_BOUND_IF, the way Tailscale's
+// own Apple apps follow the path iOS chooses) while everything else stays on the Wi-Fi. A new
+// network gives the Wi-Fi a fresh try. The session then counts as mobile data (data mode).
+static NSString *BureauMainInterface, *BureauCellInterface;
+static CFTimeInterval BureauWifiTrialSince;
+static BOOL BureauWifiTrialHadPC, BureauInterfaceTold;
+static CFTimeInterval BureauPCLostSince;
+
+static NSString *BureauFirstInterface(nw_path_t path) {
+    __block NSString *name = nil;
+    nw_path_enumerate_interfaces(path, ^bool(nw_interface_t interface) {
+        name = [NSString stringWithUTF8String:nw_interface_get_name(interface)];
+        return false;
+    });
+    return name;
+}
+
+static void BureauTellTailscaleInterface(NSString *name) {
+    if (name.length == 0) {
+        return;
+    }
+    BureauInterfaceTold = YES;
+    NSString *copy = [name copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        MBTailscaleUseInterface(copy.UTF8String);
+    });
+}
+
++ (void)bureauSetViaMobileData:(BOOL)on {
+    if (on == BureauViaCellulaire) {
+        return;
+    }
+    BOOL wasMobile = [self bureauOnMobileData];
+    BureauViaCellulaire = on;
+    BureauDiagEvent(@"ts_cell", @{@"on": @(on)});
+    BureauTellTailscaleInterface(on ? BureauCellInterface : BureauMainInterface);
+    if (wasMobile != [self bureauOnMobileData]) {
+        [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyNetworkCostChanged object:nil];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
+}
+
+// The interface and its gateways: another Wi-Fi keeps the name en0, not its gateway.
+static NSString *BureauNetworkKey(nw_path_t path, NSString *interface) {
+    NSMutableString *key = [NSMutableString stringWithString:interface ?: @"-"];
+    nw_path_enumerate_gateways(path, ^bool(nw_endpoint_t gateway) {
+        char *address = nw_endpoint_copy_address_string(gateway);
+        if (address != NULL) {
+            [key appendFormat:@" %s", address];
+            free(address);
+        }
+        return true;
+    });
+    return key;
+}
+
++ (void)bureauPathChanged:(nw_path_t)path {
+    static NSString *lastKey;
+    NSString *main = BureauFirstInterface(path);
+    NSString *key = BureauNetworkKey(path, main);
+    BureauMainInterface = main;
+    if ([key isEqualToString:lastKey]) {
+        return;
+    }
+    lastKey = key;
+    // A new network: the Wi-Fi gets its own try again
+    NSDictionary *ts = [AccioAccueil bureauTailscaleStatus];
+    BureauWifiTrialHadPC = [ts[@"forwarding"] boolValue];
+    BureauWifiTrialSince = BureauPathWifi ? CACurrentMediaTime() : 0;
+    BureauPCLostSince = 0;
+    if (BureauViaCellulaire) {
+        [self bureauSetViaMobileData:NO];
+    } else if (BureauInterfaceTold) {
+        BureauTellTailscaleInterface(main);
+    }
+}
+
++ (NSDictionary *)bureauTailscaleStatus {
+    char *raw = MBTailscaleStatus();
+    if (raw == NULL) {
+        return @{};
+    }
+    NSDictionary *ts = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:raw length:strlen(raw)] options:0 error:nil];
+    free(raw);
+    return [ts isKindOfClass:[NSDictionary class]] ? ts : @{};
+}
+
++ (void)bureauStartMobileDataRescue {
+    static nw_path_monitor_t cellular;
+    static dispatch_source_t timer;
+    cellular = nw_path_monitor_create_with_type(nw_interface_type_cellular);
+    nw_path_monitor_set_queue(cellular, dispatch_get_main_queue());
+    nw_path_monitor_set_update_handler(cellular, ^(nw_path_t path) {
+        BureauCellInterface = nw_path_get_status(path) == nw_path_status_satisfied ? BureauFirstInterface(path) : nil;
+        if (BureauCellInterface == nil && BureauViaCellulaire) {
+            [self bureauSetViaMobileData:NO];
+        }
+    });
+    nw_path_monitor_start(cellular);
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 10);
+    dispatch_source_set_event_handler(timer, ^{
+        if (BureauWifiTrialSince <= 0 || BureauViaCellulaire || !BureauPathWifi || BureauCellInterface == nil) {
+            return;
+        }
+        NSDictionary *ts = [self bureauTailscaleStatus];
+        if ([ts[@"paused"] boolValue] || [ts[@"state"] isEqual:@"NeedsLogin"] || [ts[@"state"] isEqual:@"Stopped"]) {
+            return;
+        }
+        CFTimeInterval now = CACurrentMediaTime();
+        BOOL running = [ts[@"state"] isEqual:@"Running"];
+        BOOL reaches = [ts[@"forwarding"] boolValue];
+        if (running && reaches) {
+            // The Wi-Fi works: no more watching until the next network
+            BureauWifiTrialSince = 0;
+            return;
+        }
+        BOOL blocked = !running && now - BureauWifiTrialSince >= 6;
+        if (running && BureauWifiTrialHadPC) {
+            if (BureauPCLostSince <= 0) {
+                BureauPCLostSince = now;
+            }
+            blocked = now - MAX(BureauPCLostSince, BureauWifiTrialSince) >= 8;
+        } else if (running) {
+            // Running, but no PC known to reach: nothing tells a blocked Wi-Fi from a PC that is off
+            BureauWifiTrialSince = 0;
+            return;
+        }
+        if (blocked) {
+            BureauWifiTrialSince = 0;
+            [self bureauSetViaMobileData:YES];
+        }
+    });
+    dispatch_resume(timer);
+}
+
 + (BOOL)bureauOnMobileData {
-    return BureauPathExpensive || BureauPathConstrained;
+    return BureauPathExpensive || BureauPathConstrained || BureauViaCellulaire;
 }
 
 + (NSInteger)bureauDataModeChoice {
@@ -10158,17 +10305,21 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 }
 
 // An anomaly sends a report by itself, 8 s later (the events that follow
-// are included), at most one every 2 minutes, without any window
+// are included), at most one every 2 minutes and once per kind of anomaly while the app
+// runs: a repeat only raises its count, which the next report carries. Without any window.
 + (void)bureauWatchAnomalies {
     static BOOL pending = NO;
     static NSDate *last = nil;
+    static NSMutableSet<NSString *> *reported;
+    reported = [NSMutableSet set];
     [[NSNotificationCenter defaultCenter] addObserverForName:AccioKeyDiagAnomaly object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        if (pending || (last != nil && [last timeIntervalSinceNow] > -120)) {
+        NSString *code = note.userInfo[@"c"] ?: @"?";
+        if (pending || [reported containsObject:code] || (last != nil && [last timeIntervalSinceNow] > -120)) {
             return;
         }
         pending = YES;
-        NSString *code = note.userInfo[@"c"] ?: @"?";
+        [reported addObject:code];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             pending = NO;
             last = [NSDate date];

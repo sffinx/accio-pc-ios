@@ -25,6 +25,7 @@ import (
 
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 )
 
@@ -138,6 +139,29 @@ func MBTailscaleStatus() *C.char {
 		"pcExpiry":   pcExpiry,
 	})
 	return C.CString(string(out))
+}
+
+// MBTailscaleUseInterface sends Tailscale's traffic through the interface named (en0: Wi-Fi,
+// pdp_ip0: mobile data), the way Tailscale's own Apple apps report the path iOS chose. The app
+// picks mobile data while a Wi-Fi blocks Tailscale; the sockets are bound again at once.
+//
+//export MBTailscaleUseInterface
+func MBTailscaleUseInterface(name *C.char) {
+	n := C.GoString(name)
+	if n == "" {
+		return
+	}
+	netmon.UpdateLastKnownDefaultRouteInterface(n)
+	mu.Lock()
+	s := server
+	mu.Unlock()
+	if s == nil || s.Sys() == nil {
+		return
+	}
+	if nm, ok := s.Sys().NetMon.GetOK(); ok {
+		nm.InjectEvent()
+	}
+	addLog("réseau utilisé : " + n)
 }
 
 // MBTailscaleLogout signs this device out of Tailscale (the relay stops reaching the PC).
