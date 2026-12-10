@@ -6120,30 +6120,34 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _pairAlert = card;
     [[self activeViewController] presentViewController:card animated:YES completion:nil];
     BureauDiagEvent(@"assoc_code", @{@"pcs": @(candidates.count)});
+    // The key of the code, salted by the PC that answers (Argon2id, libs/acciocode)
+    NSData *typedCode = [code dataUsingEncoding:NSASCIIStringEncoding];
+    BOOL (^deriveKey)(const uint8_t *, uint8_t *) = ^BOOL(const uint8_t *salt, uint8_t *key) {
+        return typedCode.length == 12 && accio_association_cle(typedCode.bytes, typedCode.length, salt, key);
+    };
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BureauAssociation *found = nil;
-        int32_t worst = ACCIO_CODE_AUCUN_CODE;
+        BureauCodeResult worst = BureauCodeNone;
         uint32_t left = 0;
         for (NSArray *candidate in candidates) {
             if (self->_bureauAssociationGeneration != generation) {
                 return;
             }
             NSString *ip = candidate[0];
-            uint8_t box[4096];
-            size_t length = 0;
+            NSData *content = nil;
             uint32_t remaining = 0;
-            int32_t result = accio_code_demander(ip.UTF8String, (uint16_t)([candidate[1] unsignedShortValue] - 3), code.UTF8String, 30000,
-                                                 box, sizeof(box), &length, &remaining);
-            if (result == ACCIO_CODE_RECU) {
-                found = [BureauAssociation associationFromBox:[NSData dataWithBytes:box length:length] address:ip];
+            BureauCodeResult result = BureauManualCode(ip, (unsigned short)([candidate[1] unsignedShortValue] - 3), deriveKey,
+                                                       &content, &remaining);
+            if (result == BureauCodeReceived) {
+                found = [BureauAssociation associationFromBox:content address:ip];
                 if (found != nil) {
                     break;
                 }
-                result = ACCIO_CODE_ILLISIBLE;
+                result = BureauCodeUnreadable;
             }
             // What to say if no PC accepts: the most telling answer
-            if (result == ACCIO_CODE_ANNULE || (result == ACCIO_CODE_FAUX && worst != ACCIO_CODE_ANNULE) ||
-                (result == ACCIO_CODE_PAS_LE_BON_PC && worst == ACCIO_CODE_AUCUN_CODE)) {
+            if (result == BureauCodeCancelled || (result == BureauCodeWrong && worst != BureauCodeCancelled) ||
+                (result == BureauCodeWrongPC && worst == BureauCodeNone)) {
                 worst = result;
                 left = remaining;
             }
@@ -6159,16 +6163,16 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
             }
             BureauDiagEvent(@"assoc_code_fail", @{@"r": @(worst)});
             switch (worst) {
-                case ACCIO_CODE_FAUX:
+                case BureauCodeWrong:
                     [self bureauAssociationFailed:@"Code incorrect"
                                           message:(left == 1 ? @"Encore 1 essai avec ce code." : [NSString stringWithFormat:@"Encore %u essais avec ce code.", left])
                                            manual:YES code:typed];
                     break;
-                case ACCIO_CODE_ANNULE:
+                case BureauCodeCancelled:
                     [self bureauAssociationFailed:@"Code annulé" message:@"Trop d'essais. Affiche un nouveau code sur le PC."
                                            manual:YES code:nil];
                     break;
-                case ACCIO_CODE_PAS_LE_BON_PC:
+                case BureauCodeWrongPC:
                     [self bureauAssociationFailed:@"Association refusée" message:@"Un autre appareil a répondu à la place du PC. Rien n'a été gardé."
                                            manual:YES code:typed];
                     break;

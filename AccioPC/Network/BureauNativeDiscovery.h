@@ -2,7 +2,7 @@
 #include <arpa/inet.h>
 #include <string.h>
 
-// Une adresse saisie n’accorde aucune confiance : elle cible uniquement l’échange SPAKE2.
+// Une adresse saisie n’accorde aucune confiance : elle cible uniquement la preuve du code manuel.
 // Le port optionnel est la base Accio, comme dans le QR ; le canal utilise base - 3.
 NS_INLINE NSArray *BureauManualCodeCandidate(NSString *text) {
     if (![text isKindOfClass:NSString.class] || text.length == 0) return nil;
@@ -39,7 +39,7 @@ NS_INLINE NSArray *BureauManualCodeCandidate(NSString *text) {
 }
 
 // Une annonce ne donne que des adresses candidates. Ni son nom ni son empreinte ne sont
-// une preuve d'identité : le code SPAKE2, puis le certificat épinglé, restent obligatoires.
+// une preuve d'identité : la preuve du code manuel, puis le certificat épinglé, restent obligatoires.
 NS_INLINE NSArray<NSArray *> *BureauNativeCodeCandidates(NSArray<NSData *> *addresses,
                                                         NSInteger mediaPort, NSData *protocol) {
     if (![protocol isKindOfClass:NSData.class]) return @[];

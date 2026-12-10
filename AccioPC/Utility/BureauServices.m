@@ -736,6 +736,136 @@ NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *se
 
 #import "BureauCanal.h"
 
+// Manual code (companion docs/collage.md, « Code manuel d'association »). This app does not know
+// the PC's certificate yet: hybrid TLS with this app's device certificate, the PC's certificate
+// taken as it comes (its handshake signature is still checked) and trusted only once the PC has
+// proved the code. The PC sends a salt, deriveKey draws the key from the code and that salt
+// (libs/acciocode, Argon2id), and both proofs are HMAC-SHA-256 over this connection's TLS
+// exporter, as in the association v3. The PC then sends what its QR code carries.
+static const char BureauCodeLabel[] = "EXPORTER-Accio-code-v2";
+static const char BureauCodePrefix[] = "ACCIOCODE2 ";
+
+static int BureauCodeAnyPC(X509_STORE_CTX *store, void *context) {
+    (void)context;
+    return X509_STORE_CTX_get0_cert(store) != NULL;
+}
+
+// One line without its '\n'; NO when cut, too long or absent.
+static BOOL BureauCodeLine(SSL *tls, NSMutableData *line, size_t limit) {
+    char byte = 0;
+    line.length = 0;
+    while (line.length <= limit && SSL_read(tls, &byte, 1) == 1) {
+        if (byte == '\n') return YES;
+        [line appendBytes:&byte length:1];
+    }
+    return NO;
+}
+
+static BOOL BureauCodeHex(NSData *line, size_t offset, uint8_t *out, size_t count) {
+    const char *text = line.bytes;
+    if (line.length != offset + 2 * count) return NO;
+    for (size_t i = 0; i < count; i++) {
+        unsigned int byte = 0;
+        char pair[3] = {text[offset + 2 * i], text[offset + 2 * i + 1], 0};
+        if (!isxdigit((unsigned char)pair[0]) || !isxdigit((unsigned char)pair[1]) || sscanf(pair, "%2x", &byte) != 1) return NO;
+        out[i] = (uint8_t)byte;
+    }
+    return YES;
+}
+
+// "ACCIOCODE2 aucun | faux <n> | annule | refus": the PC's answer, or -1 for anything else.
+static int BureauCodeRefusal(NSData *line, uint32_t *remaining) {
+    const size_t start = sizeof(BureauCodePrefix) - 1;
+    if (line.length <= start || memcmp(line.bytes, BureauCodePrefix, start) != 0) return -1;
+    NSString *rest = [[NSString alloc] initWithBytes:(const char *)line.bytes + start length:line.length - start
+                                            encoding:NSASCIIStringEncoding];
+    if ([rest isEqual:@"aucun"]) return BureauCodeNone;
+    if ([rest isEqual:@"annule"]) return BureauCodeCancelled;
+    if ([rest isEqual:@"refus"]) return BureauCodeUnreadable;
+    if ([rest hasPrefix:@"faux "] && rest.length > 5 && rest.length <= 7) {
+        NSString *count = [rest substringFromIndex:5];
+        if ([count rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) return -1;
+        if (remaining) *remaining = (uint32_t)count.intValue;
+        return BureauCodeWrong;
+    }
+    return -1;
+}
+
+BureauCodeResult BureauManualCode(NSString *address, unsigned short port,
+                                  BOOL (^deriveKey)(const uint8_t salt[16], uint8_t key[32]),
+                                  NSData **content, uint32_t *remaining) {
+    if (content) *content = nil;
+    if (remaining) *remaining = 0;
+    NSData *cert = [AccioIdentite certificat], *keyData = [AccioIdentite cle];
+    if (!cert.length || !keyData.length || !deriveKey) return BureauCodeNetwork;
+    // Argon2id on the PC and here: the companion allows 30 s per read
+    int fd = BureauConnect(address, port, 30);
+    if (fd < 0) return BureauCodeNetwork;
+    BIO *certBio = BIO_new_mem_buf(cert.bytes, (int)cert.length);
+    BIO *keyBio = BIO_new_mem_buf(keyData.bytes, (int)keyData.length);
+    X509 *client = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *clientKey = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *tls = NULL;
+    BureauCodeResult result = BureauCodeNetwork;
+    if (ctx && client && clientKey && BureauTLSHybrid(ctx) &&
+        SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, clientKey) && SSL_CTX_check_private_key(ctx)) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        SSL_CTX_set_cert_verify_callback(ctx, BureauCodeAnyPC, NULL);
+        tls = SSL_new(ctx);
+    }
+    if (tls && SSL_set_fd(tls, fd) && BureauTLSConnect(tls)) {
+        X509 *peer = SSL_get1_peer_certificate(tls);
+        unsigned char *der = NULL;
+        int length = peer ? i2d_X509(peer, &der) : 0;
+        NSData *serverCert = length > 0 ? [NSData dataWithBytes:der length:(NSUInteger)length] : nil;
+        OPENSSL_free(der); X509_free(peer);
+        BOOL known = serverCert && BureauHostPQPin(serverCert) != nil;
+        uint8_t exporter[32], salt[16], keyBytes[32], proof[32], expected[32];
+        NSData *key = [NSData dataWithBytesNoCopy:keyBytes length:sizeof(keyBytes) freeWhenDone:NO];
+        NSMutableData *line = [NSMutableData data];
+        const size_t start = sizeof(BureauCodePrefix) - 1;
+        if (serverCert && SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauCodeLabel,
+                                                     strlen(BureauCodeLabel), NULL, 0, 0) == 1 &&
+            BureauPQExchange(tls, serverCert) && SSL_write(tls, "ACCIOCODE2\n", 11) == 11 &&
+            BureauCodeLine(tls, line, 96)) {
+            int refusal = BureauCodeRefusal(line, remaining);
+            if (refusal >= 0) {
+                result = (BureauCodeResult)refusal;
+            } else if (!BureauCodeHex(line, start, salt, sizeof(salt)) || !deriveKey(salt, keyBytes)) {
+                result = BureauCodeUnreadable;
+            } else if (BureauAssociationMAC(key, 'A', exporter, proof)) {
+                char out[11 + 64 + 2] = "ACCIOCODE2 ";
+                for (int i = 0; i < 32; i++) snprintf(out + 11 + 2 * i, 3, "%02x", proof[i]);
+                out[11 + 64] = '\n';
+                result = BureauCodeUnreadable;
+                if (SSL_write(tls, out, 11 + 64 + 1) != 11 + 64 + 1 || !BureauCodeLine(tls, line, 96)) {
+                    result = BureauCodeNetwork;
+                } else if ((refusal = BureauCodeRefusal(line, remaining)) >= 0) {
+                    result = (BureauCodeResult)refusal;
+                } else if (!BureauCodeHex(line, start, proof, sizeof(proof)) ||
+                           !BureauAssociationMAC(key, 'P', exporter, expected) || CRYPTO_memcmp(proof, expected, 32) != 0) {
+                    // Nothing from a PC that cannot prove the code
+                    result = BureauCodeWrongPC;
+                    BureauDiagEvent(@"code_pc_preuve_fausse", nil);
+                } else if (!BureauCodeLine(tls, line, 4096)) {
+                    result = BureauCodeNetwork;
+                } else {
+                    if (content) *content = [line copy];
+                    result = BureauCodeReceived;
+                }
+            }
+            OPENSSL_cleanse(keyBytes, sizeof(keyBytes));
+            OPENSSL_cleanse(proof, sizeof(proof));
+            OPENSSL_cleanse(expected, sizeof(expected));
+        }
+        if (result != BureauCodeReceived && serverCert && !known) BureauHostPQForget(serverCert);
+    }
+    SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(clientKey);
+    BIO_free(certBio); BIO_free(keyBio); close(fd);
+    return result;
+}
+
 NSData *BureauNativePin(NSDictionary *transport) {
     if (![transport isKindOfClass:NSDictionary.class]) return nil;
     NSString *hex = transport[@"empreinte"];

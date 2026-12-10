@@ -432,6 +432,71 @@ static NSData *assocScenario(NSData *key, int reply, BOOL *refused, BOOL *pinned
     CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
     return certificate;
 }
+// Manual code against a PC that shows it: reply 0 proves the code and sends its content, 1 says
+// the code is wrong, 2 proves for another connection, 3 has no code under way.
+static const uint8_t codeKey[32] = {
+    0xbe, 0x7f, 0x0b, 0x74, 0x79, 0x2f, 0x5b, 0xa4, 0xc0, 0x92, 0xad, 0xa4, 0x97, 0x41, 0xde, 0x44,
+    0x06, 0x78, 0x99, 0xfe, 0x71, 0x1d, 0x3f, 0x62, 0xe0, 0x3b, 0xb1, 0xbf, 0x98, 0xd7, 0x14, 0x2a};
+static BureauCodeResult codeScenario(int reply, NSData **content, uint32_t *remaining) {
+    @synchronized (diagnostics) { [diagnostics removeAllObjects]; }
+    int listener = socket(AF_INET, SOCK_STREAM, 0); CHECK(listener >= 0);
+    struct sockaddr_in address = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    CHECK(bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0);
+    CHECK(listen(listener, 1) == 0);
+    socklen_t length = sizeof(address);
+    CHECK(getsockname(listener, (struct sockaddr *)&address, &length) == 0);
+    unsigned short port = ntohs(address.sin_port);
+    NSData *key = [NSData dataWithBytes:codeKey length:32];
+    dispatch_group_t server = dispatch_group_create();
+    dispatch_group_async(server, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        int fd = accept(listener, NULL, NULL); CHECK(fd >= 0); close(listener);
+        int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+        struct timeval timeout = {3, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        SSL_CTX *ctx = SSL_CTX_new(TLS_server_method()); CHECK(ctx);
+        CHECK(SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION));
+        CHECK(SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768"));
+        CHECK(SSL_CTX_use_certificate_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.pem"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_use_PrivateKey_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.key"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_load_verify_locations(ctx, [[fixture stringByAppendingPathComponent:@"client.pem"] fileSystemRepresentation], NULL));
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+        SSL *tls = SSL_new(ctx); CHECK(tls); CHECK(SSL_set_fd(tls, fd));
+        CHECK(SSL_accept(tls) == 1);
+        // The app does not know which PC this is yet: no identity named
+        CHECK(SSL_get_servername(tls, TLSEXT_NAMETYPE_host_name) == NULL);
+        pqServe(tls, 0, 0);
+        uint8_t exporter[32], expected[32];
+        CHECK(SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauCodeLabel, strlen(BureauCodeLabel),
+                                         NULL, 0, 0) == 1);
+        NSMutableData *line = [NSMutableData data];
+        CHECK(BureauCodeLine(tls, line, 96) && [line isEqual:[@"ACCIOCODE2" dataUsingEncoding:NSASCIIStringEncoding]]);
+        if (reply == 3) {
+            CHECK(BureauCanalWrite(tls, [@"ACCIOCODE2 aucun\n" dataUsingEncoding:NSASCIIStringEncoding]));
+        } else {
+            CHECK(BureauCanalWrite(tls, [@"ACCIOCODE2 33333333333333333333333333333333\n" dataUsingEncoding:NSASCIIStringEncoding]));
+            CHECK(BureauCodeLine(tls, line, 96));
+            NSString *text = [[NSString alloc] initWithData:line encoding:NSASCIIStringEncoding];
+            CHECK(BureauAssociationMAC(key, 'A', exporter, expected));
+            CHECK([text isEqual:[@"ACCIOCODE2 " stringByAppendingString:hexString(expected, 32)]]);
+            NSString *answer = @"ACCIOCODE2 faux 3\n";
+            if (reply != 1) {
+                uint8_t other[32] = {0};
+                CHECK(BureauAssociationMAC(key, 'P', reply == 2 ? other : exporter, expected));
+                answer = [NSString stringWithFormat:@"ACCIOCODE2 %@\n{\"secret\":\"S\"}\n", hexString(expected, 32)];
+            }
+            CHECK(BureauCanalWrite(tls, [answer dataUsingEncoding:NSASCIIStringEncoding]));
+        }
+        SSL_free(tls); SSL_CTX_free(ctx); close(fd);
+    });
+    BureauCodeResult result = BureauManualCode(@"127.0.0.1", port, ^BOOL(const uint8_t *salt, uint8_t *derived) {
+        for (int i = 0; i < 16; i++) CHECK(salt[i] == 0x33);
+        memcpy(derived, codeKey, 32);
+        return YES;
+    }, content, remaining);
+    CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+    return result;
+}
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc == 2); fixture = [NSString stringWithUTF8String:argv[1]];
@@ -506,6 +571,27 @@ int main(int argc, const char **argv) {
         CHECK(!assocScenario(key, 1, &refused, &pinnedNow) && refused && !pinnedNow);
         CHECK([BureauHostPQPin(pc) isEqual:pcPQ]);
         [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+        // Manual code: the companion's vectors (OpenSSL 3.5.9), then the exchange.
+        uint8_t codeExporter[32];
+        memset(codeExporter, 0x44, sizeof(codeExporter));
+        NSData *codeKeyData = [NSData dataWithBytes:codeKey length:32];
+        CHECK(BureauAssociationMAC(codeKeyData, 'A', codeExporter, mac));
+        CHECK([hexString(mac, 32) isEqual:@"9e40f9dde04fba47d2851151e1f0a5bc6fac727088f6f3f7ca95dd16fa53232f"]);
+        CHECK(BureauAssociationMAC(codeKeyData, 'P', codeExporter, mac));
+        CHECK([hexString(mac, 32) isEqual:@"760e044533e61ed92a20a89eb81034a981acd12d6c4397d5ee4c1893fb1ff77c"]);
+        NSData *content = nil;
+        uint32_t remaining = 0;
+        CHECK(codeScenario(3, &content, &remaining) == BureauCodeNone && content == nil);
+        CHECK(BureauHostPQPin(pc) == nil);
+        CHECK(codeScenario(1, &content, &remaining) == BureauCodeWrong && remaining == 3 && content == nil);
+        CHECK(BureauHostPQPin(pc) == nil);
+        CHECK(codeScenario(2, &content, &remaining) == BureauCodeWrongPC && content == nil && diagnosed(@"code_pc_preuve_fausse"));
+        CHECK(BureauHostPQPin(pc) == nil);
+        CHECK(codeScenario(0, &content, &remaining) == BureauCodeReceived);
+        CHECK([content isEqual:[@"{\"secret\":\"S\"}" dataUsingEncoding:NSASCIIStringEncoding]]);
+        CHECK([BureauHostPQPin(pc) isEqual:pcPQ]);
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+        puts("Code manuel : vecteurs du compagnon, aucun code, code faux, PC sans preuve (rien gardé), contenu reçu après la preuve du PC.");
         puts("Association v3 : vecteurs du compagnon, preuve liée à la connexion, PC gardé seulement après sa propre preuve.");
         puts("Preuve hybride ML-DSA-87 : liée à la connexion dans les deux sens, clé du PC retenue puis exigée (autre clé, absence et signature fausse refusées).");
         puts("Canal ACCIO1 : TLS 1.3 hybride ML-KEM imposé (X25519MLKEM768, SecP256r1MLKEM768), serveurs TLS 1.2/1.3 classiques refusés et signalés, authentification et protocole validés.");

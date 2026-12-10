@@ -36,6 +36,21 @@ void BureauHostPQForget(NSData *serverCert);
 // exchange kept the PC's ML-DSA-87 key for the first time.
 NSData *BureauAssociationProve(NSString *address, unsigned short port, NSData *fingerprint, NSData *key,
                                BOOL *refused, BOOL *pinnedNow);
+// Manual code (ACCIOCODE2) with the PC at this address (port of its channel), over hybrid TLS.
+// deriveKey writes the 32-byte key of the code for the 16-byte salt the PC sends (libs/acciocode,
+// Argon2id), NO if it cannot. Blocking: up to 30 s per step.
+typedef NS_ENUM(int32_t, BureauCodeResult) {
+    BureauCodeReceived = 0, // *content: what the PC's QR code carries (JSON), after its proof
+    BureauCodeNone,         // no association under way on this PC, or this app is not let in
+    BureauCodeWrong,        // wrong code; *remaining: tries left on this code
+    BureauCodeCancelled,    // too many tries: the PC cancelled the code
+    BureauCodeWrongPC,      // the PC could not prove the code: nothing kept
+    BureauCodeNetwork,      // unreachable, cut or too slow
+    BureauCodeUnreadable,   // unexpected answer
+};
+BureauCodeResult BureauManualCode(NSString *address, unsigned short port,
+                                  BOOL (^deriveKey)(const uint8_t salt[16], uint8_t key[32]),
+                                  NSData **content, uint32_t *remaining);
 
 @interface BureauCanal : NSObject
 + (instancetype)shared;

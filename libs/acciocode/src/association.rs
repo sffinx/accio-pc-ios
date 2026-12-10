@@ -261,6 +261,26 @@ mod tests {
         );
     }
 
+    /// Code manuel (`ACCIOCODE2`) : la même clé, salée par les 16 octets aléatoires du PC.
+    /// Vecteurs d'OpenSSL 3.5.9, repris dans `src/code_manuel.rs` du compagnon.
+    #[test]
+    fn vecteurs_du_code_manuel() {
+        let k = Cle::deriver(b"ABCDEFGHJKLM", &[0x33; 16]).unwrap();
+        let ex = [0x44; EXPORTATEUR];
+        assert_eq!(
+            hex(k.octets()),
+            "be7f0b74792f5ba4c092ada49741de44067899fe711d3f62e03bb1bf98d7142a"
+        );
+        assert_eq!(
+            hex(&k.preuve(b'A', &ex)),
+            "9e40f9dde04fba47d2851151e1f0a5bc6fac727088f6f3f7ca95dd16fa53232f"
+        );
+        assert_eq!(
+            hex(&k.preuve(b'P', &ex)),
+            "760e044533e61ed92a20a89eb81034a981acd12d6c4397d5ee4c1893fb1ff77c"
+        );
+    }
+
     #[test]
     fn interface_c() {
         let mut cle = [0u8; 32];
