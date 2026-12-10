@@ -34,6 +34,8 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     atomic_bool _enArrierePlan;
     PunktfunkConnection *_nativeConnection;
     uint64_t _nativePtsOrigin;
+    uint64_t _dernierePts;
+    BOOL _nativeHasShownPts;
     BOOL _nativeHasPts;
     atomic_int _nativeStatus;
     atomic_bool _nativeHdr;
@@ -207,6 +209,7 @@ static __weak AccioRenduVideo *AccioRenduActif;
     NSAssert([NSThread isMainThread], @"Raccordement vidéo hors du fil principal");
     _nativeConnection = connection;
     _nativeHasPts = NO;
+    _nativeHasShownPts = NO;
     atomic_store(&_nativeShown, NO);
     atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_OK);
     atomic_store(&_nativeHdr, false);
@@ -284,6 +287,16 @@ static __weak AccioRenduVideo *AccioRenduActif;
             _nativeHasPts = YES;
         }
         uint64_t pts = frame.pts_ns >= _nativePtsOrigin ? (frame.pts_ns - _nativePtsOrigin) / 1000 : 0;
+        // Toujours croissant : la couche n'affiche pas une image horodatée comme la précédente, ou
+        // avant. Un PC peut en envoyer (affinage d'une image immobile calé sur un écran plus lent
+        // que le flux, horloge qui recule) : l'image restait figée tant que le temps ne repassait
+        // pas devant.
+        if (_nativeHasShownPts && pts <= _dernierePts) {
+            BureauDiagStat(@"pts_fix_us", (double)(_dernierePts - pts));
+            pts = _dernierePts + 1;
+        }
+        _dernierePts = pts;
+        _nativeHasShownPts = YES;
         [self updateNativeHdr];
         uint64_t pertes = 0;
         if (punktfunk_connection_frames_dropped(_nativeConnection, &pertes) == PUNKTFUNK_STATUS_OK) {
