@@ -76,7 +76,7 @@ static NSString* const AccioCleCodecAutomatique = @"AccioCodecAutomatiqueV1";
     if (![[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_PROFILE_KEY]) {
         [self applyBureauProfile];
     }
-    // Once (0.17.0): HEVC, the former recommended format, becomes Automatic. Automatic offers
+    // Once (0.16.3): HEVC, the former recommended format, becomes Automatic. Automatic offers
     // the same HEVC and H.264, plus AV1 when the iPhone proves it decodes it.
     if (![[NSUserDefaults standardUserDefaults] boolForKey:AccioCleCodecAutomatique]) {
         [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioCleCodecAutomatique];

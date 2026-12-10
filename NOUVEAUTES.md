@@ -2,11 +2,16 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
-## 0.17.0-alpha
+## 0.16.3-alpha
 
-- AV1 : quand l’iPhone (15 Pro, 16, 17 et plus récents) et la carte graphique du PC le permettent, l’image passe en AV1, plus nette au même débit. Sinon HEVC, comme avant.
+- AV1 : quand l’iPhone (15 Pro, 16, 17 et plus récents) et la carte graphique du PC le permettent, l’image passe en AV1, un peu plus nette au même débit. Sinon HEVC, comme avant.
 - Débit adapté au réseau : quand le réseau faiblit, l’image baisse un peu au lieu de saccader ou de se figer. Le plafond reste le réglage « Qualité maximale », 6 Mb/s en mode données.
 - « Format vidéo » : « Automatique » devient le choix recommandé.
+
+## 0.16.2-alpha
+
+- Sur un Wi-Fi qui bloque Tailscale (école, entreprise, hôtel), l’accès partout passe seul par les données mobiles au bout de quelques secondes.
+- Diagnostic : les images que l’iPhone saute en arrière-plan ne comptent plus comme des pertes réseau, et une même alerte n’envoie plus de rapport toutes les 2 minutes.
 
 ## 0.16.1-alpha
 

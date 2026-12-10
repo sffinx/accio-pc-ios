@@ -12,7 +12,7 @@ typedef struct {
     CFTimeInterval fin;
     int images;            // received and lost
     int recues;
-    int perdues;           // numbers skipped by the network
+    int perdues;           // not delivered by the network
     int mesurees;          // pictures with a processing time measured by the PC
     int traitementPC;      // sum of these times, in 0.1 ms
 } AccioFenetreVideo;
@@ -23,6 +23,9 @@ unsigned long long BureauTakeReceivedBytes(void);
 // and fingers put down on the stream view
 void AccioInputCounts(unsigned *sent, unsigned *failed, int *lastError, unsigned *touches);
 void AccioInputTouchSeen(void);
+
+// Total of pictures the network did not deliver, as the core counts it.
+void AccioCompterPertesReseau(uint64_t total);
 
 // Splits one access unit into its parameter sets and picture for the renderer, and counts it.
 int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uint8_t codec,

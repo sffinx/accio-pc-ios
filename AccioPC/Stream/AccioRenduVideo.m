@@ -268,6 +268,10 @@ static __weak AccioRenduVideo *AccioRenduActif;
         }
         uint64_t pts = frame.pts_ns >= _nativePtsOrigin ? (frame.pts_ns - _nativePtsOrigin) / 1000 : 0;
         [self updateNativeHdr];
+        uint64_t pertes = 0;
+        if (punktfunk_connection_frames_dropped(_nativeConnection, &pertes) == PUNKTFUNK_STATUS_OK) {
+            AccioCompterPertesReseau(pertes);
+        }
         if (AccioSoumettreImage(self, &frame, codec, pts, [self nativeHostTime:frame.pts_ns]) == ACCIO_IMAGE_CLE_DEMANDEE) {
             punktfunk_connection_request_keyframe(_nativeConnection);
         }
