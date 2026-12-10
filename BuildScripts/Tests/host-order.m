@@ -65,11 +65,11 @@ int main(void) {
             assert([[list bureauChooseHero:models hosts:hosts] isEqual:native.uuid]);
             local.reach = BureauReachEverywhere;
             assert([[list bureauChooseHero:models hosts:hosts] isEqual:native.uuid]);
-            // Explicit pinning and actually open sessions keep their existing priority.
+            // "Garder en tête" outranks a session left open on another PC (0.15.1-alpha).
             [defaults setObject:historical.uuid forKey:settings[2]];
             assert([[list bureauChooseHero:models hosts:hosts] isEqual:historical.uuid]);
             local.flame = BureauFlameSession;
-            assert([[list bureauChooseHero:models hosts:hosts] isEqual:native.uuid]);
+            assert([[list bureauChooseHero:models hosts:hosts] isEqual:historical.uuid]);
             [defaults removeObjectForKey:settings[2]];
             local.flame = BureauFlameOnline;
             relay.flame = BureauFlameSession;
