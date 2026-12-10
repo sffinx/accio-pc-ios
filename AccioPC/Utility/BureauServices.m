@@ -343,6 +343,188 @@ static NSData *BureauCertificateHash(NSData *certificate) {
     return [NSData dataWithBytes:hash length:32];
 }
 
+// Hybrid proof right after the TLS handshake (ACCIOPQ1, docs/collage.md of the companion): this
+// app signs the connection's TLS exporter with its ML-DSA-87 key (FIPS 204); the PC answers with
+// what its engine holds of that key and its own ML-DSA-87 proof. The PC's key is kept on first
+// sight, on a channel already pinned by its classical certificate with a hybrid ML-KEM exchange,
+// and required from then on: a missing, foreign or invalid proof closes the connection.
+static const char BureauPQLabel[] = "EXPORTER-Accio-preuve-hybride-v1";
+static const char BureauPQContext[] = "Accio PC - preuve hybride v1"; // signed with its final NUL
+enum { BureauPQSignature = 4627, BureauPQCertificateMax = 16 * 1024 };
+
+static NSMutableDictionary<NSString *, NSNumber *> *BureauPQHeldTable(void) {
+    static NSMutableDictionary<NSString *, NSNumber *> *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ table = [NSMutableDictionary dictionary]; });
+    return table;
+}
+
+static NSString *BureauPQKey(NSData *serverCert) {
+    NSData *hash = BureauCertificateHash(serverCert);
+    if (hash.length != 32) return nil;
+    NSMutableString *key = [NSMutableString stringWithString:@"AccioPQ."];
+    for (NSUInteger i = 0; i < 32; i++) [key appendFormat:@"%02x", ((const uint8_t *)hash.bytes)[i]];
+    return key;
+}
+
+NSData *BureauHostPQPin(NSData *serverCert) {
+    NSString *key = BureauPQKey(serverCert);
+    NSData *pin = key ? [NSUserDefaults.standardUserDefaults dataForKey:key] : nil;
+    return pin.length == 32 ? pin : nil;
+}
+
+int BureauHostPQHeld(NSData *serverCert) {
+    NSString *key = BureauPQKey(serverCert);
+    NSMutableDictionary<NSString *, NSNumber *> *table = BureauPQHeldTable();
+    @synchronized (table) { return key ? table[key].intValue : 0; }
+}
+
+void BureauHostPQNoteHeld(NSData *serverCert, int held) {
+    NSString *key = BureauPQKey(serverCert);
+    NSMutableDictionary<NSString *, NSNumber *> *table = BureauPQHeldTable();
+    if (!key || held < 0 || held > 2) return;
+    @synchronized (table) { table[key] = @(held); }
+}
+
+static NSData *BureauPQMessage(uint8_t role, const uint8_t exporter[32]) {
+    NSMutableData *message = [NSMutableData dataWithBytes:BureauPQContext length:sizeof(BureauPQContext)];
+    [message appendBytes:&role length:1];
+    [message appendBytes:exporter length:32];
+    return message;
+}
+
+// ML-DSA-87 signature of `role` over this connection, checked with the key of `certificate` (DER).
+static BOOL BureauPQVerify(NSData *certificate, const uint8_t *signature, size_t length,
+                           uint8_t role, const uint8_t exporter[32]) {
+    const unsigned char *cursor = certificate.bytes;
+    X509 *x509 = d2i_X509(NULL, &cursor, (long)certificate.length);
+    EVP_PKEY *key = x509 ? X509_get0_pubkey(x509) : NULL;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    NSData *message = BureauPQMessage(role, exporter);
+    BOOL valid = key && ctx && cursor == (const unsigned char *)certificate.bytes + certificate.length &&
+        EVP_PKEY_is_a(key, "ML-DSA-87") && length == BureauPQSignature &&
+        EVP_DigestVerifyInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1 &&
+        EVP_DigestVerify(ctx, signature, length, message.bytes, message.length) == 1;
+    EVP_MD_CTX_free(ctx);
+    X509_free(x509);
+    return valid;
+}
+
+// This app's proof: certificate length (2 bytes, big-endian), certificate DER, signature.
+static NSData *BureauPQProve(const uint8_t exporter[32]) {
+    NSData *certPem = [AccioIdentite certificatPQ], *keyPem = [AccioIdentite clePQ];
+    if (!certPem.length || !keyPem.length) return nil;
+    BIO *certBio = BIO_new_mem_buf(certPem.bytes, (int)certPem.length);
+    BIO *keyBio = BIO_new_mem_buf(keyPem.bytes, (int)keyPem.length);
+    X509 *x509 = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *key = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    unsigned char *der = NULL;
+    int derLength = x509 ? i2d_X509(x509, &der) : 0;
+    NSMutableData *proof = nil;
+    size_t signatureLength = BureauPQSignature;
+    uint8_t signature[BureauPQSignature];
+    NSData *message = BureauPQMessage('A', exporter);
+    if (key && ctx && derLength > 0 && (NSUInteger)derLength <= BureauPQCertificateMax &&
+        EVP_PKEY_is_a(key, "ML-DSA-87") && X509_check_private_key(x509, key) == 1 &&
+        EVP_DigestSignInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1 &&
+        EVP_DigestSign(ctx, signature, &signatureLength, message.bytes, message.length) == 1 &&
+        signatureLength == BureauPQSignature) {
+        uint8_t size[2] = {(uint8_t)(derLength >> 8), (uint8_t)derLength};
+        proof = [NSMutableData dataWithBytes:size length:2];
+        [proof appendBytes:der length:(NSUInteger)derLength];
+        [proof appendBytes:signature length:signatureLength];
+    }
+    OPENSSL_free(der);
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    X509_free(x509);
+    BIO_free(certBio);
+    BIO_free(keyBio);
+    return proof;
+}
+
+static BOOL BureauSSLReadAll(SSL *tls, uint8_t *buffer, size_t length) {
+    size_t got = 0;
+    while (got < length) {
+        int n = SSL_read(tls, buffer + got, (int)MIN(length - got, (size_t)INT_MAX));
+        if (n <= 0) return NO;
+        got += (size_t)n;
+    }
+    return YES;
+}
+
+static BOOL BureauPQExchange(SSL *tls, NSData *serverCert) {
+    uint8_t exporter[32];
+    if (SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauPQLabel, strlen(BureauPQLabel),
+                                   NULL, 0, 0) != 1) return NO;
+    NSData *proof = BureauPQProve(exporter);
+    if (!proof) {
+        BureauDiagEvent(@"pq_identite", nil);
+        return NO;
+    }
+    NSMutableData *out = [[[NSString stringWithFormat:@"ACCIOPQ1 %lu\n", (unsigned long)proof.length]
+        dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    [out appendData:proof];
+    if (SSL_write(tls, out.bytes, (int)out.length) != (int)out.length) return NO;
+    // Reply: "ACCIOPQ1 <bytes>\n", what the PC holds of this app's key (0, 1, 2), its proof.
+    static const char prefix[] = "ACCIOPQ1 ";
+    const size_t start = sizeof(prefix) - 1;
+    char line[24];
+    size_t used = 0;
+    BOOL complete = NO;
+    while (used < sizeof(line) && SSL_read(tls, line + used, 1) == 1) {
+        if (line[used] == '\n') { complete = YES; break; }
+        used++;
+    }
+    if (!complete || used <= start || used > start + 5 || memcmp(line, prefix, start) != 0) return NO;
+    unsigned long length = 0;
+    for (size_t i = start; i < used; i++) {
+        if (line[i] < '0' || line[i] > '9') return NO;
+        length = length * 10 + (unsigned long)(line[i] - '0');
+    }
+    if (length < 1 || length > 1 + 2 + BureauPQCertificateMax + BureauPQSignature) return NO;
+    NSMutableData *body = [NSMutableData dataWithLength:length];
+    uint8_t *bytes = body.mutableBytes;
+    if (!BureauSSLReadAll(tls, bytes, length) || bytes[0] > 2) return NO;
+    NSData *pinned = BureauHostPQPin(serverCert);
+    if (length == 1) {
+        // The PC has no ML-DSA-87 identity: refused once its key is known, never downgraded.
+        if (pinned) {
+            BureauDiagEvent(@"pq_preuve_absente", nil);
+            return NO;
+        }
+        BureauHostPQNoteHeld(serverCert, bytes[0]);
+        return YES;
+    }
+    size_t certificateLength = length >= 3 ? ((size_t)bytes[1] << 8 | bytes[2]) : 0;
+    if (!certificateLength || certificateLength > BureauPQCertificateMax ||
+        length != 3 + certificateLength + BureauPQSignature) return NO;
+    NSData *certificate = [NSData dataWithBytes:bytes + 3 length:certificateLength];
+    NSData *hash = BureauCertificateHash(certificate);
+    if (pinned && (hash.length != 32 || CRYPTO_memcmp(hash.bytes, pinned.bytes, 32) != 0)) {
+        BureauDiagEvent(@"pq_autre_identite", nil);
+        return NO;
+    }
+    if (!BureauPQVerify(certificate, bytes + 3 + certificateLength, BureauPQSignature, 'P', exporter)) {
+        BureauDiagEvent(@"pq_preuve_invalide", nil);
+        return NO;
+    }
+    if (!pinned) {
+        NSString *key = BureauPQKey(serverCert);
+        if (!key || hash.length != 32) return NO;
+        [NSUserDefaults.standardUserDefaults setObject:hash forKey:key];
+        BureauDiagEvent(@"pq_pc_retenu", nil);
+    }
+    BureauHostPQNoteHeld(serverCert, bytes[0]);
+    return YES;
+}
+
+// Hybrid TLS handshake, then the hybrid proof of both ends.
+static BOOL BureauSecureConnect(SSL *tls, NSData *serverCert) {
+    return BureauTLSConnect(tls) && BureauPQExchange(tls, serverCert);
+}
+
 static int BureauVerifyFingerprint(X509_STORE_CTX *store, void *context) {
     NSData *expected = (__bridge NSData *)context;
     unsigned char hash[32];
@@ -411,7 +593,7 @@ NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *ser
         SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
         tls = SSL_new(ctx);
     }
-    if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && BureauTLSConnect(tls) &&
+    if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && BureauSecureConnect(tls, pin) &&
         SSL_write(tls, payload.bytes, (int)payload.length) == (int)payload.length) {
         char line[48];
         size_t used = 0;
@@ -763,7 +945,8 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
                     tls = SSL_new(ctx);
                 }
                 NSTimeInterval start = BureauCanalNow();
-                if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && BureauTLSConnect(tls)) {
+                if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) &&
+                    BureauSecureConnect(tls, pin)) {
                     [_lock lock]; _connectedAddress = addressPort; [_lock unlock];
                     [self exchange:tls socket:fd];
                 }

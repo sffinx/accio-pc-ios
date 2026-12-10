@@ -67,6 +67,10 @@
 			isa = PBXBuildFile;
 			fileRef = 998B4697CF175B2BB22B5AAA /* AccioVibreur.m */;
 		};
+		500B148788F47E34E6E08D57 /* AccioIdentitePQ.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 37A403E8CA96199841FA2055 /* AccioIdentitePQ.m */;
+		};
 		55D197E2F0B90A9401FEE57C /* OpenSSL in liens */ = {
 			isa = PBXBuildFile;
 			productRef = 5FBF184CC7E4C7845AEC77F6 /* OpenSSL */;
@@ -322,6 +326,13 @@
 			name = CoreMotion.framework;
 			path = System/Library/Frameworks/CoreMotion.framework;
 			sourceTree = SDKROOT;
+		};
+		37A403E8CA96199841FA2055 /* AccioIdentitePQ.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioIdentitePQ.m;
+			sourceTree = "<group>";
 		};
 		3F5278A1F4FCA7BC753BC024 /* AccioReveil.h */ = {
 			isa = PBXFileReference;
@@ -922,6 +933,7 @@
 			children = (
 				691B39C50E47317B2E678CAA /* AccioIdentite.h */,
 				4490D9B7BD3445ED6E0B117F /* AccioIdentite.m */,
+				37A403E8CA96199841FA2055 /* AccioIdentitePQ.m */,
 			);
 			path = Crypto;
 			sourceTree = "<group>";
@@ -1117,6 +1129,7 @@
 			files = (
 				1D9B0E8FA72F42E02724052D /* AccioAppli.m in sources */,
 				A33F36C633B8603F9981F49A /* AccioIdentite.m in sources */,
+				500B148788F47E34E6E08D57 /* AccioIdentitePQ.m in sources */,
 				D586335BBCD2967249A9228F /* AccioApp.m in sources */,
 				21837213621C138C100F8EC1 /* AccioHost.m in sources */,
 				6BDB0C16B5336498E3F0B18F /* AccioProfil.m in sources */,

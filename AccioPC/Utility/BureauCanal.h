@@ -20,6 +20,12 @@ unsigned short BureauNativePort(NSDictionary *transport);
 NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *fingerprint);
 // Mutual TLS reachability using only the persisted certificate, including after app restart.
 BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *certificate);
+// ML-DSA-87 fingerprint of the PC with this classical certificate, kept from its first hybrid proof
+// on the channel; nil before. What its engine holds of this app's ML-DSA-87 key, as the last proof
+// said: 0 nothing, 1 held to be confirmed, 2 confirmed. Note what a native session learned.
+NSData *BureauHostPQPin(NSData *serverCert);
+int BureauHostPQHeld(NSData *serverCert);
+void BureauHostPQNoteHeld(NSData *serverCert, int held);
 
 @interface BureauCanal : NSObject
 + (instancetype)shared;

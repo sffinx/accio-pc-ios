@@ -3,6 +3,8 @@
 #include <dispatch/dispatch.h>
 #include <openssl/ssl.h>
 #include <openssl/pem.h>
+#include <openssl/err.h>
+#include <openssl/evp.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <fcntl.h>
@@ -13,13 +15,22 @@
 #define CHECK(v) do { if (!(v)) { fprintf(stderr, "Échec ligne %d : %s\n", __LINE__, #v); exit(1); } } while (0)
 static NSString *fixture;
 static NSString *nativePin = @"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+static BOOL withoutPQIdentity;
 @interface AccioIdentite : NSObject
 + (NSData *)certificat;
 + (NSData *)cle;
++ (NSData *)certificatPQ;
++ (NSData *)clePQ;
 @end
 @implementation AccioIdentite
 + (NSData *)certificat { return [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"client.pem"]]; }
 + (NSData *)cle { return [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"client.key"]]; }
++ (NSData *)certificatPQ {
+    return withoutPQIdentity ? nil : [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"clientpq.pem"]];
+}
++ (NSData *)clePQ {
+    return withoutPQIdentity ? nil : [NSData dataWithContentsOfFile:[fixture stringByAppendingPathComponent:@"clientpq.key"]];
+}
 @end
 @interface AccioAdresse : NSObject
 + (unsigned short)port:(NSString *)value;
@@ -54,6 +65,60 @@ static NSData *der(NSString *who) {
     int size = i2d_X509(cert, &bytes); CHECK(size > 0);
     NSData *result = [NSData dataWithBytes:bytes length:(NSUInteger)size];
     OPENSSL_free(bytes); X509_free(cert); return result;
+}
+static NSMutableData *pqSign(NSString *who, uint8_t role, const uint8_t exporter[32]) {
+    FILE *f = fopen([[fixture stringByAppendingPathComponent:[who stringByAppendingString:@".key"]] fileSystemRepresentation], "rb");
+    CHECK(f);
+    EVP_PKEY *key = PEM_read_PrivateKey(f, NULL, NULL, NULL); fclose(f); CHECK(key);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new(); CHECK(ctx);
+    NSData *message = BureauPQMessage(role, exporter);
+    NSMutableData *signature = [NSMutableData dataWithLength:BureauPQSignature];
+    size_t length = signature.length;
+    CHECK(EVP_DigestSignInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1);
+    CHECK(EVP_DigestSign(ctx, signature.mutableBytes, &length, message.bytes, message.length) == 1);
+    CHECK(length == BureauPQSignature);
+    EVP_MD_CTX_free(ctx); EVP_PKEY_free(key);
+    return signature;
+}
+// The PC side of the hybrid proof (ACCIOPQ1), as accio_pc_securite::preuve does it: the app's
+// ML-DSA-87 proof is checked for this connection, then the PC answers. reply 0: its proof;
+// 1: the proof of another PC key; 2: no proof; 3: a corrupted signature; 4: an invalid held byte.
+static void pqServe(SSL *tls, int reply, uint8_t held) {
+    uint8_t exporter[32];
+    CHECK(SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauPQLabel, strlen(BureauPQLabel),
+                                     NULL, 0, 0) == 1);
+    char line[32] = {0};
+    size_t used = 0;
+    while (used + 1 < sizeof(line) && SSL_read(tls, line + used, 1) == 1 && line[used] != '\n') used++;
+    CHECK(line[used] == '\n'); line[used] = 0;
+    unsigned long length = 0;
+    CHECK(sscanf(line, "ACCIOPQ1 %lu", &length) == 1);
+    NSMutableData *proof = [NSMutableData dataWithLength:length];
+    CHECK(BureauSSLReadAll(tls, proof.mutableBytes, length));
+    const uint8_t *bytes = proof.bytes;
+    size_t certificateLength = (size_t)bytes[0] << 8 | bytes[1];
+    CHECK(length == 2 + certificateLength + BureauPQSignature);
+    NSData *certificate = [NSData dataWithBytes:bytes + 2 length:certificateLength];
+    CHECK([certificate isEqual:der(@"clientpq")]);
+    CHECK(BureauPQVerify(certificate, bytes + 2 + certificateLength, BureauPQSignature, 'A', exporter));
+    // Bound to its role and to this connection.
+    CHECK(!BureauPQVerify(certificate, bytes + 2 + certificateLength, BureauPQSignature, 'P', exporter));
+    uint8_t other[32] = {0};
+    CHECK(!BureauPQVerify(certificate, bytes + 2 + certificateLength, BureauPQSignature, 'A', other));
+    NSMutableData *body = [NSMutableData dataWithBytes:(uint8_t[]){reply == 4 ? 3 : held} length:1];
+    if (reply != 2) {
+        NSString *who = reply == 1 ? @"pcpq2" : @"pcpq";
+        NSData *pc = der(who);
+        [body appendBytes:(uint8_t[]){(uint8_t)(pc.length >> 8), (uint8_t)pc.length} length:2];
+        [body appendData:pc];
+        NSMutableData *signature = pqSign(who, 'P', exporter);
+        if (reply == 3) ((uint8_t *)signature.mutableBytes)[100] ^= 1;
+        [body appendData:signature];
+    }
+    NSMutableData *message = [[[NSString stringWithFormat:@"ACCIOPQ1 %lu\n", (unsigned long)body.length]
+        dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    [message appendData:body];
+    CHECK(BureauCanalWrite(tls, message));
 }
 // protocol 0: TLS 1.3 X25519MLKEM768; 3: TLS 1.3 SecP256r1MLKEM768 (both accepted).
 // protocol 1: TLS 1.3 P-256 only; 2: TLS 1.2 P-256 only (classical servers, always refused).
@@ -105,6 +170,7 @@ static void scenario(int kind, int protocol) {
                 SSL_free(tls); SSL_CTX_free(ctx); close(fd);
                 return;
             }
+            pqServe(tls, 0, 2);
             char request[4096] = {0};
             int n = SSL_read(tls, request, sizeof(request) - 1); CHECK(n > 0);
             if (kind >= 6 && kind <= 8) {
@@ -236,6 +302,60 @@ static void scenario(int kind, int protocol) {
     CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
     CHECK(accepted == (kind != 1)); CHECK(mutation == (kind == 9));
 }
+// Hybrid proof against a helper request: reply as in pqServe, or 5 when the app has no ML-DSA-87
+// identity (it must close before any request). Success or the recorded refusal.
+static void pqScenario(int reply, uint8_t held, NSString *refusal) {
+    @synchronized (diagnostics) { [diagnostics removeAllObjects]; }
+    withoutPQIdentity = reply == 5;
+    int listener = socket(AF_INET, SOCK_STREAM, 0); CHECK(listener >= 0);
+    struct sockaddr_in address = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    CHECK(bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0);
+    CHECK(listen(listener, 1) == 0);
+    socklen_t length = sizeof(address);
+    CHECK(getsockname(listener, (struct sockaddr *)&address, &length) == 0);
+    unsigned short port = ntohs(address.sin_port);
+    dispatch_group_t server = dispatch_group_create();
+    dispatch_group_async(server, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        int fd = accept(listener, NULL, NULL); CHECK(fd >= 0); close(listener);
+        int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+        struct timeval timeout = {3, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        SSL_CTX *ctx = SSL_CTX_new(TLS_server_method()); CHECK(ctx);
+        CHECK(SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION));
+        CHECK(SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768"));
+        CHECK(SSL_CTX_use_certificate_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.pem"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_use_PrivateKey_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.key"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_load_verify_locations(ctx, [[fixture stringByAppendingPathComponent:@"client.pem"] fileSystemRepresentation], NULL));
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+        SSL *tls = SSL_new(ctx); CHECK(tls); CHECK(SSL_set_fd(tls, fd));
+        CHECK(SSL_accept(tls) == 1);
+        char request[64] = {0};
+        if (reply == 5) {
+            CHECK(SSL_read(tls, request, sizeof(request) - 1) <= 0);
+        } else {
+            pqServe(tls, reply, held);
+            int n = SSL_read(tls, request, sizeof(request) - 1);
+            if (refusal) {
+                CHECK(n <= 0); // The app closed without sending its request.
+            } else {
+                CHECK(n > 0 && strcmp(request, "MBSEQ1\n") == 0);
+                CHECK(BureauCanalWrite(tls, [@"MBSEQ 42\n" dataUsingEncoding:NSUTF8StringEncoding]));
+            }
+        }
+        SSL_free(tls); SSL_CTX_free(ctx); close(fd);
+    });
+    NSString *answer = BureauHelperRequest(@"127.0.0.1", port, der(@"pc"),
+        [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3);
+    CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+    if (refusal) {
+        CHECK(answer == nil);
+        if (refusal.length) CHECK(diagnosed(refusal));
+    } else {
+        CHECK([answer isEqual:@"MBSEQ 42"]);
+    }
+    withoutPQIdentity = NO;
+}
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc == 2); fixture = [NSString stringWithUTF8String:argv[1]];
@@ -261,12 +381,32 @@ int main(int argc, const char **argv) {
                 [nativePin stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@" "]]) {
             CHECK(BureauNativePin(@{@"empreinte":invalid}) == nil);
         }
+        // Hybrid proof: a PC without ML-DSA-87 identity is accepted while none is known for it,
+        // and nothing is kept; the app without its own identity never sends a request.
+        NSData *pc = der(@"pc"), *pcPQ = BureauCertificateHash(der(@"pcpq"));
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+        pqScenario(5, 0, @"pq_identite");
+        pqScenario(2, 0, nil);
+        CHECK(BureauHostPQPin(pc) == nil && BureauHostPQHeld(pc) == 0);
+        pqScenario(0, 1, nil); // First proof of the PC: kept, as what it holds of the app's key.
+        CHECK([BureauHostPQPin(pc) isEqual:pcPQ] && BureauHostPQHeld(pc) == 1);
+        CHECK(diagnosed(@"pq_pc_retenu"));
         for (int protocol = 0; protocol < 4; protocol++) {
             BOOL hybrid = protocol == 0 || protocol == 3;
             for (int kind = 0; kind < 10; kind++) {
                 if (hybrid || kind == 0 || kind == 4 || kind == 6) scenario(kind, protocol);
             }
         }
+        CHECK([BureauHostPQPin(pc) isEqual:pcPQ] && BureauHostPQHeld(pc) == 2);
+        // Once known, the PC's ML-DSA-87 key is required: never another, never none, never forged.
+        pqScenario(1, 2, @"pq_autre_identite");
+        pqScenario(2, 2, @"pq_preuve_absente");
+        pqScenario(3, 2, @"pq_preuve_invalide");
+        pqScenario(4, 2, @"");
+        CHECK([BureauHostPQPin(pc) isEqual:pcPQ] && BureauHostPQHeld(pc) == 2);
+        pqScenario(0, 2, nil);
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+        puts("Preuve hybride ML-DSA-87 : liée à la connexion dans les deux sens, clé du PC retenue puis exigée (autre clé, absence et signature fausse refusées).");
         puts("Canal ACCIO1 : TLS 1.3 hybride ML-KEM imposé (X25519MLKEM768, SecP256r1MLKEM768), serveurs TLS 1.2/1.3 classiques refusés et signalés, authentification et protocole validés.");
     }
 }
