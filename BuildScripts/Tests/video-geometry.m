@@ -32,10 +32,12 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
 - (CGPoint)pointDansImage:(CGPoint)point;
 - (void)setNeedsLayout;
 - (void)layoutIfNeeded;
+- (void)placerCalqueCurseur;
 @end
 @implementation AccioVueFlux
 - (void)setNeedsLayout { self.layouts++; }
 - (void)layoutIfNeeded { [self layoutSubviews]; }
+- (void)placerCalqueCurseur {}
 #include "view-under-test.inc"
 @end
 
