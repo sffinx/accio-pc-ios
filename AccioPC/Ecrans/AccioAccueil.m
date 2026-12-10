@@ -7876,8 +7876,8 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
 
 // Keep the explicitly opened PC in front through closing and rediscovery. A different session
 // choice or a manual pin change replaces this choice; a deleted/unpaired PC cannot retain it.
-// Otherwise: an open session (the most recent if two); the PC kept in the
-// lead (⋯ › Garder en tête); the last used PC if it answers, else another paired PC that answers
+// Otherwise: the PC kept in the lead (⋯ › Garder en tête); an open session (the most recent if
+// two); the last used PC if it answers, else another paired PC that answers
 // (whether reached locally or through "Accès partout"); the last used, even off; with no paired PC,
 // the first one found, to pair it
 - (NSString *)bureauChooseHero:(NSDictionary<NSString *, BureauCardModel *> *)models hosts:(NSArray<AccioHost *> *)hosts {
@@ -7907,15 +7907,16 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
         double ua = used(a), ub = used(b);
         return ua > ub ? NSOrderedAscending : (ua < ub ? NSOrderedDescending : NSOrderedSame);
     }];
+    // "Garder en tête" is an explicit choice: it outranks a session left open on another PC.
+    NSString *pinned = [defaults stringForKey:AccioKeyPinned];
+    if (pinned != nil && models[pinned] != nil && BureauHostIsPaired(models[pinned].host)) {
+        return pinned;
+    }
     for (NSString *key in byUse) {
         BureauCardModel *m = models[key];
         if (BureauHostIsPaired(m.host) && m.flame == BureauFlameSession) {
             return key;
         }
-    }
-    NSString *pinned = [defaults stringForKey:AccioKeyPinned];
-    if (pinned != nil && models[pinned] != nil && BureauHostIsPaired(models[pinned].host)) {
-        return pinned;
     }
     for (NSString *key in byUse) {
         BureauCardModel *m = models[key];

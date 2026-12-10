@@ -1835,6 +1835,7 @@ static id BureauSheetBlock(id block) {
     CGPoint _bureauZoomAnchor;
     BOOL _bureauZoomAnchored;
     BOOL _bureauInBackground;
+    BOOL _bureauBlurUntilPicture;
     NSDate *_bureauForegroundAt;
     CGFloat _bureauKeyboardOverlap; // height of the desktop hidden by the keyboard (+ composer)
     BOOL _bureauKeyboardShown;
@@ -2263,6 +2264,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 // Centre de contrôle, appel, alerte : la session reste ouverte, l'image est floutée.
 - (void)applicationWillResignActive:(NSNotification *)notification {
+    _bureauBlurUntilPicture = NO;
     [_inactivityTimer invalidate];
     [self bureauShowPrivacyBlur];
 }
@@ -2275,7 +2277,21 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
-    [self bureauHidePrivacyBlur];
+    if (!_bureauInBackground) {
+        [self bureauHidePrivacyBlur];
+    } else {
+        // Back from the background: the banked fire stays until the fresh picture is on screen
+        // (premiereImage), so no black layer shows in between; 2 s at most.
+        _bureauBlurUntilPicture = YES;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            typeof(self) strongSelf = weakSelf;
+            if (strongSelf != nil && strongSelf->_bureauBlurUntilPicture) {
+                strongSelf->_bureauBlurUntilPicture = NO;
+                [strongSelf bureauHidePrivacyBlur];
+            }
+        });
+    }
     if (_bureauInBackground) {
         _bureauInBackground = NO;
         _bureauForegroundAt = [NSDate date];
@@ -2604,6 +2620,10 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 
 - (void)premiereImage {
+    if (_bureauBlurUntilPicture) {
+        _bureauBlurUntilPicture = NO;
+        [self bureauHidePrivacyBlur];
+    }
     // The flame of the hearth opens onto the PC
     if (_bureauHearth != nil || _bureauVeil != nil) {
         BureauHearthView *hearth = _bureauHearth;
@@ -4710,9 +4730,12 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     if (modifiers != 0) {
         usleep(40 * 1000);
     }
-    AccioSendKeyboardEvent(0x8000 | vk, ACCIO_TOUCHE_ENFONCEE, modifiers);
+    // A letter names its character under the PC's layout: otherwise Ctrl+A arrives as Ctrl+Q and
+    // Ctrl+Z as Ctrl+W on an AZERTY PC ("Tout sélectionner", "Annuler")
+    char flags = (vk >= 'A' && vk <= 'Z') ? ACCIO_TOUCHE_BRUTE : 0;
+    AccioSendKeyboardEvent2(0x8000 | vk, ACCIO_TOUCHE_ENFONCEE, modifiers, flags);
     usleep(30 * 1000);
-    AccioSendKeyboardEvent(0x8000 | vk, ACCIO_TOUCHE_RELACHEE, modifiers);
+    AccioSendKeyboardEvent2(0x8000 | vk, ACCIO_TOUCHE_RELACHEE, modifiers, flags);
     if (modifiers != 0) {
         usleep(40 * 1000);
     }

@@ -2,6 +2,13 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.15.1-alpha
+
+- Retour dans l’appli : l’image du PC revient sans écran noir et ne déborde plus en bas.
+- Le son de la session attend la première image.
+- « Tout sélectionner » et « Annuler » fonctionnent sur un PC en AZERTY.
+- « Garder en tête » passe avant une session restée ouverte sur un autre PC.
+
 ## 0.15.0-alpha
 
 - Code de l’appli renouvelé, avec conservation des réglages, des PC associés et des gestes.

@@ -429,7 +429,9 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
             atomic_fetch_add(&bureauReceivedBytes, pcm.encoded_bytes);
             uint32_t pendingMs = 0;
             punktfunk_connection_pending_audio_ms(connection, &pendingMs);
-            if (atomic_load(&bureauAudioMuted) || pendingMs > 30) continue;
+            // No sound before the picture: what plays while the PC prepares its screen (its
+            // device sounds) would come first and be cut when the picture arrives.
+            if (atomic_load(&bureauAudioMuted) || pendingMs > 30 || ![rendu nativePictureShown]) continue;
             uint64_t bytes = (uint64_t)pcm.frame_count * pcm.channels * sizeof(float);
             if (!pcm.samples || pcm.channels != channels || !bytes || bytes > UINT32_MAX) {
                 status = PUNKTFUNK_STATUS_BAD_PACKET;

@@ -32,6 +32,7 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     BOOL _nativeHasPts;
     atomic_int _nativeStatus;
     atomic_bool _nativeHdr;
+    atomic_bool _nativeShown;
     PunktfunkHostTiming _nativeTiming[64];
     unsigned _nativeTimingCount;
     unsigned _nativeTimingNext;
@@ -84,6 +85,12 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     }
     _couche = couche;
     [self oublierDescription];
+    // The view fits its layers to the picture area (edges, zoom): a layer made again on the way
+    // back from the background kept the plain fit above and spilled over the bottom of the screen.
+    if (NSThread.isMainThread) {
+        [_vue setNeedsLayout];
+        [_vue layoutIfNeeded];
+    }
 }
 
 - (void)preparerFormat:(int)format imagesParSeconde:(int)imagesParSeconde {
@@ -127,6 +134,7 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     NSAssert([NSThread isMainThread], @"Raccordement vidéo hors du fil principal");
     _nativeConnection = connection;
     _nativeHasPts = NO;
+    atomic_store(&_nativeShown, NO);
     atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_OK);
     atomic_store(&_nativeHdr, false);
     _nativeTimingCount = _nativeTimingNext = 0;
@@ -148,6 +156,10 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
         if (_nativeTiming[i].pts_ns == pts) return _nativeTiming[i].host_us;
     }
     return 0;
+}
+
+- (BOOL)nativePictureShown {
+    return atomic_load(&_nativeShown);
 }
 
 - (void)updateNativeHdr {
@@ -394,6 +406,27 @@ static const CFStringRef *const AccioChromas[] = {
         }
         return ACCIO_IMAGE_ACCEPTEE;
     }
+    // Accio PC: while the app was in the background iOS paused the decoder. It then
+    // ignores new frames until flushed (requiresFlushToResumeDecoding), and the frames missed
+    // meanwhile break the chain of partial updates: only the parts of the PC screen that
+    // changed were redrawn, windows looked wrong until the app was restarted. A fresh layer
+    // and a full picture (IDR) fix both. The reset comes before the description is built: the
+    // full picture asked on the way back starts the fresh layer itself instead of being thrown
+    // away for another one (a second round trip, seen as a black screen of 1 to 3 s).
+    BOOL bureauFlushNeeded = _couche.requiresFlushToResumeDecoding;
+    if (bureauResetPending || bureauFlushNeeded) {
+        AccioTrace(AccioInfo, @"Accio PC: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
+        BureauDiagEvent(@"vreset", @{@"bg": @(bureauResetPending), @"flush": @(bureauFlushNeeded), @"key": @(complete)});
+        if (bureauFlushNeeded && !bureauResetPending) {
+            BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause hors arrière-plan (couche vidéo recréée).");
+        }
+        bureauResetPending = NO;
+        [self nouvelleCouche];
+        if (!complete) {
+            free(donnees);
+            return ACCIO_IMAGE_CLE_DEMANDEE;
+        }
+    }
     if (complete) {
         // The parameter sets came before; the whole picture is in this one buffer.
         [self oublierDescription];
@@ -411,23 +444,6 @@ static const CFStringRef *const AccioChromas[] = {
         return ACCIO_IMAGE_CLE_DEMANDEE;
     }
     if (complete) [self bureauApplyNativeVideoGeometry];
-    // Accio PC: while the app was in the background iOS paused the decoder. It then
-    // ignores new frames until flushed (requiresFlushToResumeDecoding), and the frames missed
-    // meanwhile break the chain of partial updates: only the parts of the PC screen that
-    // changed were redrawn, windows looked wrong until the app was restarted. A fresh layer
-    // and a full picture (IDR) fix both.
-    BOOL bureauFlushNeeded = _couche.requiresFlushToResumeDecoding;
-    if (bureauResetPending || bureauFlushNeeded) {
-        AccioTrace(AccioInfo, @"Accio PC: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
-        BureauDiagEvent(@"vreset", @{@"bg": @(bureauResetPending), @"flush": @(bureauFlushNeeded)});
-        if (bureauFlushNeeded && !bureauResetPending) {
-            BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause hors arrière-plan (couche vidéo recréée).");
-        }
-        bureauResetPending = NO;
-        [self nouvelleCouche];
-        free(donnees);
-        return ACCIO_IMAGE_CLE_DEMANDEE;
-    }
     if (_couche.status == AVQueuedSampleBufferRenderingStatusFailed) {
         // The decoder stopped: a fresh layer (main thread here) and a full picture restart it.
         AccioTrace(AccioErreur, @"Display layer rendering failed: %@", _couche.error);
@@ -443,6 +459,7 @@ static const CFStringRef *const AccioChromas[] = {
     CFRelease(echantillon);
     if (complete) {
         _couche.hidden = NO;
+        atomic_store(&_nativeShown, YES);
         [_delegue premiereImage];
     }
     return ACCIO_IMAGE_ACCEPTEE;

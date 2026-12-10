@@ -22,6 +22,8 @@
 // Thread-safe media state; only the session owner reports terminal errors.
 - (PunktfunkStatus)nativeStatus;
 - (BOOL)nativeHdr;
+// Thread-safe: a full picture of this connection has gone to the screen. The sound waits for it.
+- (BOOL)nativePictureShown;
 
 // One part of a picture. The picture data (ACCIO_DONNEES_IMAGE) comes from malloc and is always
 // released here; parameter sets (SPS, PPS, VPS) are only read. Returns ACCIO_IMAGE_ACCEPTEE or ACCIO_IMAGE_CLE_DEMANDEE.
