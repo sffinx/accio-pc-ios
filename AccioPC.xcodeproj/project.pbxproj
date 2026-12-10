@@ -163,6 +163,10 @@
 			isa = PBXBuildFile;
 			fileRef = 2C97BC58D7EA215F55D697D8 /* BureauServices.m */;
 		};
+		D1CE1080779F9C57D8164EA9 /* AccioSecours.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 258EB9F51C47AF25D1AF670D /* AccioSecours.m */;
+		};
 		D586335BBCD2967249A9228F /* AccioApp.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = BDDBC327A8927E5F1E5B14A8 /* AccioApp.m */;
@@ -294,6 +298,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioSession.h;
+			sourceTree = "<group>";
+		};
+		258EB9F51C47AF25D1AF670D /* AccioSecours.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioSecours.m;
 			sourceTree = "<group>";
 		};
 		2C97BC58D7EA215F55D697D8 /* BureauServices.m */ = {
@@ -834,6 +845,13 @@
 			path = AccioOutils.m;
 			sourceTree = "<group>";
 		};
+		FF5C0E4463092DF9A2D827CF /* AccioSecours.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioSecours.h;
+			sourceTree = "<group>";
+		};
 		FF7410F43E33351D0EC490EB /* AccioPasserelleSwift.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -1004,6 +1022,8 @@
 				85F8D6F936137EDD7A3E810A /* AccioEcranSession.m */,
 				615636EDA325865BD6F45530 /* AccioNavigation.h */,
 				A6A317F968257F93D5BE16F6 /* AccioNavigation.m */,
+				FF5C0E4463092DF9A2D827CF /* AccioSecours.h */,
+				258EB9F51C47AF25D1AF670D /* AccioSecours.m */,
 				D8204EF8C6EC47A04DA3220B /* AccioVoile.h */,
 				0B94CC39F6A9FA10BC8E10EF /* AccioVoile.m */,
 			);
@@ -1159,6 +1179,7 @@
 				D68E20EB752102B52B7BEF82 /* AccioAccueil.m in sources */,
 				9333B5D7CE882E15B613F345 /* AccioEcranSession.m in sources */,
 				98B447BF106CCDA87BADDFCD /* AccioNavigation.m in sources */,
+				D1CE1080779F9C57D8164EA9 /* AccioSecours.m in sources */,
 				22868965221D7B3256C91D8E /* AccioVoile.m in sources */,
 				3C9FFF82031DBC916C10DAC8 /* AccioClavier.m in sources */,
 				76D4AE5E7237C3F9497C2190 /* AccioManettes.m in sources */,

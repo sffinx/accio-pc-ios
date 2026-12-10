@@ -35,10 +35,11 @@
 + (instancetype)associationFromBox:(NSData *)box address:(NSString *)address;
 @end
 
-// Full-screen camera that reads the PC's QR code, with « Saisir le code » and « Saisir une
-// adresse » under it. Presented in a navigation controller.
+// Full-screen camera that reads the PC's QR code, with « Saisir le code », « Saisir une
+// adresse » and « J'ai changé de téléphone » under it. Presented in a navigation controller.
 @interface BureauScannerViewController : UIViewController
 @property (nonatomic, copy) void (^onAssociation)(BureauAssociation *association);
 @property (nonatomic, copy) void (^onManualCode)(void);
 @property (nonatomic, copy) void (^onAddress)(void);
+@property (nonatomic, copy) void (^onRecover)(void);
 @end

@@ -952,6 +952,10 @@ static NSData *BureauDeviceHash(X509 *client) {
     return hash;
 }
 
+NSData *BureauFingerprint(NSData *certificate) {
+    return BureauCertificateHash(certificate);
+}
+
 NSData *BureauDeviceFingerprint(void) {
     NSData *cert = [AccioIdentite certificat];
     BIO *bio = cert.length ? BIO_new_mem_buf(cert.bytes, (int)cert.length) : NULL;

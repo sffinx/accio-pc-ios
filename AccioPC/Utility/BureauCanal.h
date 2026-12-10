@@ -63,6 +63,8 @@ typedef NS_ENUM(int32_t, BureauOwnerResult) {
     BureauOwnerNetwork,     // unreachable, cut, too slow, or no hybrid exchange
     BureauOwnerUnreadable,  // unexpected answer, or this app's keys unavailable
 };
+// SHA-256 of a certificate (DER), nil if empty.
+NSData *BureauFingerprint(NSData *certificate);
 // SHA-256 of this app's device certificate (what the PCs call the device), nil if unavailable.
 NSData *BureauDeviceFingerprint(void);
 // Identifier of the owner key of this seed (SHA-256 of its public key), nil if invalid.
