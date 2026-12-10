@@ -5,6 +5,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 ## 0.16.2-alpha
 
 - Sur un Wi-Fi qui bloque Tailscale (école, entreprise, hôtel), l’accès partout passe seul par les données mobiles au bout de quelques secondes.
+- Une image figée se répare seule en 2 secondes, sans déconnexion.
 - Diagnostic : les images que l’iPhone saute en arrière-plan ne comptent plus comme des pertes réseau, et une même alerte n’envoie plus de rapport toutes les 2 minutes.
 
 ## 0.16.1-alpha
