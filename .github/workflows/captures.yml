@@ -73,6 +73,7 @@ jobs:
           cat > build-sim/stub/tsbridge_stub.c <<'C'
           #include <stdlib.h>
           #include <string.h>
+          #include "TailscaleBridge.h"
           void MBTailscaleStart(char *dir, char *hostname, char *peer, int portStart, int portEnd) {}
           char *MBTailscaleStatus(void) { return strdup("{}"); }
           char *MBTailscaleLogin(void) { return strdup(""); }
@@ -82,11 +83,20 @@ jobs:
           void MBTailscaleResume(void) {}
           void MBTailscaleSearch(void) {}
           int MBTailscaleProbe(int on) { return 0; }
+          void MBTailscaleUseInterface(const char *name) {}
+          int MBTailscaleNativeRoute(const char *key, const char *ip, int remoteBase) { return 0; }
+          int MBTailscaleNativeReady(const char *key) { return 0; }
+          int MBTailscaleNativeMediaPort(const char *key, int localBase, int remotePort) { return 0; }
+          void MBTailscaleNativeRetain(const char *keysJSON) {}
+          void MBTailscaleNativeForget(const char *key) {}
+          char *MBTailscaleNativeCandidates(void) { return strdup("[]"); }
+          int MBTailscaleNativeProbeRoute(const char *key, const char *ip, int remoteBase) { return 0; }
+          int MBTailscaleNativeFinishProbe(const char *key, int localBase, int authenticated) { return 0; }
           C
           SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
           for ARCH in arm64 x86_64; do
             xcrun --sdk iphonesimulator clang -arch "$ARCH" -isysroot "$SDK" -mios-simulator-version-min=17.0 \
-              -c build-sim/stub/tsbridge_stub.c -o "build-sim/stub/tsbridge_stub_$ARCH.o"
+              -I AccioPC/Stream -c build-sim/stub/tsbridge_stub.c -o "build-sim/stub/tsbridge_stub_$ARCH.o"
           done
           xcrun lipo -create build-sim/stub/tsbridge_stub_arm64.o build-sim/stub/tsbridge_stub_x86_64.o -output build-sim/stub/tsbridge_stub.o
           mkdir -p libs/tsbridge/lib/iOS-Sim
