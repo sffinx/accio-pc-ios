@@ -12,8 +12,27 @@ static int AccioChiffre(char c) {
     return -1;
 }
 
+// "echantillon <hex>": prints the sample AccioEchantillonAV1 writes, or "refus".
+static int AccioEchantillon(const uint8_t *donnees, size_t taille) {
+    uint8_t *sortie = malloc(taille + ACCIO_AV1_MARGE);
+    if (!sortie) return 2;
+    size_t ecrit = AccioEchantillonAV1(donnees, taille, sortie, taille + ACCIO_AV1_MARGE);
+    if (!ecrit) {
+        puts("refus");
+    } else {
+        for (size_t i = 0; i < ecrit; i++) printf("%02x", sortie[i]);
+        putchar('\n');
+        // One byte short is refused rather than truncated.
+        if (AccioEchantillonAV1(donnees, taille, sortie, ecrit - 1) != 0) return 1;
+    }
+    free(sortie);
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
+    bool echantillon = argc == 3 && strcmp(argv[1], "echantillon") == 0;
+    if (echantillon) argv++;
+    else if (argc != 2) return 2;
     size_t taille = strlen(argv[1]) / 2;
     uint8_t *donnees = malloc(taille + 1);
     uint8_t *boite = malloc(taille + 4);
@@ -23,6 +42,7 @@ int main(int argc, char **argv) {
         if (fort < 0 || faible < 0) return 2;
         donnees[i] = (uint8_t)(fort << 4 | faible);
     }
+    if (echantillon) return AccioEchantillon(donnees, taille);
     AccioSequenceAV1 s;
     size_t ecrit = AccioLireAV1(donnees, taille, &s, boite, taille + 4);
     if (!ecrit) {
