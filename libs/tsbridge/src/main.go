@@ -56,6 +56,11 @@ var (
 	pathRelay  string
 	pathRx     int64
 	pathTx     int64
+	// WireGuard session protocol with the PC: "wg-v1-ts-pqh-v1" when its handshake mixed in
+	// ML-KEM-768 (both ends on Tailscale 1.106.3+), "wg-v1" when it stayed classical, "" without
+	// a session. Tailscale offers no switch to require the hybrid: it is reported, not enforced.
+	// Accio's own channels inside stay hybrid in every case.
+	pathWG string
 	// The PC's private IPv4 addresses (its endpoints seen by Tailscale): the app finds it there on
 	// the same network when Tailscale is paused or off
 	pathLAN   []string
@@ -70,6 +75,13 @@ var (
 	// "Chercher à nouveau": look for the PC at the next turn instead of within 15 s
 	findNow bool
 )
+
+// pathWGNow reads pathWG under mu.
+func pathWGNow() string {
+	mu.Lock()
+	defer mu.Unlock()
+	return pathWG
+}
 
 func addLog(line string) {
 	mu.Lock()
@@ -110,13 +122,13 @@ func MBTailscaleStart(dir, hostname, peer *C.char, portStart, portEnd C.int) {
 func MBTailscaleStatus() *C.char {
 	mu.Lock()
 	defer mu.Unlock()
-	st, fwd, tgt, tgtName, direct, relay := state, forwarding, targetIP, targetName, pathDirect, pathRelay
+	st, fwd, tgt, tgtName, direct, relay, wg := state, forwarding, targetIP, targetName, pathDirect, pathRelay, pathWG
 	var probe map[string]any
 	if probing {
 		// The app keeps seeing the pause (no relay switch, no automatic connection)
 		probe = map[string]any{"state": state, "forwarding": forwarding, "target": targetIP,
-			"direct": pathDirect, "relay": pathRelay}
-		st, fwd, tgt, tgtName, direct, relay = "Stopped", false, "", "", false, ""
+			"direct": pathDirect, "relay": pathRelay, "wg": pathWG}
+		st, fwd, tgt, tgtName, direct, relay, wg = "Stopped", false, "", "", false, "", ""
 	}
 	out, _ := json.Marshal(map[string]any{
 		"state":      st,
@@ -130,6 +142,7 @@ func MBTailscaleStatus() *C.char {
 		"probe":      probe,
 		"direct":     direct,
 		"relay":      relay,
+		"wg":         wg,
 		"rx":         pathRx,
 		"tx":         pathTx,
 		"lan":        pathLAN,
@@ -591,13 +604,15 @@ func run(dir string, hostname string, _ int, _ int) {
 		}
 
 		mu.Lock()
-		pathDirect, pathRelay, pathRx, pathTx = false, "", 0, 0
+		previousWG := pathWG
+		pathDirect, pathRelay, pathRx, pathTx, pathWG = false, "", 0, 0, ""
 		pathLAN = nil
 		for _, p := range st.Peer {
 			for _, a := range p.TailscaleIPs {
 				if targetIP != "" && a.String() == targetIP {
 					pathDirect = p.CurAddr != ""
 					pathRelay = p.Relay
+					pathWG = p.Protocol
 					pathRx, pathTx = p.RxBytes, p.TxBytes
 					pathLAN = privateEndpoints(append([]string{p.CurAddr}, p.Addrs...))
 					if p.KeyExpiry != nil {
@@ -616,6 +631,13 @@ func run(dir string, hostname string, _ int, _ int) {
 		// reentrant; build 46 froze the relay for good this way)
 		if justReady {
 			addLog("relais actif")
+		}
+		if wg := pathWGNow(); wg != previousWG && wg != "" {
+			if wg == ipnstate.ProtocolWireGuardV1TSPQHybridV1 {
+				addLog("liaison WireGuard hybride post-quantique (ML-KEM-768)")
+			} else {
+				addLog("liaison WireGuard classique (" + wg + ") : pas d'échange post-quantique à ce niveau")
+			}
 		}
 
 		// Fast while starting, then every 2 s (also while waiting for a login: nothing to rush)

@@ -58,5 +58,8 @@
 + (UIView *)bureauShowBusy:(NSString *)text;
 + (void)bureauHideBusy:(UIView *)box;
 + (void)bureauHideBusy:(UIView *)box then:(void (^)(void))then;
+// Clé de propriétaire (réglages, « Sécurité ») : phrase de secours à noter, appareils à retirer.
+- (void)bureauShowPhrase;
+- (void)bureauShowOwnerDevices;
 
 @end

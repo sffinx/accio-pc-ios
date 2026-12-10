@@ -67,6 +67,10 @@
 			isa = PBXBuildFile;
 			fileRef = 998B4697CF175B2BB22B5AAA /* AccioVibreur.m */;
 		};
+		500B148788F47E34E6E08D57 /* AccioIdentitePQ.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 37A403E8CA96199841FA2055 /* AccioIdentitePQ.m */;
+		};
 		55D197E2F0B90A9401FEE57C /* OpenSSL in liens */ = {
 			isa = PBXBuildFile;
 			productRef = 5FBF184CC7E4C7845AEC77F6 /* OpenSSL */;
@@ -123,6 +127,10 @@
 			isa = PBXBuildFile;
 			fileRef = A6A317F968257F93D5BE16F6 /* AccioNavigation.m */;
 		};
+		A3132BA542CE4F3C1E3D4E2A /* AccioProprietaire.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = DDB97986D21DD009CCD5865C /* AccioProprietaire.m */;
+		};
 		A33F36C633B8603F9981F49A /* AccioIdentite.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 4490D9B7BD3445ED6E0B117F /* AccioIdentite.m */;
@@ -154,6 +162,10 @@
 		CB60035E2E15516C77AF3F65 /* BureauServices.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 2C97BC58D7EA215F55D697D8 /* BureauServices.m */;
+		};
+		D1CE1080779F9C57D8164EA9 /* AccioSecours.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 258EB9F51C47AF25D1AF670D /* AccioSecours.m */;
 		};
 		D586335BBCD2967249A9228F /* AccioApp.m in sources */ = {
 			isa = PBXBuildFile;
@@ -288,6 +300,13 @@
 			path = AccioSession.h;
 			sourceTree = "<group>";
 		};
+		258EB9F51C47AF25D1AF670D /* AccioSecours.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioSecours.m;
+			sourceTree = "<group>";
+		};
 		2C97BC58D7EA215F55D697D8 /* BureauServices.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -322,6 +341,13 @@
 			name = CoreMotion.framework;
 			path = System/Library/Frameworks/CoreMotion.framework;
 			sourceTree = SDKROOT;
+		};
+		37A403E8CA96199841FA2055 /* AccioIdentitePQ.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioIdentitePQ.m;
+			sourceTree = "<group>";
 		};
 		3F5278A1F4FCA7BC753BC024 /* AccioReveil.h */ = {
 			isa = PBXFileReference;
@@ -426,6 +452,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioNavigation.h;
+			sourceTree = "<group>";
+		};
+		6343D18E59812E97560206FC /* AccioProprietaire.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioProprietaire.h;
 			sourceTree = "<group>";
 		};
 		638F4487D4044FCAA47E2315 /* BureauPalette.h */ = {
@@ -734,6 +767,13 @@
 			path = AccioVoisinage.h;
 			sourceTree = "<group>";
 		};
+		DDB97986D21DD009CCD5865C /* AccioProprietaire.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioProprietaire.m;
+			sourceTree = "<group>";
+		};
 		DE2737C7E728B3E734079591 /* AccioToucherDirect.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -803,6 +843,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
 			path = AccioOutils.m;
+			sourceTree = "<group>";
+		};
+		FF5C0E4463092DF9A2D827CF /* AccioSecours.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioSecours.h;
 			sourceTree = "<group>";
 		};
 		FF7410F43E33351D0EC490EB /* AccioPasserelleSwift.h */ = {
@@ -922,6 +969,9 @@
 			children = (
 				691B39C50E47317B2E678CAA /* AccioIdentite.h */,
 				4490D9B7BD3445ED6E0B117F /* AccioIdentite.m */,
+				37A403E8CA96199841FA2055 /* AccioIdentitePQ.m */,
+				6343D18E59812E97560206FC /* AccioProprietaire.h */,
+				DDB97986D21DD009CCD5865C /* AccioProprietaire.m */,
 			);
 			path = Crypto;
 			sourceTree = "<group>";
@@ -972,6 +1022,8 @@
 				85F8D6F936137EDD7A3E810A /* AccioEcranSession.m */,
 				615636EDA325865BD6F45530 /* AccioNavigation.h */,
 				A6A317F968257F93D5BE16F6 /* AccioNavigation.m */,
+				FF5C0E4463092DF9A2D827CF /* AccioSecours.h */,
+				258EB9F51C47AF25D1AF670D /* AccioSecours.m */,
 				D8204EF8C6EC47A04DA3220B /* AccioVoile.h */,
 				0B94CC39F6A9FA10BC8E10EF /* AccioVoile.m */,
 			);
@@ -1117,6 +1169,8 @@
 			files = (
 				1D9B0E8FA72F42E02724052D /* AccioAppli.m in sources */,
 				A33F36C633B8603F9981F49A /* AccioIdentite.m in sources */,
+				500B148788F47E34E6E08D57 /* AccioIdentitePQ.m in sources */,
+				A3132BA542CE4F3C1E3D4E2A /* AccioProprietaire.m in sources */,
 				D586335BBCD2967249A9228F /* AccioApp.m in sources */,
 				21837213621C138C100F8EC1 /* AccioHost.m in sources */,
 				6BDB0C16B5336498E3F0B18F /* AccioProfil.m in sources */,
@@ -1125,6 +1179,7 @@
 				D68E20EB752102B52B7BEF82 /* AccioAccueil.m in sources */,
 				9333B5D7CE882E15B613F345 /* AccioEcranSession.m in sources */,
 				98B447BF106CCDA87BADDFCD /* AccioNavigation.m in sources */,
+				D1CE1080779F9C57D8164EA9 /* AccioSecours.m in sources */,
 				22868965221D7B3256C91D8E /* AccioVoile.m in sources */,
 				3C9FFF82031DBC916C10DAC8 /* AccioClavier.m in sources */,
 				76D4AE5E7237C3F9497C2190 /* AccioManettes.m in sources */,

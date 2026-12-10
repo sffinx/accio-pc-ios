@@ -200,6 +200,8 @@ def ecrire_mentions(chemin, toolchain, rust_lies, go_lies):
         "sont compilés dans l'appli et restent sous leur propre licence ; leurs mentions suivent.",
         f"Punktfunk (moteur de session) : MIT\n\n{lire(os.path.join(DEPOT, 'BuildScripts', 'Punktfunk', 'LICENSE-MIT'))}",
         f"X1Kit (souris Citrix X1) : MIT\n\n{lire(os.path.join(DEPOT, 'X1Kit', 'LICENSE.md'))}",
+        "Liste française de BIP-39 (phrase de secours) : MIT\n\n"
+        f"{lire(os.path.join(DEPOT, 'libs', 'acciocode', 'src', 'donnees', 'LICENCE-BIP39.txt'))}",
         f"OpenSSL {openssl} : Apache-2.0\n\n"
         "Copyright (c) 1998-2026 The OpenSSL Project Authors\n"
         f"Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson\n\n{apache}",

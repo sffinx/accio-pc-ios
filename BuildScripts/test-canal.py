@@ -20,6 +20,11 @@ with tempfile.TemporaryDirectory(prefix="accio-canal-") as temporary:
         subprocess.run([str(openssl / "bin/openssl"), "req", "-x509", *key, "-noenc", "-days", "1",
                         "-subj", f"/CN=accio-{who}-test", "-keyout", str(work / f"{who}.key"),
                         "-out", str(work / f"{who}.pem")], check=True, capture_output=True)
+    # Identités ML-DSA-87 (FIPS 204) de la preuve hybride : l'appli, le PC et un autre PC.
+    for who in ("clientpq", "pcpq", "pcpq2"):
+        subprocess.run([str(openssl / "bin/openssl"), "req", "-x509", "-newkey", "ml-dsa-87", "-noenc",
+                        "-days", "1", "-subj", f"/CN=accio-{who}-test", "-keyout", str(work / f"{who}.key"),
+                        "-out", str(work / f"{who}.pem")], check=True, capture_output=True)
     executable = work / "test-canal"
     subprocess.run(["clang", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
                     "-framework", "Foundation", "-I", str(work), "-I", str(root / "AccioPC/Utility"),

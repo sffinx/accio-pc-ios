@@ -2,8 +2,14 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
-## 0.16.4-alpha
+## 0.17.0-alpha
 
+- Sécurité post-quantique : chaque connexion à vos PC résiste aux futurs ordinateurs quantiques, sans aucun réglage. Un PC non protégé est refusé, avec un message clair.
+- Mettez d’abord à jour le compagnon du PC : un ancien compagnon refuse cette version.
+- Associer un PC par QR code ou par code manuel ne fait plus jamais circuler le secret.
+- Nouveau téléphone : « J’ai changé de téléphone » retrouve vos PC sans QR code, grâce au trousseau iCloud ou à votre phrase de secours.
+- Phrase de secours de 12 mots, facultative, proposée après une première session (Réglages, Sécurité).
+- Appareil perdu : retirez-le de tous vos PC depuis Réglages, Mes appareils. Il ne peut plus y revenir sans le code du PC.
 - Le pointeur est dessiné par l’iPhone et suit le doigt sans attendre l’image du PC.
 - Diagnostic : mesure le rythme réel des images affichées et les accrocs que voit l’œil.
 

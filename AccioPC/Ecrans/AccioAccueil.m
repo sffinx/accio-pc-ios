@@ -24,6 +24,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <Network/Network.h>
 #import <AuthenticationServices/AuthenticationServices.h>
+#import <Security/Security.h>
 #include <os/proc.h>
 #include <sys/utsname.h>
 #import "../Utility/BureauDiag.h"
@@ -33,6 +34,8 @@
 #import "../Utility/BureauMessageCard.h"
 #import "../Utility/BureauAssociation.h"
 #import "../Utility/BureauCanal.h"
+#import "AccioProprietaire.h"
+#import "AccioSecours.h"
 #import "accio_code.h"
 #import "accio_punktfunk.h"
 #import "AccioRenduVideo.h"
@@ -2043,6 +2046,14 @@ static const CGFloat BureauGridGap = 12;
         @{@"h": @"Accès partout",
           @"f": @"Par Tailscale.",
           @"r": remoteRows},
+        @{@"h": @"Sécurité",
+          @"f": @"La phrase de secours rouvre vos PC sur un nouveau téléphone et retire un appareil perdu.",
+          @"r": @[
+              @{@"t": @"Phrase de secours", @"k": @"value", @"val": [AccioProprietaire phraseNotee] ? @"Notée" : @"À noter",
+                @"run": BureauCopy(^{ [BureauMainFrame bureauShowPhrase]; })},
+              @{@"t": @"Mes appareils", @"k": @"value", @"val": @"",
+                @"run": BureauCopy(^{ [BureauMainFrame bureauShowOwnerDevices]; })},
+          ]},
         @{@"h": @"Dépannage",
           @"f": [NSString stringWithFormat:@"Accio PC %@ (%@)",
                  info[@"CFBundleShortVersionString"] ?: @"", info[@"CFBundleVersion"] ?: @""],
@@ -5084,9 +5095,11 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     return [AccioAdresse avecHote:self.address port:self.port];
 }
 
-// ACCIO:<version>:<token>:<fingerprint>:<code>:<address>[:<port>] (v1 legacy, v2 native):
-// fingerprint = the first 128 bits of the SHA-256 of the engine certificate in base 32, address =
-// the IPv4 in 8 hexadecimal digits, port only when it is not 48989
+// ACCIO:3:<secret>:<fingerprint>:<address>[:<port>] (companion docs/collage.md, « Première
+// association native »): secret = 80 bits in base 32, never sent (the name of the engine request
+// and the proofs on the channel come from the key drawn from it); fingerprint = the first 128 bits
+// of the SHA-256 of the engine certificate in base 32; address = the IPv4 in 8 hexadecimal digits;
+// port only when it is not 48989
 + (instancetype)associationFromQRCode:(NSString *)text newer:(BOOL *)newer {
     if (newer != NULL) {
         *newer = NO;
@@ -5095,74 +5108,73 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     if (parts.count < 2 || ![parts[0] isEqualToString:@"ACCIO"]) {
         return nil;
     }
-    if (![parts[1] isEqualToString:@"1"] && ![parts[1] isEqualToString:@"2"]) {
-        if (newer != NULL && BureauAllCharacters(parts[1], @"0123456789") && parts[1].integerValue > 2) {
+    if (![parts[1] isEqualToString:@"3"]) {
+        if (newer != NULL && BureauAllCharacters(parts[1], @"0123456789") && parts[1].integerValue > 3) {
             *newer = YES;
         }
         return nil;
     }
-    if (parts.count != 6 && parts.count != 7) {
+    if (parts.count != 5 && parts.count != 6) {
         return nil;
     }
-    NSString *token = parts[2];
+    NSString *secret = parts[2];
     NSData *fingerprint = parts[3].length == 26 ? BureauBase32Decode(parts[3]) : nil;
-    NSString *pin = parts[4];
-    NSString *hex = parts[5];
-    if (token.length != 16 || !BureauAllCharacters(token, BureauBase32Alphabet) || fingerprint.length != 16 ||
-        pin.length != 4 || !BureauAllCharacters(pin, @"0123456789") ||
+    NSString *hex = parts[4];
+    if (secret.length != 16 || !BureauAllCharacters(secret, BureauBase32Alphabet) || fingerprint.length != 16 ||
         hex.length != 8 || !BureauAllCharacters(hex, @"0123456789ABCDEF")) {
         return nil;
     }
     unsigned int port = 48989;
-    if (parts.count == 7) {
-        if (parts[6].length > 5 || !BureauAllCharacters(parts[6], @"0123456789")) {
+    if (parts.count == 6) {
+        if (parts[5].length > 5 || !BureauAllCharacters(parts[5], @"0123456789")) {
             return nil;
         }
-        port = (unsigned int)parts[6].integerValue;
-        if (port == 0 || port > 65535) {
-            return nil;
-        }
+        port = (unsigned int)parts[5].integerValue;
+    }
+    // The engine listens 9 ports above, the channel 3 below
+    if (port < 4 || port > 65526) {
+        return nil;
     }
     unsigned int ip = 0;
     [[NSScanner scannerWithString:hex] scanHexInt:&ip];
     BureauAssociation *association = [[BureauAssociation alloc] init];
-    association.token = token;
+    association.secret = secret;
     association.fingerprint = fingerprint;
-    association.pin = pin;
     association.address = [NSString stringWithFormat:@"%u.%u.%u.%u", (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF];
     association.port = (unsigned short)port;
-    association.native = [parts[1] isEqualToString:@"2"];
-    if (association.native && (port < 4 || port > 65526)) return nil;
+    association.native = YES;
     return association;
 }
 
-// What the PC's box holds after the manual code: {"jeton", "empreinte" (64 hexadecimal digits),
-// "code", "port", "nom"} (companion, docs/collage.md)
++ (BOOL)isOlderQRCode:(NSString *)text {
+    NSArray<NSString *> *parts = [text componentsSeparatedByString:@":"];
+    return parts.count >= 2 && [parts[0] isEqualToString:@"ACCIO"] &&
+        ([parts[1] isEqualToString:@"1"] || [parts[1] isEqualToString:@"2"]);
+}
+
+// What the PC's box holds after the manual code: {"secret", "empreinte" (64 hexadecimal digits),
+// "port", "nom", "moteur": "natif"} (companion, docs/collage.md)
 + (instancetype)associationFromBox:(NSData *)box address:(NSString *)address {
     NSDictionary *content = [NSJSONSerialization JSONObjectWithData:box options:0 error:NULL];
     if (![content isKindOfClass:[NSDictionary class]]) {
         return nil;
     }
-    NSString *token = content[@"jeton"], *hex = content[@"empreinte"], *pin = content[@"code"], *name = content[@"nom"];
+    NSString *secret = content[@"secret"], *hex = content[@"empreinte"], *name = content[@"nom"];
     NSNumber *port = content[@"port"];
-    id engine = content[@"moteur"];
-    if (engine && ![engine isEqual:@"natif"] && ![engine isEqual:@"historique"]) return nil;
-    if (![token isKindOfClass:[NSString class]] || token.length != 16 || !BureauAllCharacters(token, BureauBase32Alphabet) ||
+    if (![content[@"moteur"] isEqual:@"natif"] ||
+        ![secret isKindOfClass:[NSString class]] || secret.length != 16 || !BureauAllCharacters(secret, BureauBase32Alphabet) ||
         ![hex isKindOfClass:[NSString class]] || hex.length != 64 || !BureauAllCharacters(hex.lowercaseString, @"0123456789abcdef") ||
-        ![pin isKindOfClass:[NSString class]] || pin.length != 4 || !BureauAllCharacters(pin, @"0123456789") ||
-        ![port isKindOfClass:[NSNumber class]] || port.integerValue <= 0 || port.integerValue > 65535) {
+        ![port isKindOfClass:[NSNumber class]] || port.integerValue < 4 || port.integerValue > 65526) {
         return nil;
     }
     BureauAssociation *association = [[BureauAssociation alloc] init];
-    association.token = token;
+    association.secret = secret;
     association.fingerprint = [AccioOctets depuisHex:hex];
-    association.pin = pin;
     association.address = address;
     association.port = (unsigned short)port.integerValue;
     association.name = [name isKindOfClass:[NSString class]] ? name : nil;
     association.manual = YES;
-    association.native = [engine isEqual:@"natif"];
-    if (association.native && (port.integerValue < 4 || port.integerValue > 65526)) return nil;
+    association.native = YES;
     return association.fingerprint.length == 32 ? association : nil;
 }
 @end
@@ -5182,6 +5194,7 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
     UILabel *_hintLabel;
     UIButton *_code;
     UIButton *_address;
+    UIButton *_recover;
     AVCaptureSession *_session;
     AVCaptureVideoPreviewLayer *_preview;
     id _rotation;                          // AVCaptureDeviceRotationCoordinator (iOS 17+)
@@ -5273,7 +5286,14 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
             }
         }];
     });
-    for (UIButton *button in @[_code, _address]) {
+    _recover = BureauGlassButton(@"J'ai changé de téléphone", BureauMessagePlain, self.traitCollection, ^{
+        [weakSelf bureauLeave:^(BureauScannerViewController *s) {
+            if (s.onRecover != nil) {
+                s.onRecover();
+            }
+        }];
+    });
+    for (UIButton *button in @[_code, _address, _recover]) {
         button.translatesAutoresizingMaskIntoConstraints = YES;
         [self.view addSubview:button];
     }
@@ -5480,7 +5500,8 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
         if (![text isEqualToString:_lastSeen]) {
             _lastSeen = text;
             BureauHaptic(BureauHapticWarning);
-            [self bureauHint:newer ? @"Mets à jour Accio PC sur l'iPhone" : @"Ce n'est pas le code d'un PC"];
+            [self bureauHint:newer ? @"Mets à jour Accio PC sur l'iPhone"
+                : [BureauAssociation isOlderQRCode:text] ? @"Mets à jour Accio PC sur le PC" : @"Ce n'est pas le code d'un PC"];
         }
         return;
     }
@@ -5514,7 +5535,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
         return;
     }
     CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
-    [filter setValue:[@"ACCIO:1:K7F2QXM4TRDA3VW8:Q4ZT7M2KX9FWD3RB6NYC8PHV5G:4821:C0A8010A" dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    [filter setValue:[@"ACCIO:3:K7F2QXM4TRDA3VW2:Q4ZT7M2KX2FWD3RB6NYC3PHV5E:C0A8010A" dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
     [filter setValue:@"H" forKey:@"inputCorrectionLevel"];
     CIImage *code = [filter.outputImage imageByApplyingTransform:CGAffineTransformMakeScale(12, 12)];
     CGImageRef cg = [[CIContext context] createCGImage:code fromRect:code.extent];
@@ -5546,7 +5567,8 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     CGFloat buttonsWidth = wide ? MIN(360, (safe.size.width - 3 * margin) / 2) : MIN(420, safe.size.width - 2 * margin);
     CGFloat codeHeight = MAX(50, [_code sizeThatFits:CGSizeMake(buttonsWidth, CGFLOAT_MAX)].height);
     CGFloat addressHeight = MAX(50, [_address sizeThatFits:CGSizeMake(buttonsWidth, CGFLOAT_MAX)].height);
-    CGFloat buttonsHeight = codeHeight + gap + addressHeight;
+    CGFloat recoverHeight = MAX(50, [_recover sizeThatFits:CGSizeMake(buttonsWidth, CGFLOAT_MAX)].height);
+    CGFloat buttonsHeight = codeHeight + gap + addressHeight + gap + recoverHeight;
     CGFloat side;
     CGRect finder;
     CGFloat buttonsX, buttonsY;
@@ -5569,6 +5591,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     _finder.frame = CGRectIntegral(finder);
     _code.frame = CGRectMake(buttonsX, buttonsY, buttonsWidth, codeHeight);
     _address.frame = CGRectMake(buttonsX, buttonsY + codeHeight + gap, buttonsWidth, addressHeight);
+    _recover.frame = CGRectMake(buttonsX, CGRectGetMaxY(_address.frame) + gap, buttonsWidth, recoverHeight);
 
     CGRect inside = _finder.bounds;
     [CATransaction begin];
@@ -5721,6 +5744,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     BureauAssociation *_bureauAssociation;     // association under way (QR code or manual code)
     NSArray *_bureauManualCandidate;           // adresse explicite, jamais une preuve d’identité
     NSUInteger _bureauAssociationGeneration;   // a cancelled association drops its late answers
+    NSUInteger _bureauOwnerGeneration;         // a cancelled search of the owner's PCs drops its answers
     CAGradientLayer* _bureauBackground;
     CGFloat _bureauHostsWidth;
 }
@@ -5954,6 +5978,9 @@ static NSMutableSet *hostList;          // PC connus, partagés par tous les éc
     scanner.onAddress = ^{
         [weakSelf bureauAddHostWithAddress:nil];
     };
+    scanner.onRecover = ^{
+        [weakSelf bureauShowRecovery];
+    };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:scanner];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
@@ -6120,30 +6147,34 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     _pairAlert = card;
     [[self activeViewController] presentViewController:card animated:YES completion:nil];
     BureauDiagEvent(@"assoc_code", @{@"pcs": @(candidates.count)});
+    // The key of the code, salted by the PC that answers (Argon2id, libs/acciocode)
+    NSData *typedCode = [code dataUsingEncoding:NSASCIIStringEncoding];
+    BOOL (^deriveKey)(const uint8_t *, uint8_t *) = ^BOOL(const uint8_t *salt, uint8_t *key) {
+        return typedCode.length == 12 && accio_association_cle(typedCode.bytes, typedCode.length, salt, key);
+    };
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BureauAssociation *found = nil;
-        int32_t worst = ACCIO_CODE_AUCUN_CODE;
+        BureauCodeResult worst = BureauCodeNone;
         uint32_t left = 0;
         for (NSArray *candidate in candidates) {
             if (self->_bureauAssociationGeneration != generation) {
                 return;
             }
             NSString *ip = candidate[0];
-            uint8_t box[4096];
-            size_t length = 0;
+            NSData *content = nil;
             uint32_t remaining = 0;
-            int32_t result = accio_code_demander(ip.UTF8String, (uint16_t)([candidate[1] unsignedShortValue] - 3), code.UTF8String, 30000,
-                                                 box, sizeof(box), &length, &remaining);
-            if (result == ACCIO_CODE_RECU) {
-                found = [BureauAssociation associationFromBox:[NSData dataWithBytes:box length:length] address:ip];
+            BureauCodeResult result = BureauManualCode(ip, (unsigned short)([candidate[1] unsignedShortValue] - 3), deriveKey,
+                                                       &content, &remaining);
+            if (result == BureauCodeReceived) {
+                found = [BureauAssociation associationFromBox:content address:ip];
                 if (found != nil) {
                     break;
                 }
-                result = ACCIO_CODE_ILLISIBLE;
+                result = BureauCodeUnreadable;
             }
             // What to say if no PC accepts: the most telling answer
-            if (result == ACCIO_CODE_ANNULE || (result == ACCIO_CODE_FAUX && worst != ACCIO_CODE_ANNULE) ||
-                (result == ACCIO_CODE_PAS_LE_BON_PC && worst == ACCIO_CODE_AUCUN_CODE)) {
+            if (result == BureauCodeCancelled || (result == BureauCodeWrong && worst != BureauCodeCancelled) ||
+                (result == BureauCodeWrongPC && worst == BureauCodeNone)) {
                 worst = result;
                 left = remaining;
             }
@@ -6159,16 +6190,16 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
             }
             BureauDiagEvent(@"assoc_code_fail", @{@"r": @(worst)});
             switch (worst) {
-                case ACCIO_CODE_FAUX:
+                case BureauCodeWrong:
                     [self bureauAssociationFailed:@"Code incorrect"
                                           message:(left == 1 ? @"Encore 1 essai avec ce code." : [NSString stringWithFormat:@"Encore %u essais avec ce code.", left])
                                            manual:YES code:typed];
                     break;
-                case ACCIO_CODE_ANNULE:
+                case BureauCodeCancelled:
                     [self bureauAssociationFailed:@"Code annulé" message:@"Trop d'essais. Affiche un nouveau code sur le PC."
                                            manual:YES code:nil];
                     break;
-                case ACCIO_CODE_PAS_LE_BON_PC:
+                case BureauCodeWrongPC:
                     [self bureauAssociationFailed:@"Association refusée" message:@"Un autre appareil a répondu à la place du PC. Rien n'a été gardé."
                                            manual:YES code:typed];
                     break;
@@ -6200,9 +6231,56 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     });
 }
 
+// Association v3: the engine request under the name drawn from the secret and, while it waits,
+// the proof on the channel. The PC approves the request only after this app's proof; this app
+// keeps the PC only after the PC's own proof, on the same connection. Returns the channel's
+// certificate of the PC, nil otherwise. Blocking: at most about 16 s.
+- (NSData *)bureauProveAssociation:(BureauAssociation *)association pin:(NSData *)pin generation:(NSUInteger)generation {
+    NSData *secret = [association.secret dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableData *key = [NSMutableData dataWithLength:32];
+    char requestName[17] = {0};
+    if (secret.length != 16 || association.fingerprint.length < 16 || pin.length != 32 ||
+        !accio_association_cle(secret.bytes, secret.length, association.fingerprint.bytes, key.mutableBytes) ||
+        !accio_association_nom(key.bytes, requestName)) {
+        BureauDiagEvent(@"assoc_cle", nil);
+        return nil;
+    }
+    NSString *cert = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
+    NSString *clientKey = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
+    if (!cert.length || !clientKey.length) {
+        memset_s(key.mutableBytes, 32, 0, 32);
+        return nil;
+    }
+    NSString *address = association.address, *name = @(requestName);
+    unsigned short enginePort = association.port + 9;
+    NSMutableData *approved = [NSMutableData dataWithLength:32];
+    __block PunktfunkStatus knock = PUNKTFUNK_STATUS_TIMEOUT;
+    dispatch_group_t request = dispatch_group_create();
+    dispatch_group_async(request, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        knock = punktfunk_request_access(address.UTF8String, enginePort, cert.UTF8String, clientKey.UTF8String,
+            pin.bytes, name.UTF8String, approved.mutableBytes, 15000);
+    });
+    NSData *certificate = nil;
+    BOOL refused = NO, pinnedNow = NO;
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:14];
+    while (!certificate && !refused && end.timeIntervalSinceNow > 0 && _bureauAssociationGeneration == generation) {
+        certificate = BureauAssociationProve(address, association.port - 3, pin, key, &refused, &pinnedNow);
+        if (!certificate && !refused) [NSThread sleepForTimeInterval:0.3];
+    }
+    memset_s(key.mutableBytes, 32, 0, 32);
+    dispatch_group_wait(request, dispatch_time(DISPATCH_TIME_NOW, (int64_t)17 * NSEC_PER_SEC));
+    BOOL approvedHere = knock == PUNKTFUNK_STATUS_OK && memcmp(approved.bytes, pin.bytes, 32) == 0;
+    BureauDiagEvent(@"assoc_v3", @{@"preuve": @(certificate != nil), @"refus": @(refused), @"demande": @((int)knock)});
+    if (certificate && !approvedHere) {
+        if (pinnedNow) BureauHostPQForget(certificate);
+        return nil;
+    }
+    return certificate;
+}
+
 - (void)bureauAssociateNative:(BureauAssociation *)association generation:(NSUInteger)generation {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        uint8_t observed[32], approved[32];
+        uint8_t observed[32];
         unsigned short port = association.port + 9;
         PunktfunkStatus status = punktfunk_probe(association.address.UTF8String, port, 3000, observed);
         BOOL pinned = status == PUNKTFUNK_STATUS_OK &&
@@ -6211,20 +6289,9 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         __block BOOL current = NO;
         dispatch_sync(dispatch_get_main_queue(), ^{ current = self->_bureauAssociationGeneration == generation; });
         if (!current) return;
-        NSData *certificate = nil;
-        if (pinned) {
-            NSString *cert = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
-            NSString *key = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
-            if (cert.length && key.length) {
-                status = punktfunk_request_access(association.address.UTF8String, port, cert.UTF8String, key.UTF8String,
-                    observed, association.token.UTF8String, approved, 15000);
-                if (status == PUNKTFUNK_STATUS_OK && memcmp(observed, approved, 32) == 0) {
-                    certificate = BureauNativeCertificate(association.address, association.port - 3,
-                        [NSData dataWithBytes:approved length:32]);
-                }
-            }
-        }
-        NSData *approvedPin = certificate.length ? [NSData dataWithBytes:approved length:32] : nil;
+        NSData *observedPin = [NSData dataWithBytes:observed length:32];
+        NSData *certificate = pinned ? [self bureauProveAssociation:association pin:observedPin generation:generation] : nil;
+        NSData *approvedPin = certificate.length ? observedPin : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self->_bureauAssociationGeneration != generation) return;
             if (!certificate.length) {
@@ -6233,39 +6300,640 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                     manual:association.manual code:nil];
                 return;
             }
-            NSData *pin = approvedPin;
-            NSString *uuid = [@"accio-natif-" stringByAppendingString:[AccioOctets hex:pin].lowercaseString];
-            AccioHost *host = nil;
-            @synchronized (hostList) {
-                for (AccioHost *candidate in hostList) {
-                    if ([candidate.uuid isEqual:uuid] || [candidate.nativeServerPin isEqual:pin] || [candidate.serverCert isEqual:certificate]) {
-                        host = candidate;
-                        break;
-                    }
-                }
-                if (!host) {
-                    host = [[AccioHost alloc] init];
-                    host.uuid = uuid;
-                    host.name = association.name.length ? association.name : @"PC";
-                    host.appList = [NSSet set];
-                    host.serverCert = certificate;
-                    [hostList addObject:host];
-                }
-                host.address = association.addressPort;
-                host.localAddress = association.addressPort;
-                host.pairState = PairStatePaired;
-                host.state = StateOffline;
-                [[NSUserDefaults standardUserDefaults] setObject:host.serverCert
-                    forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];
-            }
-            self->_selectedHost = host;
-            [AccioStore.shared saveHost:host];
-            [self updateHosts];
-            [self bureauWatchCompanions];
+            AccioHost *host = [self bureauKeepNativeHost:approvedPin certificate:certificate name:association.name
+                                            addressPort:association.addressPort select:YES];
+            [self bureauOwnerForgetHost:host];
             [self bureauFinishNativeAssociation:host generation:generation attempts:24];
         });
     });
 }
+
+// The PC is kept as a paired native PC (added if needed): its channel certificate, the engine's
+// pin and its address. Main thread.
+- (AccioHost *)bureauKeepNativeHost:(NSData *)pin certificate:(NSData *)certificate name:(NSString *)name
+                        addressPort:(NSString *)addressPort select:(BOOL)select {
+    NSString *uuid = [@"accio-natif-" stringByAppendingString:[AccioOctets hex:pin].lowercaseString];
+    AccioHost *host = nil;
+    @synchronized (hostList) {
+        for (AccioHost *candidate in hostList) {
+            if ([candidate.uuid isEqual:uuid] || [candidate.nativeServerPin isEqual:pin] || [candidate.serverCert isEqual:certificate]) {
+                host = candidate;
+                break;
+            }
+        }
+        if (!host) {
+            host = [[AccioHost alloc] init];
+            host.uuid = uuid;
+            host.name = name.length ? name : @"PC";
+            host.appList = [NSSet set];
+            host.serverCert = certificate;
+            [hostList addObject:host];
+        }
+        host.address = addressPort;
+        host.localAddress = addressPort;
+        host.pairState = PairStatePaired;
+        host.state = StateOffline;
+        [[NSUserDefaults standardUserDefaults] setObject:host.serverCert
+            forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];
+    }
+    if (select) _selectedHost = host;
+    [AccioStore.shared saveHost:host];
+    [self updateHosts];
+    [self bureauWatchCompanions];
+    return host;
+}
+
+#pragma mark Accio PC: clé de propriétaire (AccioProprietaire.h)
+
+// PC key → identifier of the owner key this PC holds (hex), as this phone left it
+static NSString *const BureauOwnerHostKey = @"AccioProprietaire.";
+// Device identifier (hex) → keys of the PCs still to remove it from (unreachable at the time)
+static NSString *const BureauOwnerPendingKey = @"AccioProprietaireRetraits";
+// Last time the recovery phrase was offered after a session
+static NSString *const BureauPhraseOfferedKey = @"AccioPhraseProposee";
+static NSMutableDictionary<NSString *, NSNumber *> *BureauOwnerTriedAt;
+
+static NSString *BureauOwnerHexId(NSData *seed) {
+    NSData *identifier = BureauOwnerIdentifier(seed);
+    return identifier ? [AccioOctets hex:identifier].lowercaseString : nil;
+}
+
+static NSData *BureauOwnerBytes(NSString *hex) {
+    if (hex.length != 64) return nil;
+    NSMutableData *bytes = [NSMutableData dataWithLength:32];
+    for (NSUInteger i = 0; i < 32; i++) {
+        unsigned value = 0;
+        NSScanner *scanner = [NSScanner scannerWithString:[hex substringWithRange:NSMakeRange(2 * i, 2)]];
+        if (![scanner scanHexInt:&value] || !scanner.isAtEnd) return nil;
+        ((uint8_t *)bytes.mutableBytes)[i] = (uint8_t)value;
+    }
+    return bytes;
+}
+
+// Removals still to do on this PC (main thread or not: NSUserDefaults is thread-safe)
+static NSArray<NSString *> *BureauOwnerPendingFor(NSString *key) {
+    NSDictionary *pending = [NSUserDefaults.standardUserDefaults dictionaryForKey:BureauOwnerPendingKey];
+    NSMutableArray<NSString *> *devices = [NSMutableArray array];
+    [pending enumerateKeysAndObjectsUsingBlock:^(NSString *device, NSArray *pcs, BOOL *stop) {
+        if ([pcs isKindOfClass:NSArray.class] && [pcs containsObject:key]) [devices addObject:device];
+    }];
+    return devices;
+}
+
+static void BureauOwnerPendingDone(NSString *device, NSString *key) {
+    @synchronized (BureauOwnerPendingKey) {
+        NSMutableDictionary *pending = [[NSUserDefaults.standardUserDefaults dictionaryForKey:BureauOwnerPendingKey] mutableCopy];
+        NSMutableArray *pcs = [pending[device] mutableCopy];
+        if (!pcs) return;
+        [pcs removeObject:key];
+        if (pcs.count) pending[device] = pcs;
+        else [pending removeObjectForKey:device];
+        [NSUserDefaults.standardUserDefaults setObject:pending forKey:BureauOwnerPendingKey];
+    }
+}
+
+// A paired PC whose channel answered (pc.etat): it learns the owner key once, signed by the
+// previous key after a renewal, then the removals left to do there. The owner key is made at the
+// first need, invisible (Trousseau iCloud). In the background, at most every 5 min per PC.
+- (void)bureauOwnerSync:(AccioHost *)host address:(NSString *)address {
+    NSString *key = host.uuid;
+    NSData *certificate = host.serverCert;
+    NSString *ip = [AccioAdresse hote:address];
+    unsigned short base = [AccioAdresse port:address];
+    if (!key.length || !certificate.length || !ip.length || base <= 3) return;
+    if (!BureauOwnerTriedAt) BureauOwnerTriedAt = [NSMutableDictionary dictionary];
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    NSNumber *tried = BureauOwnerTriedAt[key];
+    if (tried && now - tried.doubleValue < 300) return;
+    BureauOwnerTriedAt[key] = @(now);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSData *seed = [AccioProprietaire graine:[AccioProprietaire entropieOuNouvelle]];
+        NSString *current = BureauOwnerHexId(seed);
+        if (!current) return;
+        NSString *recordKey = [BureauOwnerHostKey stringByAppendingString:key];
+        NSString *stored = [NSUserDefaults.standardUserDefaults stringForKey:recordKey];
+        if (![stored isEqual:current]) {
+            NSData *previousSeed = [AccioProprietaire graine:[AccioProprietaire entropiePrecedente]];
+            BOOL renew = previousSeed && [stored isEqual:BureauOwnerHexId(previousSeed)];
+            BureauOwnerResult result = renew ? BureauOwnerReplace(ip, base - 3, certificate, previousSeed, seed) : BureauOwnerRefused;
+            if (result == BureauOwnerRefused) result = BureauOwnerRegister(ip, base - 3, certificate, seed);
+            BureauDiagEvent(@"proprietaire_pc", @{@"r": @(result), @"renouvelle": @(renew)});
+            if (result != BureauOwnerDone) return;
+            [NSUserDefaults.standardUserDefaults setObject:current forKey:recordKey];
+        }
+        for (NSString *device in BureauOwnerPendingFor(key)) {
+            BureauOwnerResult result = BureauOwnerRemove(ip, base - 3, certificate, seed, BureauOwnerBytes(device));
+            // Unknown: this PC never had that device (noted there as removed all the same).
+            // Refused: this PC will not take it from this key (removed there by another phone)
+            if (result == BureauOwnerDone || result == BureauOwnerUnknown || result == BureauOwnerRefused) BureauOwnerPendingDone(device, key);
+        }
+    });
+}
+
+// Paired again from the PC (QR code or manual code): the PC may have forgotten this phone, so the
+// owner key is registered there again at its next answer
+- (void)bureauOwnerForgetHost:(AccioHost *)host {
+    if (host.uuid.length) [NSUserDefaults.standardUserDefaults removeObjectForKey:[BureauOwnerHostKey stringByAppendingString:host.uuid]];
+}
+
+// Paired PCs with an address to reach them: @[host, ip, base port]
+- (NSArray<NSArray *> *)bureauOwnerReachableHosts {
+    NSMutableArray<NSArray *> *pcs = [NSMutableArray array];
+    @synchronized (hostList) {
+        for (AccioHost *host in hostList) {
+            if (host.pairState != PairStatePaired || !host.serverCert.length || !host.uuid.length) continue;
+            NSString *address = [[BureauCanal shared] activeAddress:host.uuid] ?: host.activeAddress ?: host.localAddress ?: host.address;
+            NSString *ip = [AccioAdresse hote:address];
+            unsigned short base = [AccioAdresse port:address];
+            if (ip.length && base > 3) [pcs addObject:@[host, ip, @(base)]];
+        }
+    }
+    return pcs;
+}
+
+// « J'ai changé de téléphone »: the owner key of the Trousseau iCloud if this phone has it,
+// else the recovery phrase
+- (void)bureauShowRecovery {
+    NSData *entropy = [AccioProprietaire entropie];
+    if (entropy) {
+        [self bureauRecoverWith:entropy fromPhrase:NO];
+        return;
+    }
+    [self bureauAskPhrase];
+}
+
+- (void)bureauAskPhrase {
+    AccioSecoursSaisie *page = [[AccioSecoursSaisie alloc] init];
+    __weak typeof(self) weakSelf = self;
+    page.onEntropie = ^(NSData *entropy) {
+        [weakSelf bureauRecoverWith:entropy fromPhrase:YES];
+    };
+    page.onScanner = ^{
+        [weakSelf bureauShowScanner];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
+    [[self activeViewController] presentViewController:nav animated:YES completion:nil];
+}
+
+// The PCs of this network that know the owner key: each is checked by its attestation, then lets
+// this phone in (its own identities, never copied) while its engine request waits
+- (void)bureauRecoverWith:(NSData *)entropy fromPhrase:(BOOL)fromPhrase {
+    NSData *seed = [AccioProprietaire graine:entropy];
+    NSString *owner = BureauOwnerHexId(seed);
+    if (!owner) return;
+    NSUInteger generation = ++_bureauOwnerGeneration;
+    __weak typeof(self) weakSelf = self;
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Recherche de vos PC"
+        message:fromPhrase ? @"Avec votre phrase de secours." : @"Avec la clé de votre trousseau iCloud."];
+    card.symbol = @"magnifyingglass";
+    card.waiting = @"Recherche sur ce réseau Wi-Fi…";
+    [card addButton:@"Annuler" style:BureauMessageCancel handler:^{
+        AccioAccueil *me = weakSelf;
+        if (me) me->_bureauOwnerGeneration++;
+    }];
+    [[self activeViewController] presentViewController:card animated:YES completion:nil];
+    NSString *certPem = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
+    NSString *keyPem = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
+    NSString *requestName = [AccioProprietaire nomDemande:BureauDeviceFingerprint()];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // The PCs of this network announce themselves within a few seconds
+        __block NSArray<NSArray *> *candidates = @[];
+        for (int i = 0; i < 12; i++) {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                AccioAccueil *me = weakSelf;
+                if (!me) return;
+                NSMutableArray *local = [NSMutableArray array];
+                for (NSArray *candidate in [me->_discMan bureauNativeCodeCandidates]) {
+                    if ([AccioRoutes bureauIsOnPhoneNetwork:candidate[0]]) [local addObject:candidate];
+                }
+                candidates = local;
+            });
+            if (candidates.count && i >= 4) break;
+            [NSThread sleepForTimeInterval:0.5];
+        }
+        NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+        NSMutableDictionary<NSString *, NSMutableDictionary *> *others = [NSMutableDictionary dictionary];
+        NSUInteger found = 0;
+        for (NSArray *candidate in candidates) {
+            AccioAccueil *current = weakSelf;
+            if (!current || current->_bureauOwnerGeneration != generation) return;
+            current = nil;
+            NSString *ip = candidate[0];
+            unsigned short base = [candidate[1] unsignedShortValue];
+            NSString *name = nil;
+            NSData *certificate = nil;
+            if (base <= 3 || BureauOwnerFind(ip, base - 3, seed, &name, &certificate) != BureauOwnerDone) continue;
+            found++;
+            NSString *pcName = name ?: @"PC";
+            NSData *pin = BureauFingerprint(certificate);
+            __block BOOL known = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                @synchronized (hostList) {
+                    for (AccioHost *host in hostList) {
+                        if (host.pairState == PairStatePaired && [host.serverCert isEqual:certificate]) known = YES;
+                    }
+                }
+            });
+            BOOL admitted = known;
+            BOOL removed = NO;
+            if (!known && certPem.length && keyPem.length && requestName.length) {
+                NSMutableData *approved = [NSMutableData dataWithLength:32];
+                __block PunktfunkStatus knock = PUNKTFUNK_STATUS_TIMEOUT;
+                dispatch_group_t request = dispatch_group_create();
+                dispatch_group_async(request, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    knock = punktfunk_request_access(ip.UTF8String, (unsigned short)(base + 9), certPem.UTF8String, keyPem.UTF8String,
+                        pin.bytes, requestName.UTF8String, approved.mutableBytes, 15000);
+                });
+                BureauOwnerResult result = BureauOwnerAdmit(ip, base - 3, certificate, seed);
+                dispatch_group_wait(request, dispatch_time(DISPATCH_TIME_NOW, (int64_t)17 * NSEC_PER_SEC));
+                admitted = result == BureauOwnerDone && knock == PUNKTFUNK_STATUS_OK && [approved isEqual:pin];
+                if (result == BureauOwnerRemoved) removed = YES;
+                BureauDiagEvent(@"proprietaire_admis", @{@"r": @(result), @"demande": @((int)knock)});
+                if (admitted) {
+                    NSString *addressPort = [NSString stringWithFormat:@"%@:%u", ip, base];
+                    dispatch_sync(dispatch_get_main_queue(), ^{
+                        [weakSelf bureauKeepNativeHost:pin certificate:certificate name:pcName addressPort:addressPort select:NO];
+                    });
+                } else {
+                    BureauHostPQForget(certificate);
+                }
+            }
+            if (!admitted) {
+                // Removed from that PC: only an association from the PC brings this phone back
+                [rows addObject:@[pcName, removed ? @"Retiré : scannez le code de ce PC" : @"Refusé : réessayez", @"bad"]];
+                continue;
+            }
+            [rows addObject:@[pcName, known ? @"Déjà sur ce téléphone" : @"Accès ouvert à ce téléphone", @"ok"]];
+            [NSUserDefaults.standardUserDefaults setObject:owner
+                forKey:[BureauOwnerHostKey stringByAppendingString:[@"accio-natif-" stringByAppendingString:[AccioOctets hex:pin].lowercaseString]]];
+            NSArray<NSDictionary *> *devices = nil;
+            if (BureauOwnerDevices(ip, base - 3, certificate, seed, &devices) != BureauOwnerDone) continue;
+            [AccioAccueil bureauOwnerCollect:devices from:pcName into:others];
+        }
+        if (found && fromPhrase) [AccioProprietaire adopter:entropy];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            AccioAccueil *me = weakSelf;
+            if (!me || me->_bureauOwnerGeneration != generation) return;
+            [card dismissViewControllerAnimated:YES completion:^{
+                [me bureauShowOwnerResults:rows devices:others.allValues seed:seed found:found fromPhrase:fromPhrase];
+            }];
+        });
+    });
+}
+
+// The devices of a PC other than this phone, gathered by identifier across PCs
++ (void)bureauOwnerCollect:(NSArray<NSDictionary *> *)devices from:(NSString *)pcName
+                      into:(NSMutableDictionary<NSString *, NSMutableDictionary *> *)others {
+    for (NSDictionary *device in devices) {
+        if ([device[@"moi"] isEqual:@YES]) continue;
+        NSString *identifier = [device[@"id"] lowercaseString];
+        NSMutableDictionary *entry = others[identifier];
+        if (!entry) {
+            NSString *name = [device[@"nom"] isKindOfClass:NSString.class] ? device[@"nom"] : @"Appareil";
+            entry = [@{@"id": identifier, @"nom": name, @"vu": @0, @"pc": pcName, @"pcs": [NSMutableArray array]} mutableCopy];
+            others[identifier] = entry;
+        }
+        [entry[@"pcs"] addObject:pcName];
+        NSNumber *seen = [device[@"derniere_connexion"] isKindOfClass:NSNumber.class] ? device[@"derniere_connexion"] : @0;
+        if (seen.longLongValue > [entry[@"vu"] longLongValue]) {
+            entry[@"vu"] = seen;
+            entry[@"pc"] = pcName;
+        }
+    }
+}
+
+static NSString *BureauOwnerSeen(NSDictionary *device) {
+    long long seen = [device[@"vu"] longLongValue];
+    if (seen <= 0) return [NSString stringWithFormat:@"Sur %@", device[@"pc"]];
+    NSDateFormatter *format = [[NSDateFormatter alloc] init];
+    format.locale = [NSLocale localeWithLocaleIdentifier:@"fr_FR"];
+    format.dateFormat = @"d MMM";
+    return [NSString stringWithFormat:@"Vu le %@ sur %@", [format stringFromDate:[NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)seen]], device[@"pc"]];
+}
+
+// PCs found (or reached) and the other devices of the owner, each with « Retirer »
+- (void)bureauShowOwnerResults:(NSArray<NSArray<NSString *> *> *)rows devices:(NSArray<NSDictionary *> *)devices
+                          seed:(NSData *)seed found:(NSUInteger)found fromPhrase:(BOOL)fromPhrase {
+    [self bureauShowOwnerResults:rows devices:devices seed:seed found:found fromPhrase:fromPhrase devicesPage:NO];
+}
+
+- (void)bureauShowOwnerResults:(NSArray<NSArray<NSString *> *> *)rows devices:(NSArray<NSDictionary *> *)devices
+                          seed:(NSData *)seed found:(NSUInteger)found fromPhrase:(BOOL)fromPhrase devicesPage:(BOOL)devicesPage {
+    __weak typeof(self) weakSelf = self;
+    NSString *title = found == 0 ? @"Aucun PC retrouvé" :
+        (found == 1 ? @"1 PC retrouvé" : [NSString stringWithFormat:@"%lu PC retrouvés", (unsigned long)found]);
+    NSString *message = found ? @"Ce téléphone a reçu ses propres identités : rien n'est copié de l'ancien." :
+        (fromPhrase ? @"Aucun PC de ce réseau ne connaît cette phrase. Allumez vos PC, rejoignez leur réseau Wi-Fi, puis réessayez." :
+                      @"Aucun PC de ce réseau ne connaît la clé de votre trousseau iCloud. Allumez vos PC et rejoignez leur réseau Wi-Fi, ou saisissez votre phrase de secours.");
+    if (devicesPage) {
+        title = @"Mes appareils";
+        message = devices.count ? @"Les autres appareils qui ouvrent vos PC." : @"Aucun autre appareil n'ouvre vos PC joignables.";
+    }
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:title message:message];
+    if (devicesPage) card.symbol = @"iphone";
+    else if (found) card.hearth = BureauFlameOnline;
+    else card.symbol = @"magnifyingglass";
+    NSMutableArray<NSArray<NSString *> *> *all = [rows mutableCopy];
+    for (NSDictionary *device in devices) [all addObject:@[device[@"nom"], BureauOwnerSeen(device)]];
+    card.rows = all;
+    if (devices.count) card.note = @"Un appareil retiré ne peut plus ouvrir vos PC, même allumé et déverrouillé.";
+    for (NSDictionary *device in devices) {
+        [card addButton:[NSString stringWithFormat:@"Retirer « %@ »", device[@"nom"]] style:BureauMessageDestructive handler:^{
+            [weakSelf bureauOwnerConfirmRemove:device seed:seed];
+        }];
+    }
+    if (devicesPage) {
+        [card addButton:@"OK" style:BureauMessageCancel handler:nil];
+    } else if (found) {
+        [card addButton:@"Terminer" style:BureauMessagePrimary handler:nil];
+    } else {
+        [card addButton:@"Réessayer" style:BureauMessagePrimary handler:^{
+            [weakSelf bureauShowRecovery];
+        }];
+        if (!fromPhrase) {
+            [card addButton:@"Saisir ma phrase" style:BureauMessagePlain handler:^{ [weakSelf bureauAskPhrase]; }];
+        }
+        [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+    }
+    BureauPresentMessage([self activeViewController], card, 0, found ? BureauHapticSuccess : BureauHapticError);
+}
+
+// Réglages, « Mes appareils »: the owner's devices as the paired PCs reachable now know them
+- (void)bureauShowOwnerDevices {
+    NSData *seed = [AccioProprietaire graine:[AccioProprietaire entropie]];
+    NSArray<NSArray *> *pcs = [self bureauOwnerReachableHosts];
+    if (!seed || !pcs.count) {
+        BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Mes appareils"
+            message:@"Aucun PC associé n'est joignable. Les appareils de chaque PC s'affichent quand il répond."];
+        card.symbol = @"iphone";
+        [card addButton:@"OK" style:BureauMessageCancel handler:nil];
+        BureauPresentMessage([self activeViewController], card, 0, BureauHapticNone);
+        return;
+    }
+    NSUInteger generation = ++_bureauOwnerGeneration;
+    __weak typeof(self) weakSelf = self;
+    BureauMessageCard *waiting = [BureauMessageCard cardWithTitle:@"Mes appareils" message:nil];
+    waiting.symbol = @"iphone";
+    waiting.waiting = @"Interrogation de vos PC…";
+    [waiting addButton:@"Annuler" style:BureauMessageCancel handler:^{
+        AccioAccueil *me = weakSelf;
+        if (me) me->_bureauOwnerGeneration++;
+    }];
+    [[self activeViewController] presentViewController:waiting animated:YES completion:nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+        NSMutableDictionary<NSString *, NSMutableDictionary *> *others = [NSMutableDictionary dictionary];
+        NSUInteger reached = 0;
+        for (NSArray *pc in pcs) {
+            AccioHost *host = pc[0];
+            NSArray<NSDictionary *> *devices = nil;
+            NSString *name = BureauDisplayName(host);
+            BureauOwnerResult result = BureauOwnerDevices(pc[1], (unsigned short)([pc[2] unsignedShortValue] - 3), host.serverCert, seed, &devices);
+            if (result != BureauOwnerDone) {
+                [rows addObject:@[name, result == BureauOwnerNetwork ? @"Injoignable" : @"Clé pas encore reçue", @"bad"]];
+                continue;
+            }
+            reached++;
+            [rows addObject:@[name, @"Joignable", @"ok"]];
+            [AccioAccueil bureauOwnerCollect:devices from:name into:others];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            AccioAccueil *me = weakSelf;
+            if (!me || me->_bureauOwnerGeneration != generation) return;
+            [waiting dismissViewControllerAnimated:YES completion:^{
+                [me bureauShowOwnerResults:rows devices:others.allValues seed:seed found:reached fromPhrase:NO devicesPage:YES];
+            }];
+        });
+    });
+}
+
+- (void)bureauOwnerConfirmRemove:(NSDictionary *)device seed:(NSData *)seed {
+    NSString *title = [NSString stringWithFormat:@"Retirer « %@ » ?", device[@"nom"]];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+        message:@"Il ne pourra plus ouvrir vos PC. Votre phrase de secours changera aussi : cet appareil a pu recevoir l'ancienne par iCloud."
+        preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Retirer" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [weakSelf bureauOwnerRemove:device seed:seed];
+    }]];
+    [[self activeViewController] presentViewController:alert animated:YES completion:nil];
+}
+
+// The device is removed from every paired PC reachable now, the others when they answer; then
+// the owner key is renewed (the lost device may hold it through iCloud) on each PC reached
+- (void)bureauOwnerRemove:(NSDictionary *)device seed:(NSData *)seed {
+    NSString *identifier = device[@"id"];
+    NSData *target = BureauOwnerBytes(identifier);
+    NSArray<NSArray *> *pcs = [self bureauOwnerReachableHosts];
+    if (!target || !seed) return;
+    __weak typeof(self) weakSelf = self;
+    BureauMessageCard *waiting = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Retrait de « %@ »", device[@"nom"]] message:nil];
+    waiting.symbol = @"iphone.slash";
+    waiting.waiting = @"Vos PC le retirent…";
+    waiting.modal = YES;
+    [[self activeViewController] presentViewController:waiting animated:YES completion:nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+        NSMutableArray<NSString *> *later = [NSMutableArray array];
+        NSMutableArray<NSArray *> *reached = [NSMutableArray array];
+        for (NSArray *pc in pcs) {
+            AccioHost *host = pc[0];
+            unsigned short port = (unsigned short)([pc[2] unsignedShortValue] - 3);
+            BureauOwnerResult result = BureauOwnerRemove(pc[1], port, host.serverCert, seed, target);
+            // Unknown: this PC never had that device, and now refuses it all the same.
+            // Refused: this PC will not take the removal from this key
+            if (result == BureauOwnerDone || result == BureauOwnerUnknown) {
+                [reached addObject:pc];
+                [rows addObject:@[BureauDisplayName(host), result == BureauOwnerDone ? @"Retiré" : @"Ne le connaissait pas, accès bloqué", @"ok"]];
+            } else if (result == BureauOwnerRefused) {
+                [reached addObject:pc];
+                [rows addObject:@[BureauDisplayName(host), @"Refusé : retirez-le depuis ce PC", @"bad"]];
+            } else {
+                [later addObject:host.uuid];
+                [rows addObject:@[BureauDisplayName(host), @"Injoignable : retiré à sa prochaine réponse", @"bad"]];
+            }
+        }
+        if (later.count) {
+            @synchronized (BureauOwnerPendingKey) {
+                NSMutableDictionary *pending = [[NSUserDefaults.standardUserDefaults dictionaryForKey:BureauOwnerPendingKey] mutableCopy]
+                    ?: [NSMutableDictionary dictionary];
+                pending[identifier] = later;
+                [NSUserDefaults.standardUserDefaults setObject:pending forKey:BureauOwnerPendingKey];
+            }
+        }
+        // New owner key: each PC reached takes it now, signed by the current one; the others
+        // at their next answer (bureauOwnerSync)
+        NSData *renewed = [AccioProprietaire graine:[AccioProprietaire renouveler]];
+        NSString *renewedId = BureauOwnerHexId(renewed);
+        for (NSArray *pc in reached) {
+            AccioHost *host = pc[0];
+            if (!renewedId) break;
+            unsigned short port = (unsigned short)([pc[2] unsignedShortValue] - 3);
+            if (BureauOwnerReplace(pc[1], port, host.serverCert, seed, renewed) == BureauOwnerDone) {
+                [NSUserDefaults.standardUserDefaults setObject:renewedId forKey:[BureauOwnerHostKey stringByAppendingString:host.uuid]];
+            }
+        }
+        BureauDiagEvent(@"proprietaire_retire", @{@"pcs": @(reached.count), @"plus_tard": @(later.count), @"renouvelee": @(renewedId != nil)});
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [waiting dismissViewControllerAnimated:YES completion:^{
+                BureauMessageCard *card = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"« %@ » retiré", device[@"nom"]]
+                    message:renewedId ? @"Votre phrase de secours a changé : l'ancienne ne sert plus." : nil];
+                card.symbol = @"checkmark.shield";
+                card.rows = rows;
+                card.note = @"Retirez aussi cet appareil de votre compte Apple (app Localiser) : tant qu'il y figure, le trousseau iCloud peut lui transmettre la nouvelle clé.";
+                if (renewedId) {
+                    [card addButton:@"Noter ma nouvelle phrase" style:BureauMessagePrimary handler:^{ [weakSelf bureauShowPhrase]; }];
+                    [card addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
+                } else {
+                    [card addButton:@"OK" style:BureauMessageCancel handler:nil];
+                }
+                BureauPresentMessage([weakSelf activeViewController], card, 0, BureauHapticSuccess);
+            }];
+        });
+    });
+}
+
+// Recovery phrase, step 1: the 12 words to write down
+- (void)bureauShowPhrase {
+    NSData *entropy = [AccioProprietaire entropieOuNouvelle];
+    NSArray<NSString *> *words = [[AccioProprietaire phrase:entropy] componentsSeparatedByString:@" "];
+    __weak typeof(self) weakSelf = self;
+    if (words.count != 12) {
+        BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Phrase indisponible"
+            message:@"Le trousseau de ce téléphone ne répond pas. Déverrouillez-le, puis réessayez."];
+        card.symbol = @"key";
+        [card addButton:@"OK" style:BureauMessageCancel handler:nil];
+        BureauPresentMessage([self activeViewController], card, 0, BureauHapticError);
+        return;
+    }
+    [self bureauPresentPhrase:words];
+}
+
+- (void)bureauPresentPhrase:(NSArray<NSString *> *)words {
+    __weak typeof(self) weakSelf = self;
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Votre phrase de secours"
+        message:@"Étape 1 sur 2. Notez ces 12 mots sur papier, dans l'ordre. Sur un nouveau téléphone, ils rouvrent vos PC, même sans iCloud."];
+    card.hideIcon = YES;
+    card.accessory = AccioSecoursGrille(words);
+    card.note = @"Ces mots ouvrent vos PC. Ne les photographiez pas et ne les donnez à personne, même au support.";
+    [card addButton:@"Je les ai notés" style:BureauMessagePrimary handler:^{
+        NSMutableArray<NSNumber *> *asked = [NSMutableArray array];
+        while (asked.count < 3) {
+            NSNumber *position = @(arc4random_uniform(12));
+            if (![asked containsObject:position]) [asked addObject:position];
+        }
+        [weakSelf bureauVerifyPhrase:words asked:asked];
+    }];
+    [card addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
+    BureauPresentMessage([self activeViewController], card, 0, BureauHapticNone);
+}
+
+// Step 2: three words of the paper, each among four (the others drawn from the list)
+- (void)bureauVerifyPhrase:(NSArray<NSString *> *)words asked:(NSArray<NSNumber *> *)asked {
+    __weak typeof(self) weakSelf = self;
+    if (asked.count == 0) {
+        [AccioProprietaire notePhrase];
+        [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:BureauPhraseOfferedKey];
+        BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Phrase de secours prête"
+            message:@"Rangez ce papier chez vous. Vos PC ne connaissent que la partie publique de la clé."];
+        card.symbol = @"checkmark.shield";
+        [card addButton:@"Terminer" style:BureauMessagePrimary handler:nil];
+        BureauPresentMessage([self activeViewController], card, 0, BureauHapticSuccess);
+        return;
+    }
+    NSUInteger position = asked.firstObject.unsignedIntegerValue;
+    NSString *right = words[position];
+    NSMutableArray<NSString *> *choices = [NSMutableArray arrayWithObject:right];
+    NSMutableData *random = [NSMutableData dataWithLength:16];
+    while (choices.count < 4 && SecRandomCopyBytes(kSecRandomDefault, 16, random.mutableBytes) == errSecSuccess) {
+        for (NSString *word in [[AccioProprietaire phrase:random] componentsSeparatedByString:@" "]) {
+            if (choices.count < 4 && word.length && ![words containsObject:word] && ![choices containsObject:word]) [choices addObject:word];
+        }
+    }
+    for (NSUInteger i = choices.count; i > 1; i--) [choices exchangeObjectAtIndex:i - 1 withObjectAtIndex:arc4random_uniform((uint32_t)i)];
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Vérifions votre papier"
+        message:[NSString stringWithFormat:@"Étape 2 sur 2. Quel est le mot n° %lu ?", (unsigned long)position + 1]];
+    card.hideIcon = YES;
+    NSArray<NSNumber *> *rest = [asked subarrayWithRange:NSMakeRange(1, asked.count - 1)];
+    for (NSString *choice in choices) {
+        [card addButton:choice style:BureauMessagePlain handler:^{
+            if ([choice isEqual:right]) {
+                [weakSelf bureauVerifyPhrase:words asked:rest];
+                return;
+            }
+            BureauMessageCard *wrong = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Ce n'est pas le mot n° %lu", (unsigned long)position + 1]
+                message:@"Revoyez votre papier : un mot mal recopié rendrait la phrase inutilisable."];
+            wrong.symbol = @"exclamationmark.triangle";
+            [wrong addButton:@"Revoir les mots" style:BureauMessagePrimary handler:^{ [weakSelf bureauShowPhrase]; }];
+            [wrong addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
+            BureauPresentMessage([weakSelf activeViewController], wrong, 0, BureauHapticError);
+        }];
+    }
+    [card addButton:@"Revoir les mots" style:BureauMessageCancel handler:^{ [weakSelf bureauShowPhrase]; }];
+    BureauPresentMessage([self activeViewController], card, 0, BureauHapticNone);
+}
+
+// After a session, once: the recovery phrase is offered while it was never written down (again a
+// week after « Plus tard »)
+- (void)bureauOfferPhraseIfDue {
+    NSDate *offered = [[NSUserDefaults standardUserDefaults] objectForKey:BureauPhraseOfferedKey];
+    if (BureauLandedAt <= 0 || self.presentedViewController != nil || [AccioAccueil bureauPairedHosts].count == 0 ||
+        ([offered isKindOfClass:NSDate.class] && -offered.timeIntervalSinceNow < 7 * 24 * 3600)) return;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL due = [AccioProprietaire entropie] != nil && ![AccioProprietaire phraseNotee];
+        if (!due) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            AccioAccueil *me = weakSelf;
+            if (!me || me.presentedViewController != nil) return;
+            [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:BureauPhraseOfferedKey];
+            [me bureauPresentPhraseOffer];
+        });
+    });
+}
+
+- (void)bureauPresentPhraseOffer {
+    __weak typeof(self) weakSelf = self;
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Gardez l'accès à vos PC, même sans ce téléphone"
+        message:@"Une phrase de 12 mots, à noter sur papier. Si vous changez de téléphone sans iCloud ou si vous perdez celui-ci, vous retrouvez vos PC et vous coupez l'ancien téléphone, à distance."];
+    card.symbol = @"key";
+    [card addButton:@"Créer ma phrase · 2 min" style:BureauMessagePrimary handler:^{ [weakSelf bureauShowPhrase]; }];
+    [card addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
+    BureauPresentMessage(self, card, 1.0, BureauHapticNone);
+}
+
+#if DEBUG
+// Simulator screenshots of the owner key pages (captures.yml): sample words, PCs and devices
+- (void)bureauCaptureSecours:(NSString *)what {
+    uint8_t bytes[16];
+    for (int i = 0; i < 16; i++) bytes[i] = (uint8_t)i;
+    NSArray<NSString *> *words = [[AccioProprietaire phrase:[NSData dataWithBytes:bytes length:16]] componentsSeparatedByString:@" "];
+    if ([what isEqual:@"secours-saisie"]) {
+        AccioSecoursSaisie *page = [[AccioSecoursSaisie alloc] init];
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+        nav.modalPresentationStyle = UIModalPresentationPageSheet;
+        [self presentViewController:nav animated:YES completion:nil];
+    } else if ([what isEqual:@"secours-phrase"]) {
+        [self bureauPresentPhrase:words];
+    } else if ([what isEqual:@"secours-verif"]) {
+        [self bureauVerifyPhrase:words asked:@[@6, @1, @10]];
+    } else if ([what isEqual:@"secours-proposee"]) {
+        [self bureauPresentPhraseOffer];
+    } else if ([what isEqual:@"secours-retrouves"]) {
+        NSString *lost = [@"" stringByPaddingToLength:64 withString:@"ab" startingAtIndex:0];
+        NSDictionary *device = @{@"id": lost, @"nom": @"iPhone 13", @"pc": @"PC Bureau",
+                                 @"vu": @((long long)NSDate.date.timeIntervalSince1970 - 3 * 24 * 3600)};
+        [self bureauShowOwnerResults:@[@[@"PC Bureau", @"Accès ouvert à ce téléphone", @"ok"],
+                                       @[@"PC Salon", @"Accès ouvert à ce téléphone", @"ok"]]
+                             devices:@[device] seed:nil found:2 fromPhrase:YES];
+    } else if ([what isEqual:@"secours-aucun"]) {
+        [self bureauShowOwnerResults:@[] devices:@[] seed:nil found:0 fromPhrase:NO];
+    }
+}
+#endif
 
 - (void)bureauAssociate:(BureauAssociation *)association card:(BureauMessageCard *)shown {
     BureauMessageCard *card = shown ?: [self bureauAssociationCard];
@@ -6567,6 +7235,16 @@ static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur, 
         _streamConfig.nativeServerPin = app.host.nativeServerPin;
         _streamConfig.nativeClientCertificate = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
         _streamConfig.nativeClientKey = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
+        NSData *pqCertificate = [AccioIdentite certificatPQ], *pqKey = [AccioIdentite clePQ];
+        if (pqCertificate.length && pqKey.length) {
+            _streamConfig.nativePqCertificate = [[NSString alloc] initWithData:pqCertificate encoding:NSUTF8StringEncoding];
+            _streamConfig.nativePqKey = [[NSString alloc] initWithData:pqKey encoding:NSUTF8StringEncoding];
+        }
+        int pqHeld = BureauHostPQHeld(app.host.serverCert);
+        if (pqHeld > 0) {
+            _streamConfig.nativePqPin = BureauHostPQPin(app.host.serverCert);
+            _streamConfig.nativePqConfirmed = pqHeld == 2;
+        }
         NSString *screenKey = BureauHostKey(app.host);
         _streamConfig.bureauScreenMode = BureauScreenModeId(BureauScreenChoice(screenKey));
         _streamConfig.bureauScreenVersion = BureauScreenNextVersion(screenKey);
@@ -6847,6 +7525,10 @@ static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur, 
     }
     if (ts[@"direct"] != nil && ![ts[@"direct"] isEqual:_bureauTailscale[@"direct"]]) {
         BureauDiagEvent(@"ts_path", @{@"direct": ts[@"direct"], @"relay": ts[@"relay"] ?: @""});
+    }
+    // WireGuard session protocol with the PC: hybrid post-quantum or classical (reported only)
+    if ([ts[@"wg"] isKindOfClass:[NSString class]] && [ts[@"wg"] length] > 0 && ![ts[@"wg"] isEqual:_bureauTailscale[@"wg"]]) {
+        BureauDiagEvent(@"ts_wg", @{@"p": ts[@"wg"]});
     }
     if (![ts[@"state"] isEqual:_bureauTailscale[@"state"]] || ![ts[@"forwarding"] isEqual:_bureauTailscale[@"forwarding"]] ||
         ![ts[@"target"] isEqual:_bureauTailscale[@"target"]] || ![ts[@"paused"] isEqual:_bureauTailscale[@"paused"]] ||
@@ -8743,6 +9425,11 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     }
     done = YES;
     NSString *what = args[at + 1];
+    if ([what hasPrefix:@"secours-"]) {
+        __weak typeof(self) weakSelf = self;
+        BureauAfter(1.0, ^{ [weakSelf bureauCaptureSecours:what]; });
+        return;
+    }
     NSArray<NSString *> *names = @[@"PC Bureau", @"PC Salon", @"PC portable", @"Mini PC du grenier"];
     NSMutableArray<AccioHost *> *hosts = [NSMutableArray array];
     for (NSUInteger i = 0; i < names.count; i++) {
@@ -10553,6 +11240,12 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     if (viaTailscale && [ts[@"forwarding"] boolValue] && ts[@"direct"] != nil && ![ts[@"direct"] boolValue] && [ts[@"tx"] longLongValue] > 0) {
         BureauAddIssue(issues, @"ts_relay", @"w", [NSString stringWithFormat:@"Liaison Tailscale par relais (%@), pas en direct : débit limité.", ts[@"relay"] ?: @"?"]);
     }
+    // Tailscale cannot be told to require its hybrid handshake: a classical WireGuard session is
+    // reported. The session and the companion channel inside it stay hybrid in every case.
+    if (viaTailscale && [ts[@"forwarding"] boolValue] && [ts[@"wg"] isKindOfClass:[NSString class]] &&
+        [ts[@"wg"] length] > 0 && ![ts[@"wg"] isEqualToString:@"wg-v1-ts-pqh-v1"]) {
+        BureauAddIssue(issues, @"ts_wg_classique", @"i", [NSString stringWithFormat:@"Liaison Tailscale sans échange post-quantique (%@) : Tailscale du PC antérieur à 1.106.3 ou échange hybride coupé par Tailscale. La session reste protégée par l'échange hybride d'Accio PC.", ts[@"wg"]]);
+    }
     if ([ts[@"error"] isKindOfClass:[NSString class]] && [ts[@"error"] length] > 0) {
         BureauAddIssue(issues, @"ts_err", @"w", [NSString stringWithFormat:@"Tailscale : %@", ts[@"error"]]);
     }
@@ -11011,6 +11704,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     [self.navigationController setNeedsUpdateOfPrefersPointerLocked];
     // The reminder to extend "Accès partout" waits until the list has settled
     _bureauListShownAt = CACurrentMediaTime();
+    [self bureauOfferPhraseIfDue];
     
     // Accio PC: no bar at the top of "Mes PC" (title and gear are in the page)
     [self.navigationController setNavigationBarHidden:YES animated:NO];
@@ -11184,6 +11878,7 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
                         forKey:[@"AccioNativeIdentity." stringByAppendingString:host.uuid]];
                     NSString *address = [[BureauCanal shared] activeAddress:key];
                     if (address.length) { host.activeAddress = address; host.state = StateOnline; }
+                    if (address.length) [owner bureauOwnerSync:host address:address];
                     NSDictionary *session = message[@"session"];
                     NSNumber *active = [session isKindOfClass:NSDictionary.class] ? session[@"active"] : nil;
                     if ([active isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)active) == CFBooleanGetTypeID()) {
