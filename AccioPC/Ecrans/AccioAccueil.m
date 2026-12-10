@@ -6747,6 +6747,10 @@ static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur) 
     if (ts[@"direct"] != nil && ![ts[@"direct"] isEqual:_bureauTailscale[@"direct"]]) {
         BureauDiagEvent(@"ts_path", @{@"direct": ts[@"direct"], @"relay": ts[@"relay"] ?: @""});
     }
+    // WireGuard session protocol with the PC: hybrid post-quantum or classical (reported only)
+    if ([ts[@"wg"] isKindOfClass:[NSString class]] && [ts[@"wg"] length] > 0 && ![ts[@"wg"] isEqual:_bureauTailscale[@"wg"]]) {
+        BureauDiagEvent(@"ts_wg", @{@"p": ts[@"wg"]});
+    }
     if (![ts[@"state"] isEqual:_bureauTailscale[@"state"]] || ![ts[@"forwarding"] isEqual:_bureauTailscale[@"forwarding"]] ||
         ![ts[@"target"] isEqual:_bureauTailscale[@"target"]] || ![ts[@"paused"] isEqual:_bureauTailscale[@"paused"]] ||
         ![ts[@"account"] isEqual:_bureauTailscale[@"account"]]) {
@@ -10303,6 +10307,12 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     BOOL viaTailscale = [host.activeAddress hasPrefix:@"127.0.0.1:"];
     if (viaTailscale && [ts[@"forwarding"] boolValue] && ts[@"direct"] != nil && ![ts[@"direct"] boolValue] && [ts[@"tx"] longLongValue] > 0) {
         BureauAddIssue(issues, @"ts_relay", @"w", [NSString stringWithFormat:@"Liaison Tailscale par relais (%@), pas en direct : débit limité.", ts[@"relay"] ?: @"?"]);
+    }
+    // Tailscale cannot be told to require its hybrid handshake: a classical WireGuard session is
+    // reported. The session and the companion channel inside it stay hybrid in every case.
+    if (viaTailscale && [ts[@"forwarding"] boolValue] && [ts[@"wg"] isKindOfClass:[NSString class]] &&
+        [ts[@"wg"] length] > 0 && ![ts[@"wg"] isEqualToString:@"wg-v1-ts-pqh-v1"]) {
+        BureauAddIssue(issues, @"ts_wg_classique", @"i", [NSString stringWithFormat:@"Liaison Tailscale sans échange post-quantique (%@) : Tailscale du PC antérieur à 1.106.3 ou échange hybride coupé par Tailscale. La session reste protégée par l'échange hybride d'Accio PC.", ts[@"wg"]]);
     }
     if ([ts[@"error"] isKindOfClass:[NSString class]] && [ts[@"error"] length] > 0) {
         BureauAddIssue(issues, @"ts_err", @"w", [NSString stringWithFormat:@"Tailscale : %@", ts[@"error"]]);

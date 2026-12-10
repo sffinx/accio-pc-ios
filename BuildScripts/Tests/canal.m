@@ -29,6 +29,15 @@ static NSString *nativePin = @"00112233445566778899aabbccddeeff00112233445566778
 + (unsigned short)port:(NSString *)value { return (unsigned short)[value.pathExtension intValue]; }
 + (NSString *)hote:(NSString *)value { (void)value; return @"127.0.0.1"; }
 @end
+// Diagnostic events of the transport under test, recorded instead of written to the report.
+static NSMutableArray<NSString *> *diagnostics;
+void BureauDiagEvent(NSString *code, NSDictionary *data) {
+    (void)data;
+    @synchronized (diagnostics) { [diagnostics addObject:code]; }
+}
+static BOOL diagnosed(NSString *code) {
+    @synchronized (diagnostics) { return [diagnostics containsObject:code]; }
+}
 #include "canal-under-test.inc"
 
 static BOOL until(BOOL (^condition)(void), double seconds) {
@@ -46,7 +55,11 @@ static NSData *der(NSString *who) {
     NSData *result = [NSData dataWithBytes:bytes length:(NSUInteger)size];
     OPENSSL_free(bytes); X509_free(cert); return result;
 }
+// protocol 0: TLS 1.3 X25519MLKEM768; 3: TLS 1.3 SecP256r1MLKEM768 (both accepted).
+// protocol 1: TLS 1.3 P-256 only; 2: TLS 1.2 P-256 only (classical servers, always refused).
 static void scenario(int kind, int protocol) {
+    BOOL hybrid = protocol == 0 || protocol == 3;
+    @synchronized (diagnostics) { [diagnostics removeAllObjects]; }
     int listener = socket(AF_INET, SOCK_STREAM, 0); CHECK(listener >= 0);
     struct sockaddr_in address = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
     CHECK(bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0);
@@ -63,7 +76,7 @@ static void scenario(int kind, int protocol) {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
         SSL_CTX *ctx = SSL_CTX_new(TLS_server_method()); CHECK(ctx);
-        const char *group = protocol == 0 ? "X25519MLKEM768" : "P-256";
+        const char *group = protocol == 0 ? "X25519MLKEM768" : protocol == 3 ? "SecP256r1MLKEM768" : "P-256";
         int version = protocol == 2 ? TLS1_2_VERSION : TLS1_3_VERSION;
         CHECK(SSL_CTX_set_min_proto_version(ctx, version));
         CHECK(SSL_CTX_set_max_proto_version(ctx, version));
@@ -75,14 +88,10 @@ static void scenario(int kind, int protocol) {
         SSL *tls = SSL_new(ctx); CHECK(tls); CHECK(SSL_set_fd(tls, fd));
         accepted = SSL_accept(tls) == 1;
         if (accepted) {
+            CHECK(hybrid); // The app never completes a handshake with a classical server.
             CHECK(SSL_version(tls) == version);
-            int negotiated = SSL_get_negotiated_group(tls);
-            if (protocol == 0) {
-                const char *name = SSL_group_to_name(tls, negotiated);
-                CHECK(name && strcmp(name, "X25519MLKEM768") == 0);
-            } else {
-                CHECK(negotiated == NID_X9_62_prime256v1);
-            }
+            const char *name = SSL_group_to_name(tls, SSL_get_negotiated_group(tls));
+            CHECK(name && strcmp(name, group) == 0);
             NSData *hash = BureauCertificateHash(der(@"pc"));
             const uint8_t *bytes = hash.bytes;
             NSMutableString *expectedName = [NSMutableString stringWithString:@"accio."];
@@ -146,6 +155,26 @@ static void scenario(int kind, int protocol) {
         }
         SSL_free(tls); SSL_CTX_free(ctx); close(fd);
     });
+    if (!hybrid) {
+        // Each client path of the app against a classical server: refused and recorded.
+        if (kind == 4) {
+            CHECK(!BureauCompanionReachable(@"127.0.0.1", port, der(@"pc")));
+        } else if (kind == 6) {
+            CHECK(BureauHelperRequest(@"127.0.0.1", port, der(@"pc"),
+                [@"MBSEQ1\n" dataUsingEncoding:NSUTF8StringEncoding], 3) == nil);
+        } else {
+            BureauCanal *channel = BureauCanal.shared;
+            channel.onMessage = ^(NSString *key, NSDictionary *message) { (void)key; (void)message; CHECK(NO); };
+            [channel watch:@{@"pc":@{@"addresses":@[[NSString stringWithFormat:@"local.%u", port + 3]], @"cert":der(@"pc")}}];
+            CHECK([channel waitForState:@"pc" certificate:der(@"pc") timeout:1] == nil);
+            CHECK([channel activeAddress:@"pc"] == nil);
+            [channel stopAll];
+        }
+        CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+        CHECK(!accepted);
+        CHECK(diagnosed(@"tls_hybride_refuse"));
+        return;
+    }
     if (kind >= 4 && kind <= 8) {
         if (kind < 6) {
             // The probe works after database reload and rejects a different identity.
@@ -210,6 +239,7 @@ static void scenario(int kind, int protocol) {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc == 2); fixture = [NSString stringWithUTF8String:argv[1]];
+        diagnostics = [NSMutableArray array];
         BureauCanalWorker *silent = [[BureauCanalWorker alloc] initWithDefinition:@{}];
         NSTimeInterval started = BureauCanalNow();
         CHECK([silent waitForState:0.05] == nil);
@@ -231,9 +261,12 @@ int main(int argc, const char **argv) {
                 [nativePin stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@" "]]) {
             CHECK(BureauNativePin(@{@"empreinte":invalid}) == nil);
         }
-        for (int protocol = 0; protocol < 3; protocol++) {
-            for (int kind = 0; kind < 10; kind++) scenario(kind, protocol);
+        for (int protocol = 0; protocol < 4; protocol++) {
+            BOOL hybrid = protocol == 0 || protocol == 3;
+            for (int kind = 0; kind < 10; kind++) {
+                if (hybrid || kind == 0 || kind == 4 || kind == 6) scenario(kind, protocol);
+            }
         }
-        puts("Canal ACCIO1 : TLS 1.3 hybride ML-KEM, compatibilité TLS 1.2/1.3 classique, authentification et protocole validés.");
+        puts("Canal ACCIO1 : TLS 1.3 hybride ML-KEM imposé (X25519MLKEM768, SecP256r1MLKEM768), serveurs TLS 1.2/1.3 classiques refusés et signalés, authentification et protocole validés.");
     }
 }

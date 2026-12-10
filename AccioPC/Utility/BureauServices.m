@@ -235,6 +235,7 @@ void BureauDiagInstall(void) {
 #import "AccioIdentite.h"
 #include <openssl/ssl.h>
 #include <openssl/pem.h>
+#include <openssl/err.h>
 
 static int BureauConnect(NSString *address, unsigned short port, double timeoutSeconds) {
     struct addrinfo hints = {0};
@@ -302,6 +303,39 @@ static int BureauSelectIdentity(SSL *tls, NSData *fingerprint) {
     return SSL_set_tlsext_host_name(tls, name);
 }
 
+// Post-quantum hybrid key exchange only (RFC 10024), TLS 1.3 only, as on the PC
+// (accio_pc_securite::tls): X25519MLKEM768 first, SecP256r1MLKEM768 for FIPS-curve stacks.
+// No classical group is offered, so no peer can fall back to one.
+static int BureauTLSHybrid(SSL_CTX *ctx) {
+    return SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) == 1 &&
+        SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768:SecP256r1MLKEM768") == 1;
+}
+
+// Defense in depth after the handshake: TLS 1.3 and one of the two hybrid groups.
+static BOOL BureauTLSHybridNegotiated(SSL *tls) {
+    if (SSL_version(tls) != TLS1_3_VERSION) return NO;
+    const char *name = SSL_group_to_name(tls, SSL_get_negotiated_group(tls));
+    return name && (strcmp(name, "X25519MLKEM768") == 0 || strcmp(name, "SecP256r1MLKEM768") == 0);
+}
+
+// SSL_connect, then the hybrid check. A peer without a hybrid exchange is never used, and the
+// refusal is recorded in the diagnostic (never silent).
+static BOOL BureauTLSConnect(SSL *tls) {
+    ERR_clear_error();
+    if (SSL_connect(tls) == 1) {
+        if (BureauTLSHybridNegotiated(tls)) return YES;
+        BureauDiagEvent(@"tls_classique", nil);
+        return NO;
+    }
+    int reason = ERR_GET_REASON(ERR_peek_last_error());
+    if (reason == SSL_R_SSLV3_ALERT_HANDSHAKE_FAILURE || reason == SSL_R_NO_SHARED_GROUPS ||
+        reason == SSL_R_BAD_KEY_SHARE || reason == SSL_R_WRONG_CURVE || reason == SSL_R_UNSUPPORTED_PROTOCOL ||
+        reason == SSL_R_TLSV1_ALERT_PROTOCOL_VERSION) {
+        BureauDiagEvent(@"tls_hybride_refuse", @{@"r": @(reason)});
+    }
+    return NO;
+}
+
 static NSData *BureauCertificateHash(NSData *certificate) {
     unsigned char hash[32];
     unsigned int length = 0;
@@ -333,13 +367,13 @@ NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *
     SSL *tls = NULL;
     NSData *result = nil;
     __attribute__((objc_precise_lifetime)) NSData *pin = fingerprint;
-    if (ctx && client && key && SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+    if (ctx && client && key && BureauTLSHybrid(ctx) &&
         SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, key) && SSL_CTX_check_private_key(ctx)) {
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
         SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyFingerprint, (__bridge void *)pin);
         tls = SSL_new(ctx);
     }
-    if (tls && BureauSelectIdentity(tls, pin) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) {
+    if (tls && BureauSelectIdentity(tls, pin) && SSL_set_fd(tls, fd) && BureauTLSConnect(tls)) {
         X509 *peer = SSL_get1_peer_certificate(tls);
         unsigned char *der = NULL;
         int length = peer ? i2d_X509(peer, &der) : 0;
@@ -371,13 +405,13 @@ NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *ser
     NSData *result = nil;
     // Keep the pinned NSData alive for the complete SSL handshake.
     __attribute__((objc_precise_lifetime)) NSData *pin = serverCert;
-    if (ctx && client && key && SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+    if (ctx && client && key && BureauTLSHybrid(ctx) &&
         SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, key) && SSL_CTX_check_private_key(ctx)) {
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
         SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
         tls = SSL_new(ctx);
     }
-    if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1 &&
+    if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && BureauTLSConnect(tls) &&
         SSL_write(tls, payload.bytes, (int)payload.length) == (int)payload.length) {
         char line[48];
         size_t used = 0;
@@ -722,14 +756,14 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
                 EVP_PKEY *key = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
                 SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
                 SSL *tls = NULL;
-                if (ctx && client && key && pin.length && SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+                if (ctx && client && key && pin.length && BureauTLSHybrid(ctx) &&
                     SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, key) && SSL_CTX_check_private_key(ctx)) {
                     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
                     SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
                     tls = SSL_new(ctx);
                 }
                 NSTimeInterval start = BureauCanalNow();
-                if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) {
+                if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && BureauTLSConnect(tls)) {
                     [_lock lock]; _connectedAddress = addressPort; [_lock unlock];
                     [self exchange:tls socket:fd];
                 }
