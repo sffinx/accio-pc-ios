@@ -6467,6 +6467,16 @@ static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur) 
         _streamConfig.nativeServerPin = app.host.nativeServerPin;
         _streamConfig.nativeClientCertificate = [[NSString alloc] initWithData:[AccioIdentite certificat] encoding:NSUTF8StringEncoding];
         _streamConfig.nativeClientKey = [[NSString alloc] initWithData:[AccioIdentite cle] encoding:NSUTF8StringEncoding];
+        NSData *pqCertificate = [AccioIdentite certificatPQ], *pqKey = [AccioIdentite clePQ];
+        if (pqCertificate.length && pqKey.length) {
+            _streamConfig.nativePqCertificate = [[NSString alloc] initWithData:pqCertificate encoding:NSUTF8StringEncoding];
+            _streamConfig.nativePqKey = [[NSString alloc] initWithData:pqKey encoding:NSUTF8StringEncoding];
+        }
+        int pqHeld = BureauHostPQHeld(app.host.serverCert);
+        if (pqHeld > 0) {
+            _streamConfig.nativePqPin = BureauHostPQPin(app.host.serverCert);
+            _streamConfig.nativePqConfirmed = pqHeld == 2;
+        }
         NSString *screenKey = BureauHostKey(app.host);
         _streamConfig.bureauScreenMode = BureauScreenModeId(BureauScreenChoice(screenKey));
         _streamConfig.bureauScreenVersion = BureauScreenNextVersion(screenKey);

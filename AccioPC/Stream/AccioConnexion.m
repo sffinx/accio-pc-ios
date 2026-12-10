@@ -5,6 +5,7 @@
 #import "AccioOutils.h"
 #import "AccioSon.h"
 #import "../Utility/BureauDiag.h"
+#import "../Utility/BureauCanal.h"
 #import "TailscaleBridge.h"
 
 #include "StreamTypes.h"
@@ -352,6 +353,16 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     options.pin_sha256 = config.nativeServerPin.bytes;
     options.client_cert_pem = config.nativeClientCertificate.UTF8String;
     options.client_key_pem = config.nativeClientKey.UTF8String;
+    // ML-DSA-87 identity offered on every connect. The PC's pin is dialed only once its engine
+    // holds this app's key (channel proof); confirmed, the classical pin is no longer a fallback.
+    if (config.nativePqCertificate.length && config.nativePqKey.length) {
+        options.pq_cert_pem = config.nativePqCertificate.UTF8String;
+        options.pq_key_pem = config.nativePqKey.UTF8String;
+        if (config.nativePqPin.length == 32) {
+            options.pq_pin_sha256 = config.nativePqPin.bytes;
+            options.pq_pin_confirmed = config.nativePqConfirmed ? 1 : 0;
+        }
+    }
     options.width = config.largeur;
     options.height = config.hauteur;
     options.refresh_hz = config.imagesParSeconde;
@@ -383,7 +394,36 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     BOOL videoStarted = NO;
     AccioSon *son = nil;
     // Étape en cours jusqu'à l'ouverture de la session ; un échec la note dans cleanup.
-    NSString *etape = @"format";
+    NSString *etape = @"identité";
+    [_delegue etapeCommencee:etape];
+    {
+        // The session's ML-DSA-87 host must be the one proved on the channel: anything else
+        // closes it (never a silent downgrade). What the engine now holds is noted for the next one.
+        uint8_t pqState = PUNKTFUNK_PQ_PIN_NONE, pqHost[32] = {0};
+        if (punktfunk_connection_pq_pin(connection, &pqState, pqHost) == PUNKTFUNK_STATUS_OK &&
+            pqState != PUNKTFUNK_PQ_PIN_NONE) {
+            NSData *proved = BureauHostPQPin(config.certificat);
+            if (proved.length == 32 && memcmp(proved.bytes, pqHost, 32) != 0) {
+                BureauDiagEvent(@"pq_session_autre_identite", nil);
+                status = PUNKTFUNK_STATUS_CRYPTO;
+                goto cleanup;
+            }
+            BureauHostPQNoteHeld(config.certificat, pqState == PUNKTFUNK_PQ_PIN_CONFIRMED ? 2 : 1);
+            BureauDiagEvent(@"pq_session", @{@"s": @(pqState)});
+            // Dialed on a pending pin and still pending: the engine's one-time classical retry
+            // during the rollover. Allowed by its design, never once confirmed, and recorded.
+            if (options.pq_pin_sha256 && pqState == PUNKTFUNK_PQ_PIN_PENDING) {
+                BureauDiagEvent(@"pq_session_repli", nil);
+            }
+        } else if (options.pq_pin_sha256) {
+            // The PC dialed on its ML-DSA-87 pin must say so; a classical-only session is refused.
+            BureauDiagEvent(@"pq_session_absente", nil);
+            status = PUNKTFUNK_STATUS_CRYPTO;
+            goto cleanup;
+        }
+    }
+    [_delegue etape:etape finie:PUNKTFUNK_STATUS_OK];
+    etape = @"format";
     [_delegue etapeCommencee:etape];
     uint8_t codec = 0, depth = 0, chroma = 0, channels = 0;
     uint32_t width = 0, height = 0, rate = 0, sampleRate = 0;
