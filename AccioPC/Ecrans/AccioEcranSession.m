@@ -2151,17 +2151,17 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 // Chrome Remote Desktop draws the cursor itself, at once, so it can keep it still in the middle
-// while the image moves. Here the PC draws it in the picture, which arrives one picture delay
-// later (network both ways, capture, encoding, display). Moving the view at once made the image
-// jump ahead of its own cursor, which then caught up: the cursor swam around the middle at every
-// movement. The view now follows the cursor as the picture shows it: the position sent one
-// picture delay ago.
+// while the image moves. When the PC sends the pointer apart, the app does the same: the view
+// follows the finger at once. When the PC draws it in the picture, which arrives one picture
+// delay later (network both ways, capture, encoding, display), moving the view at once made the
+// image jump ahead of its own cursor, which then caught up: the view then follows the cursor as
+// the picture shows it, the position sent one picture delay ago.
 - (void)trackpadCursorMoved:(NSNotification *)notification {
     CGPoint point = [[notification.userInfo objectForKey:@"point"] CGPointValue];
     _bureauCursor = point;
-    CFTimeInterval delay = [self bureauPictureDelay];
+    CFTimeInterval delay = _streamView.curseurDessine ? 0 : [self bureauPictureDelay];
     if (!_bureauCursorKnown || delay <= 0) {
-        // First position, or delay not measured yet: shown at once
+        // First position, pointer drawn here, or delay not measured yet: shown at once
         _bureauCursorKnown = YES;
         _bureauTrailCount = 0;
         [self bureauShowCursorAt:point];
@@ -2458,6 +2458,19 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 - (void)vibrationManette:(uint16_t)numero basse:(uint16_t)basse haute:(uint16_t)haute {
     AccioTrace(AccioInfo, @"Vibration de la manette %d : %04x %04x", numero, basse, haute);
     [_controllerSupport vibrer:numero basse:basse haute:haute];
+}
+
+// Pointeur du PC envoyé à part : dessiné par la vue du flux.
+- (void)curseurForme:(UIImage *)forme taille:(CGSize)taille pointChaud:(CGPoint)pointChaud {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self->_streamView curseurForme:forme taille:taille pointChaud:pointChaud];
+    });
+}
+
+- (void)curseurVisible:(BOOL)visible position:(CGPoint)position {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self->_streamView curseurVisible:visible position:position];
+    });
 }
 
 - (void)vibrationGachettes:(uint16_t)numero gauche:(uint16_t)gauche droite:(uint16_t)droite {

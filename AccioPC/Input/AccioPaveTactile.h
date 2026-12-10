@@ -14,6 +14,8 @@ NS_ASSUME_NONNULL_BEGIN
 // Accio PC: places the PC cursor where the trackpad believes it is (center at first),
 // so the first finger movement does not make it jump across the screen
 - (void)bureauSyncCursor;
+// Le PC a déplacé son pointeur (point de la vue) : le prochain mouvement part de là.
+- (void)bureauPlacerCurseur:(CGPoint)point;
 
 // YES while one finger drives the cursor: a second finger must not start the wheel or zoom
 extern BOOL BureauTrackpadSingleFingerLock;

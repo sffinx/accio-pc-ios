@@ -102,6 +102,18 @@ static BOOL AccioDeplacementNet(CGPoint a, CGPoint b) {
     [self moveCursorByX:0 y:0];
 }
 
+- (void)bureauPlacerCurseur:(CGPoint)point {
+    CGSize videoSize = [view tailleImage];
+    cursorArea = CGRectMake(view.bounds.size.width / 2 - videoSize.width / 2,
+                            view.bounds.size.height / 2 - videoSize.height / 2,
+                            videoSize.width, videoSize.height);
+    cursorLocation = point;
+    cursorKnown = YES;
+    [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyCursorMoved
+                                                        object:nil
+                                                      userInfo:@{@"point": [NSValue valueWithCGPoint:cursorLocation]}];
+}
+
 - (void)stopFling {
     [flingLink invalidate];
     flingLink = nil;
@@ -174,6 +186,7 @@ static BOOL AccioDeplacementNet(CGPoint a, CGPoint b) {
                              (short)((cursorLocation.y - origin.y) * scale),
                              (short)(videoSize.width * scale),
                              (short)(videoSize.height * scale));
+    [view curseurLocal:cursorLocation];
 
     [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyCursorMoved
                                                         object:nil

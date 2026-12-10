@@ -336,6 +336,36 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
 }
 
 // This operation owns the transport until every media consumer has stopped.
+// Forme et dernière position du pointeur, sans attendre : la boucle repasse toutes les 10 ms au plus.
+- (void)relayerCurseur:(PunktfunkConnection *)connection largeur:(uint32_t)largeur hauteur:(uint32_t)hauteur {
+    PunktfunkCursorShape forme = {0};
+    if (punktfunk_connection_next_cursor_shape(connection, &forme, 0) == PUNKTFUNK_STATUS_OK &&
+        forme.w && forme.h && forme.rgba && forme.len >= (size_t)forme.w * forme.h * 4) {
+        NSData *pixels = [NSData dataWithBytes:forme.rgba length:(size_t)forme.w * forme.h * 4];
+        CGDataProviderRef source = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+        CGColorSpaceRef couleurs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRef image = CGImageCreate(forme.w, forme.h, 8, 32, (size_t)forme.w * 4, couleurs,
+            kCGBitmapByteOrderDefault | (CGBitmapInfo)kCGImageAlphaLast, source, NULL, false,
+            kCGRenderingIntentDefault);
+        CGColorSpaceRelease(couleurs);
+        CGDataProviderRelease(source);
+        if (image) {
+            [_delegue curseurForme:[UIImage imageWithCGImage:image]
+                            taille:CGSizeMake((double)forme.w / largeur, (double)forme.h / hauteur)
+                        pointChaud:CGPointMake((double)forme.hot_x / forme.w, (double)forme.hot_y / forme.h)];
+            CGImageRelease(image);
+        }
+    }
+    PunktfunkCursorState etat = {0};
+    BOOL recu = NO;
+    while (punktfunk_connection_next_cursor_state(connection, &etat, 0) == PUNKTFUNK_STATUS_OK) recu = YES;
+    if (recu) {
+        // Bit 0 : visible. Bit 1 : un jeu a pris le pointeur, il ne se montre pas.
+        [_delegue curseurVisible:(etat.flags & 3) == 1
+                        position:CGPointMake((etat.x + 0.5) / largeur, (etat.y + 0.5) / hauteur)];
+    }
+}
+
 - (void)runNativeConnection {
     SelectInput(NULL);
     PunktfunkStatus status = PUNKTFUNK_STATUS_INVALID_ARG;
@@ -378,6 +408,9 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     options.audio_channels = ACCIO_SON_CANAUX(config.audio);
     options.gamepad = PUNKTFUNK_GAMEPAD_XBOX360;
     options.video_caps = PUNKTFUNK_VIDEO_CAP_HOST_TIMING;
+    // Pointeur envoyé à part et dessiné ici, comme Chrome Remote Desktop : il suit le doigt sans
+    // attendre l'image. Un PC qui ne sait pas l'envoyer le laisse dans l'image.
+    options.client_caps |= PUNKTFUNK_CLIENT_CAP_CURSOR;
     int formats = config.formatsVideo;
     if (formats & ACCIO_FORMATS_H264) options.video_codecs |= PUNKTFUNK_CODEC_H264;
     if (formats & ACCIO_FORMATS_HEVC) options.video_codecs |= PUNKTFUNK_CODEC_HEVC;
@@ -449,6 +482,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     [self demarrerRendu:rendu format:format imagesParSeconde:(int)rate connexion:connection];
     videoStarted = YES;
     SelectInput(connection);
+    punktfunk_connection_set_cursor_render(connection, true);
     [_delegue sessionOuverte];
     uint64_t frameBytes = MAX(1, (uint64_t)sampleRate * frameUs / 1000000) * channels * sizeof(float);
     while (!atomic_load(&_nativeStop)) {
@@ -469,6 +503,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
                 [_delegue vibrationGachettes:pad gauche:left droite:right];
             }
             if (status != PUNKTFUNK_STATUS_OK) break;
+            [self relayerCurseur:connection largeur:width hauteur:height];
             PunktfunkAudioPcm pcm = {0};
             status = punktfunk_connection_next_audio_pcm(connection, &pcm, 10);
             if (status == PUNKTFUNK_STATUS_NO_FRAME) continue;

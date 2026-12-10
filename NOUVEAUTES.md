@@ -4,6 +4,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 
 ## 0.16.4-alpha
 
+- Le pointeur est dessiné par l’iPhone et suit le doigt sans attendre l’image du PC.
 - Diagnostic : mesure le rythme réel des images affichées et les accrocs que voit l’œil.
 
 ## 0.16.3-alpha

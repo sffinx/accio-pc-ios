@@ -26,6 +26,14 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)bureauSetVideoSize:(CGSize)size;
 - (void)bureauSyncCursor;
 
+// Pointeur du PC dessiné ici quand le PC l'envoie à part (sinon il reste dans l'image). Il se
+// place au doigt ou à la souris tout de suite, et à la position du PC quand rien ne bouge ici.
+// Tailles et positions en fractions de l'image du PC.
+@property (nonatomic, readonly) BOOL curseurDessine;
+- (void)curseurForme:(UIImage *)forme taille:(CGSize)taille pointChaud:(CGPoint)pointChaud;
+- (void)curseurVisible:(BOOL)visible position:(CGPoint)position;
+- (void)curseurLocal:(CGPoint)point;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -4,6 +4,7 @@
 // direct) ; stylet, souris, molette et clavier sont traduits ici.
 
 #import "AccioVueFlux.h"
+#import "../Utility/BureauDiag.h"
 #import "../Stream/AccioConnexion.h"
 #import <AVFoundation/AVFoundation.h>
 @import GameController;
@@ -94,6 +95,19 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
 
     NSTimer *_minuteurInteraction;
     BOOL _encoreTouche;
+
+    // Pointeur dessiné ici (fractions de l'image du PC)
+    CALayer *_curseur;
+    CGSize _curseurTaille;
+    CGPoint _curseurChaud;
+    CGPoint _curseurPosition;
+    BOOL _curseurVisible;
+    CFTimeInterval _curseurLocalA;
+    // Positions envoyées, pour mesurer leur retour par le PC (cur_echo_ms)
+    CGPoint _echoPoint[32];
+    CFTimeInterval _echoTemps[32];
+    NSUInteger _echoProchain;
+    CFTimeInterval _echoDernier;
 }
 
 - (void)preparer:(id<AccioVueFluxDelegue>)delegue config:(AccioParametresSession *)config {
@@ -209,6 +223,7 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
     // seuls les vrais déplacements partent, et pas avant la première position connue.
     BOOL change = position.x != _sourisX || position.y != _sourisY;
     if (souris && !change) return;
+    [self curseurLocal:point];
     if (!souris || _sourisX != 0 || _sourisY != 0) {
         AccioSendMousePositionEvent(position.x, position.y, image.width, image.height);
     }
@@ -242,6 +257,85 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
             layer.bounds = CGRectMake(0, 0, videoSize.width, videoSize.height);
         }
     }
+    [CATransaction commit];
+    [self placerCalqueCurseur];
+}
+
+#pragma mark - Pointeur dessiné par l'appli
+
+- (BOOL)curseurDessine {
+    return _curseur.contents != nil;
+}
+
+- (void)curseurForme:(UIImage *)forme taille:(CGSize)taille pointChaud:(CGPoint)pointChaud {
+    if (!_curseur) {
+        _curseur = [CALayer layer];
+        _curseur.zPosition = 1000;
+        _curseur.hidden = YES;
+        [self.layer addSublayer:_curseur];
+        BureauDiagEvent(@"cursor_client", nil);
+    }
+    _curseur.contents = (__bridge id)forme.CGImage;
+    _curseurTaille = taille;
+    _curseurChaud = pointChaud;
+    [self placerCalqueCurseur];
+}
+
+- (void)curseurVisible:(BOOL)visible position:(CGPoint)position {
+    _curseurVisible = visible;
+    if (CACurrentMediaTime() - _curseurLocalA < 0.5) {
+        // Le doigt ou la souris mène : la position du PC n'est que l'écho d'un envoi
+        [self mesurerEcho:position];
+        [self placerCalqueCurseur];
+        return;
+    }
+    CGRect cadre = [self cadreImage];
+    BOOL bouge = fabs(position.x - _curseurPosition.x) * cadre.size.width > 1.5 ||
+                 fabs(position.y - _curseurPosition.y) * cadre.size.height > 1.5;
+    _curseurPosition = position;
+    [self placerCalqueCurseur];
+    if (bouge && visible && self.curseurDessine && [_doigts respondsToSelector:@selector(bureauPlacerCurseur:)]) {
+        [(AccioPaveTactile *)_doigts bureauPlacerCurseur:CGPointMake(cadre.origin.x + position.x * cadre.size.width,
+                                                                     cadre.origin.y + position.y * cadre.size.height)];
+    }
+}
+
+- (void)curseurLocal:(CGPoint)point {
+    CGRect cadre = [self cadreImage];
+    if (cadre.size.width < 1 || cadre.size.height < 1) return;
+    _curseurPosition = CGPointMake(MIN(MAX((point.x - cadre.origin.x) / cadre.size.width, 0), 1),
+                                   MIN(MAX((point.y - cadre.origin.y) / cadre.size.height, 0), 1));
+    _curseurLocalA = CACurrentMediaTime();
+    _echoPoint[_echoProchain % 32] = _curseurPosition;
+    _echoTemps[_echoProchain % 32] = _curseurLocalA;
+    _echoProchain++;
+    [self placerCalqueCurseur];
+}
+
+// Temps entre l'envoi d'une position et son retour par le PC : ce que mettait le pointeur dessiné
+// dans l'image à suivre le doigt (plus l'encodage et l'affichage de l'image).
+- (void)mesurerEcho:(CGPoint)position {
+    for (NSUInteger n = 0; n < MIN(_echoProchain, (NSUInteger)32); n++) {
+        NSUInteger i = (_echoProchain - 1 - n) % 32;
+        if (_echoTemps[i] <= _echoDernier) return;
+        if (fabs(_echoPoint[i].x - position.x) < 0.0015 && fabs(_echoPoint[i].y - position.y) < 0.0015) {
+            _echoDernier = _echoTemps[i];
+            BureauDiagStat(@"cur_echo_ms", (CACurrentMediaTime() - _echoTemps[i]) * 1000.0);
+            return;
+        }
+    }
+}
+
+- (void)placerCalqueCurseur {
+    if (!_curseur) return;
+    CGRect cadre = [self cadreImage];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _curseur.hidden = !_curseurVisible || cadre.size.width < 1 || cadre.size.height < 1;
+    _curseur.bounds = CGRectMake(0, 0, _curseurTaille.width * cadre.size.width, _curseurTaille.height * cadre.size.height);
+    _curseur.anchorPoint = _curseurChaud;
+    _curseur.position = CGPointMake(cadre.origin.x + _curseurPosition.x * cadre.size.width,
+                                    cadre.origin.y + _curseurPosition.y * cadre.size.height);
     [CATransaction commit];
 }
 
