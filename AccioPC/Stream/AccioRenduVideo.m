@@ -1,6 +1,7 @@
 #include "../Compatibility/InstallationIdentity.h"
 #import "../Stream/StreamInput.h"
 #import "AccioRenduVideo.h"
+#import <IOSurface/IOSurfaceRef.h>
 #import "AccioConnexion.h"
 #import "AccioAV1.h"
 #import "../Utility/BureauDiag.h"
@@ -40,6 +41,14 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     PunktfunkHostTiming _nativeTiming[64];
     unsigned _nativeTimingCount;
     unsigned _nativeTimingNext;
+    // Accio PC: watch over the picture on screen (main thread)
+    NSUInteger _enfilees;            // pictures handed to the decoder
+    NSUInteger _enfileesAuChangement;
+    uint32_t _surfaceVue;            // picture on screen (its IOSurface)
+    CFTimeInterval _surfaceDepuis;
+    CFTimeInterval _surfaceVerifieeA;
+    BOOL _cleAttendue;               // a full picture was asked for; its cause is noted once
+    NSString *_causeCle;             // why the last picture asked for one
 }
 
 // The renderer on screen, for the capture of a report (secousse)
@@ -273,8 +282,9 @@ static __weak AccioRenduVideo *AccioRenduActif;
             AccioCompterPertesReseau(pertes);
         }
         if (AccioSoumettreImage(self, &frame, codec, pts, [self nativeHostTime:frame.pts_ns]) == ACCIO_IMAGE_CLE_DEMANDEE) {
-            punktfunk_connection_request_keyframe(_nativeConnection);
+            [self demanderCle:_causeCle ?: @"unite"];
         }
+        _causeCle = nil;
         return YES;
     }
     return NO;
@@ -298,6 +308,55 @@ static __weak AccioRenduVideo *AccioRenduActif;
         double rafraichissement = 1 / (horloge.targetTimestamp - horloge.timestamp);
         if (rafraichissement >= _imagesParSeconde * 0.9f && [self pendingVideoFrames] == 1) break;
     }
+    [self surveillerAffichage];
+}
+
+// Accio PC: the whole picture froze while the PC's pictures kept arriving, 60 a second with none
+// lost, until a new connection (12/2026, never seen before the native engine). The display
+// layer decodes itself; when its decoder stops showing what it is given, asking for a full
+// picture is not enough. Every 0.5 s the picture on screen is read back: unchanged for 2 s
+// while 60 pictures went to the decoder, the layer (and its decoder) is made again and a full
+// picture asked for, without leaving the session. The cause goes in the diagnostic.
+- (void)surveillerAffichage {
+    if (atomic_load(&_enArrierePlan) || _couche.hidden || !_nativeConnection) {
+        _surfaceDepuis = 0;
+        return;
+    }
+    CFTimeInterval maintenant = CACurrentMediaTime();
+    if (maintenant - _surfaceVerifieeA < 0.5) return;
+    _surfaceVerifieeA = maintenant;
+    if (@available(iOS 17.4, *)) {
+        CVPixelBufferRef pixels = [_couche.sampleBufferRenderer copyDisplayedPixelBuffer];
+        IOSurfaceRef surface = pixels ? CVPixelBufferGetIOSurface(pixels) : NULL;
+        uint32_t vue = surface ? IOSurfaceGetID(surface) : 0;
+        if (pixels) CVPixelBufferRelease(pixels);
+        if (vue != _surfaceVue || !_surfaceDepuis) {
+            _surfaceVue = vue;
+            _surfaceDepuis = maintenant;
+            _enfileesAuChangement = _enfilees;
+            return;
+        }
+        NSUInteger donnees = _enfilees - _enfileesAuChangement;
+        if (maintenant - _surfaceDepuis < 2 || donnees < 60) return;
+        NSError *erreur = _couche.error;
+        BureauDiagAnomaly(@"picture_stuck", [NSString stringWithFormat:
+            @"Image figée %.1f s alors que %lu images sont parties au décodeur : couche %@ (état %ld, prête %d, reprise %d%@). Réparée sans déconnexion.",
+            maintenant - _surfaceDepuis, (unsigned long)donnees, vue ? @"sans nouvelle image" : @"vide",
+            (long)_couche.status, _couche.readyForMoreMediaData, _couche.requiresFlushToResumeDecoding,
+            erreur ? [NSString stringWithFormat:@", %@ %ld", erreur.domain, (long)erreur.code] : @""]);
+        _surfaceDepuis = 0;
+        [self nouvelleCouche];
+        [self demanderCle:@"figee"];
+    }
+}
+
+// A full picture, its cause noted once until it arrives.
+- (void)demanderCle:(NSString *)cause {
+    if (!_cleAttendue) {
+        _cleAttendue = YES;
+        BureauDiagEvent(@"key_ask", @{@"r": cause});
+    }
+    if (_nativeConnection) punktfunk_connection_request_keyframe(_nativeConnection);
 }
 
 - (CMVideoFormatDescriptionRef)descriptionParametres {
@@ -502,6 +561,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
         [self nouvelleCouche];
         if (!complete) {
             free(donnees);
+            _causeCle = bureauFlushNeeded ? @"reprise" : @"retour";
             return ACCIO_IMAGE_CLE_DEMANDEE;
         }
     }
@@ -519,6 +579,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     if (!_description) {
         // Nothing can be decoded before the next full picture.
         free(donnees);
+        _causeCle = complete ? @"parametres" : @"sans_description";
         return ACCIO_IMAGE_CLE_DEMANDEE;
     }
     if (complete) {
@@ -531,14 +592,20 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
         BureauDiagAnomaly(@"decoder_failed", [NSString stringWithFormat:@"Décodage vidéo en échec : %@", _couche.error.localizedDescription ?: @"?"]);
         [self nouvelleCouche];
         free(donnees);
+        _causeCle = @"decodeur";
         return ACCIO_IMAGE_CLE_DEMANDEE;
     }
     CMSampleBufferRef echantillon = [self echantillon:donnees longueur:(size_t)longueur
                                          presentation:image->presentationTimeUs];
-    if (!echantillon) return ACCIO_IMAGE_CLE_DEMANDEE;
+    if (!echantillon) {
+        _causeCle = @"echantillon";
+        return ACCIO_IMAGE_CLE_DEMANDEE;
+    }
     [_couche enqueueSampleBuffer:echantillon];
     CFRelease(echantillon);
+    _enfilees++;
     if (complete) {
+        _cleAttendue = NO;
         _couche.hidden = NO;
         atomic_store(&_nativeShown, YES);
         [_delegue premiereImage];
