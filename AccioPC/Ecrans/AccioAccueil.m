@@ -10014,7 +10014,10 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     } else if ([tsState isEqualToString:@"Running"] && ![ts[@"forwarding"] boolValue]) {
         BureauAddIssue(issues, @"ts_no_pc", @"e", @"Tailscale connecté, mais aucun PC joignable (PC éteint, accès partout ou Accio PC arrêté sur le PC).");
     }
-    if ([ts[@"forwarding"] boolValue] && ts[@"direct"] != nil && ![ts[@"direct"] boolValue] && [ts[@"tx"] longLongValue] > 0) {
+    // Only when the PC is reached through Tailscale: on the same Wi-Fi the relay is just the
+    // idle backup link and does not slow the session down.
+    BOOL viaTailscale = [host.activeAddress hasPrefix:@"127.0.0.1:"];
+    if (viaTailscale && [ts[@"forwarding"] boolValue] && ts[@"direct"] != nil && ![ts[@"direct"] boolValue] && [ts[@"tx"] longLongValue] > 0) {
         BureauAddIssue(issues, @"ts_relay", @"w", [NSString stringWithFormat:@"Liaison Tailscale par relais (%@), pas en direct : débit limité.", ts[@"relay"] ?: @"?"]);
     }
     if ([ts[@"error"] isKindOfClass:[NSString class]] && [ts[@"error"] length] > 0) {

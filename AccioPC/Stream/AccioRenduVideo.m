@@ -7,6 +7,7 @@
 #import "AccioVueFlux.h"
 
 #include <stdatomic.h>
+@import UIKit;
 
 // H.264 and HEVC arrive in Annex B (00 00 01 before each unit); the decoder wants each unit
 // preceded by its length on 4 bytes instead.
@@ -27,6 +28,8 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     NSData *_lumiere;                         // HDR content light level
     // Accio PC: back from the background, the picture restarts from a fresh layer
     BOOL bureauResetPending;
+    // In the background iOS pauses the decoder on purpose: no anomaly to report then
+    atomic_bool _enArrierePlan;
     PunktfunkConnection *_nativeConnection;
     uint64_t _nativePtsOrigin;
     BOOL _nativeHasPts;
@@ -105,12 +108,26 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     [_horloge addToRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauRequestVideoReset)
                                                name:AccioKeyVideoReset object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauEntreArrierePlan)
+                                               name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauRevientPremierPlan)
+                                               name:UIApplicationWillEnterForegroundNotification object:nil];
+}
+
+- (void)bureauEntreArrierePlan {
+    atomic_store(&_enArrierePlan, true);
+}
+
+- (void)bureauRevientPremierPlan {
+    atomic_store(&_enArrierePlan, false);
 }
 
 - (void)arreter {
     [_horloge invalidate];
     _horloge = nil;
     [NSNotificationCenter.defaultCenter removeObserver:self name:AccioKeyVideoReset object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationWillEnterForegroundNotification object:nil];
 }
 
 - (void)bureauApplyNativeVideoGeometry {
@@ -417,8 +434,8 @@ static const CFStringRef *const AccioChromas[] = {
     if (bureauResetPending || bureauFlushNeeded) {
         AccioTrace(AccioInfo, @"Accio PC: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
         BureauDiagEvent(@"vreset", @{@"bg": @(bureauResetPending), @"flush": @(bureauFlushNeeded), @"key": @(complete)});
-        if (bureauFlushNeeded && !bureauResetPending) {
-            BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause hors arrière-plan (couche vidéo recréée).");
+        if (bureauFlushNeeded && !bureauResetPending && !atomic_load(&_enArrierePlan)) {
+            BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause en pleine session (couche vidéo recréée).");
         }
         bureauResetPending = NO;
         [self nouvelleCouche];

@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.15.2-alpha
+
+- Diagnostic : plus de fausse alerte « relais » quand la session passe par le Wi-Fi, ni pour la pause normale de la vidéo en arrière-plan.
+
 ## 0.15.1-alpha
 
 - Retour dans l’appli : l’image du PC revient sans écran noir et ne déborde plus en bas.
