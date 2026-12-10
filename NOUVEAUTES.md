@@ -2,6 +2,13 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.16.1-alpha
+
+- Diagnostic : repère les gestes qui n’arrivent plus au PC ; plus de fausse alerte sur le nombre d’images quand le bureau bouge peu.
+- Chaque rapport donne le commit exact de l’appli.
+- Texte net : quand l’iPhone sait la décoder, l’image arrive en couleur complète (4:4:4), sans franges violettes ou vertes.
+- Le pointeur suit mieux : le PC garde sa carte graphique à pleine vitesse pendant la session.
+
 ## 0.16.0-alpha
 
 - Secouer l’iPhone ouvre « Signaler un problème » : capture de l’écran, note, puis envoi au PC.

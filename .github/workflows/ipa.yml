@@ -245,6 +245,8 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$PLIST"
           # Version de NOUVEAUTES.md (0.x.y-alpha), une par publication
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$PLIST"
+          # Commit de cette compilation, noté dans chaque rapport de diagnostic
+          /usr/libexec/PlistBuddy -c "Add :AccioCommit string ${GITHUB_SHA::7}" "$PLIST"
           zip -qry AccioPC.ipa Payload
           unzip -l AccioPC.ipa 'Payload/*.app/ComposantsTiers.txt'
           ls -l AccioPC.ipa

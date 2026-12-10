@@ -1852,9 +1852,8 @@ static id BureauSheetBlock(id block) {
     NSTimer *_bureauDiagTimer;      // live figures every 5 s while the diagnostic mode is on
     NSTimeInterval _bureauStreamStart; // uptime when this screen was created (connection timings)
     BOOL _bureauLiaisonFaible; // diagnostic : dernier état de la liaison noté (« conn »)
-    double _bureauFpsMax;      // diagnostic : plus haut rythme reçu de la session
-    int _bureauFpsTicks;
-    BOOL _bureauFpsNoted;
+    unsigned _bureauInputSent, _bureauInputFailed, _bureauTouches; // diagnostic : gestes
+    int _bureauInputTicks;
     BureauHearthView *_bureauHearth;   // hearth while connecting, nil once the picture is there
     UIView *_bureauToast;              // message on screen, replaced by the next one
     UIView *_bureauVeil;               // dark of the hearth over the picture until the first image
@@ -4364,9 +4363,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // Start of a session: what was asked, what the screen shows, and a check that the picture
 // fills the view (the black bars of builds 44-54 were a resolution mismatch)
 - (void)bureauDiagSessionStarted {
-    _bureauFpsMax = 0;
-    _bureauFpsTicks = 0;
-    _bureauFpsNoted = NO;
+    _bureauInputTicks = 0;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self bureauCheckOverlays];
     });
@@ -4398,15 +4395,23 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     if (live == nil) {
         return;
     }
-    // Fewer pictures than asked, even at the busiest moment: the PC screen or the encoder runs
-    // slower (12/2026: "même image" put the PC screen at 60 Hz for 120 i/s asked). A still
-    // desktop sends few pictures, so only the highest rate of the session counts, after 30 s.
-    int asked = self.streamConfig.imagesParSeconde;
-    _bureauFpsMax = MAX(_bureauFpsMax, [live[@"rx_fps"] doubleValue]);
-    if (!_bureauFpsNoted && ++_bureauFpsTicks >= 6 && asked > 0 && _bureauFpsMax > 10 && _bureauFpsMax < asked * 0.8) {
-        _bureauFpsNoted = YES;
-        BureauDiagAnomaly(@"fps_low", [NSString stringWithFormat:@"Image à %.0f i/s au plus au lieu de %d.", _bureauFpsMax, asked]);
+    // Gestures that do not reach the PC (12/2026: "image bloquée", the picture still came).
+    // The PC rate is judged by the PC itself: a still desktop sends few pictures.
+    unsigned sent = [live[@"in_sent"] unsignedIntValue], failed = [live[@"in_fail"] unsignedIntValue];
+    unsigned touches = [live[@"touches"] unsignedIntValue];
+    if (_bureauInputTicks > 0) {
+        if (failed > _bureauInputFailed) {
+            BureauDiagAnomaly(@"input_fail", [NSString stringWithFormat:@"Gestes refusés par la connexion : %u en 5 s (code %@).",
+                                              failed - _bureauInputFailed, live[@"in_err"]]);
+        } else if (touches > _bureauTouches + 3 && sent == _bureauInputSent) {
+            BureauDiagAnomaly(@"input_none", [NSString stringWithFormat:@"%u touchers sur l'image en 5 s, aucun geste envoyé au PC.",
+                                              touches - _bureauTouches]);
+        }
     }
+    _bureauInputTicks++;
+    _bureauInputSent = sent;
+    _bureauInputFailed = failed;
+    _bureauTouches = touches;
     for (NSString *key in @[@"fps", @"rx_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms"]) {
         if (live[key] != nil) {
             BureauDiagStat(key, [live[key] doubleValue]);

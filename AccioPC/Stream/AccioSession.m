@@ -93,6 +93,13 @@
         d[@"host_ms"] = @(round((float)stats.traitementPC / stats.mesurees) / 10);
     }
     d[@"codec"] = [_connexion nomCodec] ?: @"";
+    unsigned sent, failed, touches;
+    int lastError;
+    AccioInputCounts(&sent, &failed, &lastError, &touches);
+    d[@"in_sent"] = @(sent);
+    d[@"in_fail"] = @(failed);
+    d[@"in_err"] = @(lastError);
+    d[@"touches"] = @(touches);
     return d;
 }
 

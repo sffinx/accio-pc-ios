@@ -4,6 +4,7 @@
 // direct) ; stylet, souris, molette et clavier sont traduits ici.
 
 #import "AccioVueFlux.h"
+#import "../Stream/AccioConnexion.h"
 #import <AVFoundation/AVFoundation.h>
 @import GameController;
 #include "StreamTypes.h"
@@ -378,6 +379,7 @@ static BOOL AccioSourisGameController(void) {
 #pragma mark - Touchers
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    AccioInputTouchSeen();
     if ([self boutonsSouris:ACCIO_BOUTON_ENFONCE touches:touches evenement:event]) return;
     AccioTrace(AccioDebug, @"Doigt posé");
     [self relancerInteraction];

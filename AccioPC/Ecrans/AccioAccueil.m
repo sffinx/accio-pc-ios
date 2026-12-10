@@ -6335,6 +6335,101 @@ static int AccioConfigurationSon(int voulus) {
 
 // Formats d'image proposés au PC : le codec choisi et les plus simples que lui. HEVC aussi
 // au-delà de 4096 pixels ou pour le HDR, en 10 bits (HEVC et AV1) si l'écran affiche le HDR10.
+// Image clé HEVC 4:4:4 de 256 × 256 (VPS, SPS, PPS, IDR en Annex-B), reprise de la sonde du
+// client Apple de Punktfunk (MIT, voir NOTICES.md)
+static const uint8_t AccioImage444[] = {
+    0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x04, 0x08, 0x00, 0x00, 0x03, 0x00,
+    0x9e, 0x28, 0x00, 0x00, 0x03, 0x00, 0x00, 0x3c, 0xba, 0x02, 0x40, 0x00, 0x00, 0x00, 0x01, 0x42,
+    0x01, 0x01, 0x04, 0x08, 0x00, 0x00, 0x03, 0x00, 0x9e, 0x28, 0x00, 0x00, 0x03, 0x00, 0x00, 0x3c,
+    0x90, 0x01, 0x01, 0x00, 0x80, 0xb2, 0xdd, 0x49, 0x26, 0x57, 0x80, 0xb4, 0x04, 0x00, 0x00, 0x03,
+    0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0x78, 0x20, 0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xc1, 0x72,
+    0x86, 0x0c, 0x06, 0x24, 0x00, 0x00, 0x00, 0x01, 0x28, 0x01, 0xaf, 0x72, 0x15, 0xe8, 0x34, 0xeb,
+    0xae, 0xfb, 0xfe, 0x75, 0x57, 0xca, 0xc1, 0x71, 0x43, 0x16, 0xf5, 0xc2, 0x40, 0xbd, 0x80, 0xa6,
+    0x65, 0x35, 0x20, 0x28, 0x81, 0xa2, 0x5e, 0xc0, 0x93, 0x04, 0x10, 0x9b, 0x00, 0x34, 0xe0, 0x87,
+    0x00, 0x00, 0x03, 0x00, 0x5b, 0x40,
+};
+
+// Vrai si l'iPhone décode le HEVC 4:4:4 par le matériel : sinon le PC envoie la couleur en
+// 4:2:0 (franges violettes et vertes sur le texte). Seule preuve fiable : décoder l'image d'essai
+// dans une session qui exige le matériel et obtenir des pixels 4:4:4. Résultat gardé.
+static BOOL AccioSonde444(void) {
+    const uint8_t *parametres[3] = {NULL};
+    size_t tailles[3] = {0};
+    const uint8_t *tranche = NULL;
+    size_t tailleTranche = 0;
+    size_t n = sizeof(AccioImage444);
+    for (size_t i = 0; i + 4 < n;) {
+        if (!(AccioImage444[i] == 0 && AccioImage444[i + 1] == 0 && AccioImage444[i + 2] == 0 && AccioImage444[i + 3] == 1)) {
+            i++;
+            continue;
+        }
+        size_t debut = i + 4, fin = debut;
+        while (fin + 3 < n && !(AccioImage444[fin] == 0 && AccioImage444[fin + 1] == 0 && AccioImage444[fin + 2] == 0 && AccioImage444[fin + 3] == 1)) fin++;
+        if (fin + 3 >= n) fin = n;
+        int type = (AccioImage444[debut] >> 1) & 0x3F;
+        if (type >= 32 && type <= 34) {
+            parametres[type - 32] = AccioImage444 + debut;
+            tailles[type - 32] = fin - debut;
+        } else if (type == 19 || type == 20) {
+            tranche = AccioImage444 + debut;
+            tailleTranche = fin - debut;
+        }
+        i = fin;
+    }
+    if (!parametres[0] || !parametres[1] || !parametres[2] || !tranche) return NO;
+    CMVideoFormatDescriptionRef description = NULL;
+    if (CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, 3, parametres, tailles, 4, NULL, &description) != noErr) return NO;
+    BOOL resultat = NO;
+    size_t longueur = tailleTranche + 4;
+    uint8_t *donnees = malloc(longueur);
+    donnees[0] = (uint8_t)(tailleTranche >> 24);
+    donnees[1] = (uint8_t)(tailleTranche >> 16);
+    donnees[2] = (uint8_t)(tailleTranche >> 8);
+    donnees[3] = (uint8_t)tailleTranche;
+    memcpy(donnees + 4, tranche, tailleTranche);
+    CMBlockBufferRef bloc = NULL;
+    CMSampleBufferRef echantillon = NULL;
+    VTDecompressionSessionRef session = NULL;
+    if (CMBlockBufferCreateWithMemoryBlock(NULL, donnees, longueur, kCFAllocatorMalloc, NULL, 0, longueur, 0, &bloc) != noErr) {
+        free(donnees);
+        goto fin;
+    }
+    if (CMSampleBufferCreateReady(NULL, bloc, description, 1, 0, NULL, 1, &longueur, &echantillon) != noErr) goto fin;
+    {
+        NSDictionary *specification = @{(id)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @YES};
+        NSDictionary *sortie = @{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange)};
+        if (VTDecompressionSessionCreate(NULL, description, (__bridge CFDictionaryRef)specification,
+                                         (__bridge CFDictionaryRef)sortie, NULL, &session) != noErr) goto fin;
+        __block OSType obtenu = 0;
+        OSStatus etat = VTDecompressionSessionDecodeFrameWithOutputHandler(session, echantillon, 0, NULL,
+            ^(OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTime pts, CMTime duree) {
+                if (status == noErr && image != NULL) obtenu = CVPixelBufferGetPixelFormatType(image);
+            });
+        VTDecompressionSessionWaitForAsynchronousFrames(session);
+        resultat = etat == noErr && (obtenu == kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange ||
+                                     obtenu == kCVPixelFormatType_444YpCbCr8BiPlanarFullRange);
+    }
+fin:
+    if (session) {
+        VTDecompressionSessionInvalidate(session);
+        CFRelease(session);
+    }
+    if (echantillon) CFRelease(echantillon);
+    if (bloc) CFRelease(bloc);
+    CFRelease(description);
+    return resultat;
+}
+
+static BOOL AccioDecode444(void) {
+    static BOOL resultat;
+    static dispatch_once_t une;
+    dispatch_once(&une, ^{
+        resultat = AccioSonde444();
+        BureauDiagEvent(@"probe444", @{@"ok": @(resultat)});
+    });
+    return resultat;
+}
+
 static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur) {
     BOOL hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC);
     BOOL av1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
@@ -6350,6 +6445,8 @@ static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur) 
         if (hdr && hdr10) formats |= ACCIO_FORMAT_HEVC_10;
     }
     if ((formats & ACCIO_FORMATS_AV1) && hdr && av1 && hdr10) formats |= ACCIO_FORMAT_AV1_10;
+    // Couleur complète (texte net) quand le HEVC est proposé et que le matériel la décode
+    if ((formats & ACCIO_FORMAT_HEVC) && !(formats & ACCIO_FORMAT_HEVC_10) && AccioDecode444()) formats |= ACCIO_FORMAT_HEVC_444;
     return formats;
 }
 
@@ -10123,7 +10220,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     iso.timeZone = [NSTimeZone localTimeZone];
     report[@"t"] = [iso stringFromDate:[NSDate date]];
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
-    report[@"app"] = @{@"v": info[@"CFBundleShortVersionString"] ?: @"", @"b": info[@"CFBundleVersion"] ?: @""};
+    report[@"app"] = @{@"v": info[@"CFBundleShortVersionString"] ?: @"", @"b": info[@"CFBundleVersion"] ?: @"",
+                       @"c": info[@"AccioCommit"] ?: @""};
 
     struct utsname systemInfo;
     uname(&systemInfo);

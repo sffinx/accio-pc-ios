@@ -19,6 +19,10 @@ typedef struct {
 
 void BureauSetAudioMuted(bool muted);
 unsigned long long BureauTakeReceivedBytes(void);
+// Diagnostic, since the app opened: inputs sent to the PC, refused by the connection (last code),
+// and fingers put down on the stream view
+void AccioInputCounts(unsigned *sent, unsigned *failed, int *lastError, unsigned *touches);
+void AccioInputTouchSeen(void);
 
 // Splits one access unit into its parameter sets and picture for the renderer, and counts it.
 int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uint8_t codec,

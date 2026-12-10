@@ -47,10 +47,32 @@ static void SelectInput(PunktfunkConnection *connection) {
     [InputLock() unlock];
 }
 
+// Diagnostic: inputs handed to the connection, those it refused, and the last refusal
+static atomic_uint inputSent, inputFailed;
+static atomic_int inputLastError;
+static atomic_uint touchesSeen;
+
+void AccioInputCounts(unsigned *sent, unsigned *failed, int *lastError, unsigned *touches) {
+    *sent = atomic_load(&inputSent);
+    *failed = atomic_load(&inputFailed);
+    *lastError = atomic_load(&inputLastError);
+    *touches = atomic_load(&touchesSeen);
+}
+
+void AccioInputTouchSeen(void) {
+    atomic_fetch_add(&touchesSeen, 1);
+}
+
 static int RouteInput(int (^native)(PunktfunkConnection *)) {
     [InputLock() lock];
     int result = nativeInput ? native(nativeInput) : PUNKTFUNK_STATUS_CLOSED;
     [InputLock() unlock];
+    if (result == PUNKTFUNK_STATUS_OK) {
+        atomic_fetch_add(&inputSent, 1);
+    } else {
+        atomic_fetch_add(&inputFailed, 1);
+        atomic_store(&inputLastError, result);
+    }
     return result;
 }
 
@@ -345,6 +367,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     options.preferred_codec = (options.video_codecs & PUNKTFUNK_CODEC_AV1) ? PUNKTFUNK_CODEC_AV1 :
         ((options.video_codecs & PUNKTFUNK_CODEC_HEVC) ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_H264);
     if (formats & ACCIO_FORMATS_10_BITS) options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT | PUNKTFUNK_VIDEO_CAP_HDR;
+    if (formats & ACCIO_FORMAT_HEVC_444) options.video_caps |= PUNKTFUNK_VIDEO_CAP_444;
     if (atomic_load(&_nativeStop)) return;
     [_delegue etapeCommencee:@"connexion"];
     PunktfunkConnection *connection = AccioPunktfunkOpen(&options, &status);
@@ -376,7 +399,9 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         status = PUNKTFUNK_STATUS_BAD_PACKET;
         goto cleanup;
     }
-    if (chroma == 1) {
+    if (chroma == 3 && codec == PUNKTFUNK_CODEC_HEVC && depth == 8) {
+        format = ACCIO_FORMAT_HEVC_444;
+    } else if (chroma == 1) {
         if (codec == PUNKTFUNK_CODEC_H264 && depth == 8) format = ACCIO_FORMAT_H264;
         if (codec == PUNKTFUNK_CODEC_HEVC) format = depth == 10 ? ACCIO_FORMAT_HEVC_10 : ACCIO_FORMAT_HEVC;
         if (codec == PUNKTFUNK_CODEC_AV1) format = depth == 10 ? ACCIO_FORMAT_AV1_10 : ACCIO_FORMAT_AV1;
