@@ -49,6 +49,14 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     CFTimeInterval _surfaceVerifieeA;
     BOOL _cleAttendue;               // a full picture was asked for; its cause is noted once
     NSString *_causeCle;             // why the last picture asked for one
+    // Rhythm of the pictures actually shown (main thread)
+    uint32_t _rythmeSurface;
+    CFTimeInterval _rythmeChangement;
+    CFTimeInterval _rythmeDebut;
+    NSUInteger _rythmeEnfilees;
+    unsigned _rythmeAffichees;
+    unsigned _rythmeAccrocs;
+    double _rythmeEcartMax;
 }
 
 // The renderer on screen, for the capture of a report (secousse)
@@ -309,6 +317,56 @@ static __weak AccioRenduVideo *AccioRenduActif;
         if (rafraichissement >= _imagesParSeconde * 0.9f && [self pendingVideoFrames] == 1) break;
     }
     [self surveillerAffichage];
+    [self mesurerRythme:horloge];
+}
+
+// Accio PC: what the eye sees. Each refresh reads which picture is on screen; a new one ends a
+// gap. A gap over 1.5 refresh periods while pictures kept going to the decoder is a hitch the
+// pointer shows. Each second with moving pictures gives the pictures shown, the hitches and the
+// longest gap (disp_fps, disp_hitch, disp_gap_ms).
+- (void)mesurerRythme:(CADisplayLink *)horloge {
+    if (@available(iOS 17.4, *)) {
+        if (atomic_load(&_enArrierePlan) || _couche.hidden) {
+            _rythmeDebut = 0;
+            return;
+        }
+        CFTimeInterval maintenant = horloge.timestamp;
+        if (!_rythmeDebut) {
+            _rythmeDebut = maintenant;
+            _rythmeChangement = maintenant;
+            _rythmeEnfilees = _enfilees;
+            _rythmeAffichees = _rythmeAccrocs = 0;
+            _rythmeEcartMax = 0;
+        }
+        CVPixelBufferRef pixels = [_couche.sampleBufferRenderer copyDisplayedPixelBuffer];
+        IOSurfaceRef surface = pixels ? CVPixelBufferGetIOSurface(pixels) : NULL;
+        uint32_t vue = surface ? IOSurfaceGetID(surface) : 0;
+        if (pixels) CVPixelBufferRelease(pixels);
+        if (vue && vue != _rythmeSurface) {
+            double ecart = maintenant - _rythmeChangement;
+            double periode = horloge.targetTimestamp - horloge.timestamp;
+            if (_rythmeSurface && _enfilees != _rythmeEnfilees) {
+                _rythmeAffichees++;
+                if (ecart > periode * 1.5 && ecart < 1) {
+                    _rythmeAccrocs++;
+                    _rythmeEcartMax = MAX(_rythmeEcartMax, ecart);
+                }
+            }
+            _rythmeSurface = vue;
+            _rythmeChangement = maintenant;
+        }
+        if (maintenant - _rythmeDebut >= 1) {
+            if (_rythmeAffichees >= 10) {
+                BureauDiagStat(@"disp_fps", _rythmeAffichees / (maintenant - _rythmeDebut));
+                BureauDiagStat(@"disp_hitch", _rythmeAccrocs);
+                if (_rythmeAccrocs) BureauDiagStat(@"disp_gap_ms", _rythmeEcartMax * 1000);
+            }
+            _rythmeDebut = maintenant;
+            _rythmeEnfilees = _enfilees;
+            _rythmeAffichees = _rythmeAccrocs = 0;
+            _rythmeEcartMax = 0;
+        }
+    }
 }
 
 // Accio PC: the whole picture froze while the PC's pictures kept arriving, 60 a second with none

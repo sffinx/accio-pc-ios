@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.16.4-alpha
+
+- Diagnostic : mesure le rythme réel des images affichées et les accrocs que voit l’œil.
+
 ## 0.16.3-alpha
 
 - AV1 : quand l’iPhone (15 Pro, 16, 17 et plus récents) et la carte graphique du PC le permettent, l’image passe en AV1, un peu plus nette au même débit. Sinon HEVC, comme avant.
