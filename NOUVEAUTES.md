@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.1-alpha
+
+- Corrige le code -3 lors de la reconnexion après vérification de l’identité du PC. L’appairage est conservé.
+
 ## 0.17.0-alpha
 
 - Sécurité post-quantique : chaque connexion à vos PC résiste aux futurs ordinateurs quantiques, sans aucun réglage. Un PC non protégé est refusé, avec un message clair.
