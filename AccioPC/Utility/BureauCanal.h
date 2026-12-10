@@ -52,6 +52,42 @@ BureauCodeResult BureauManualCode(NSString *address, unsigned short port,
                                   BOOL (^deriveKey)(const uint8_t salt[16], uint8_t key[32]),
                                   NSData **content, uint32_t *remaining);
 
+// Owner key (ACCIOPROP1, docs/collage.md of the companion, « Clé de propriétaire »): one ML-DSA-87
+// key (FIPS 204) shared by the owner's phones, from its 32-byte seed (libs/acciocode,
+// accio_proprietaire_graine); the PC only knows its public key. port: the PC's channel. Blocking.
+typedef NS_ENUM(int32_t, BureauOwnerResult) {
+    BureauOwnerDone = 0,
+    BureauOwnerUnknown,     // this PC does not know this owner key
+    BureauOwnerRefused,     // the PC refused the request
+    BureauOwnerWrongPC,     // the PC's attestation does not hold: never trusted, nothing kept
+    BureauOwnerNetwork,     // unreachable, cut, too slow, or no hybrid exchange
+    BureauOwnerUnreadable,  // unexpected answer, or this app's keys unavailable
+};
+// SHA-256 of this app's device certificate (what the PCs call the device), nil if unavailable.
+NSData *BureauDeviceFingerprint(void);
+// Identifier of the owner key of this seed (SHA-256 of its public key), nil if invalid.
+NSData *BureauOwnerIdentifier(NSData *seed);
+// Paired PC (serverCert pinned): registers the owner key with its attestation of the ML-DSA-87
+// identity the PC proves on this connection and of its certificate.
+BureauOwnerResult BureauOwnerRegister(NSString *address, unsigned short port, NSData *serverCert, NSData *seed);
+// PC not paired yet: does it know this owner key? Done only once its attestation holds for this
+// connection; then *name (may be nil) and *certificate (the PC's channel certificate, to pin).
+BureauOwnerResult BureauOwnerFind(NSString *address, unsigned short port, NSData *seed,
+                                  NSString **name, NSData **certificate);
+// This app's admission by the owner key, the PC pinned by the certificate BureauOwnerFind gave.
+// The PC approves the engine request named accio_proprietaire_nom_demande(BureauDeviceFingerprint())
+// if it arrives within 8 s.
+BureauOwnerResult BureauOwnerAdmit(NSString *address, unsigned short port, NSData *serverCert, NSData *seed);
+// Devices of this owner on this paired PC: [{id (hex), nom, derniere_connexion, moi}].
+BureauOwnerResult BureauOwnerDevices(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                     NSArray<NSDictionary *> **devices);
+// Removes a device of this owner (its 32-byte identifier) from this paired PC.
+BureauOwnerResult BureauOwnerRemove(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                    NSData *device);
+// Replaces the owner key on this paired PC by the key of newSeed, signed by the current key.
+BureauOwnerResult BureauOwnerReplace(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                     NSData *newSeed);
+
 @interface BureauCanal : NSObject
 + (instancetype)shared;
 

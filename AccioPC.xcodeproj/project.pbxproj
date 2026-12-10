@@ -127,6 +127,10 @@
 			isa = PBXBuildFile;
 			fileRef = A6A317F968257F93D5BE16F6 /* AccioNavigation.m */;
 		};
+		A3132BA542CE4F3C1E3D4E2A /* AccioProprietaire.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = DDB97986D21DD009CCD5865C /* AccioProprietaire.m */;
+		};
 		A33F36C633B8603F9981F49A /* AccioIdentite.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 4490D9B7BD3445ED6E0B117F /* AccioIdentite.m */;
@@ -439,6 +443,13 @@
 			path = AccioNavigation.h;
 			sourceTree = "<group>";
 		};
+		6343D18E59812E97560206FC /* AccioProprietaire.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioProprietaire.h;
+			sourceTree = "<group>";
+		};
 		638F4487D4044FCAA47E2315 /* BureauPalette.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -745,6 +756,13 @@
 			path = AccioVoisinage.h;
 			sourceTree = "<group>";
 		};
+		DDB97986D21DD009CCD5865C /* AccioProprietaire.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioProprietaire.m;
+			sourceTree = "<group>";
+		};
 		DE2737C7E728B3E734079591 /* AccioToucherDirect.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -934,6 +952,8 @@
 				691B39C50E47317B2E678CAA /* AccioIdentite.h */,
 				4490D9B7BD3445ED6E0B117F /* AccioIdentite.m */,
 				37A403E8CA96199841FA2055 /* AccioIdentitePQ.m */,
+				6343D18E59812E97560206FC /* AccioProprietaire.h */,
+				DDB97986D21DD009CCD5865C /* AccioProprietaire.m */,
 			);
 			path = Crypto;
 			sourceTree = "<group>";
@@ -1130,6 +1150,7 @@
 				1D9B0E8FA72F42E02724052D /* AccioAppli.m in sources */,
 				A33F36C633B8603F9981F49A /* AccioIdentite.m in sources */,
 				500B148788F47E34E6E08D57 /* AccioIdentitePQ.m in sources */,
+				A3132BA542CE4F3C1E3D4E2A /* AccioProprietaire.m in sources */,
 				D586335BBCD2967249A9228F /* AccioApp.m in sources */,
 				21837213621C138C100F8EC1 /* AccioHost.m in sources */,
 				6BDB0C16B5336498E3F0B18F /* AccioProfil.m in sources */,

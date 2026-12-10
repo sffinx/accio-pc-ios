@@ -497,6 +497,209 @@ static BureauCodeResult codeScenario(int reply, NSData **content, uint32_t *rema
     CHECK(dispatch_group_wait(server, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
     return result;
 }
+// Owner key (ACCIOPROP1), the PC side as the companion does it. Seeds: the companion's vector
+// (entropy 00..0f) and another one for the replacement.
+static NSData *ownerSeed(void) { return hexData("034b341c59a8015fdcd63c54a36f09be28b8237f2c29e6e058394a563df0e0e8"); }
+static NSData *ownerOtherSeed(void) { return hexData("1111111111111111111111111111111111111111111111111111111111111111"); }
+static NSString *ownerLine(SSL *tls) {
+    NSMutableData *line = [NSMutableData data];
+    CHECK(BureauCodeLine(tls, line, 256));
+    return [[NSString alloc] initWithData:line encoding:NSASCIIStringEncoding];
+}
+static NSData *ownerRead(SSL *tls, size_t length) {
+    NSMutableData *body = [NSMutableData dataWithLength:length];
+    CHECK(BureauSSLReadAll(tls, body.mutableBytes, length));
+    return body;
+}
+static NSData *ownerPublic(NSData *seed) {
+    EVP_PKEY *key = BureauOwnerKey(seed); CHECK(key);
+    NSData *publicKey = BureauOwnerPublic(key); CHECK(publicKey);
+    EVP_PKEY_free(key);
+    return publicKey;
+}
+static NSData *ownerSign(NSData *seed, uint8_t act, const uint8_t a[32], const uint8_t b[32]) {
+    EVP_PKEY *key = BureauOwnerKey(seed); CHECK(key);
+    NSData *signature = BureauOwnerSign(key, act, a, b); CHECK(signature);
+    EVP_PKEY_free(key);
+    return signature;
+}
+// A PC on a loopback port: hybrid TLS 1.3, the app's certificate required, its proof (ACCIOPQ1)
+// checked and answered with the PC's ML-DSA-87 proof, then serve(tls, exporter of the owner key).
+static unsigned short ownerServer(dispatch_group_t group, BOOL named, void (^serve)(SSL *tls, const uint8_t *exporter)) {
+    int listener = socket(AF_INET, SOCK_STREAM, 0); CHECK(listener >= 0);
+    struct sockaddr_in address = {.sin_family=AF_INET, .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
+    CHECK(bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0);
+    CHECK(listen(listener, 1) == 0);
+    socklen_t length = sizeof(address);
+    CHECK(getsockname(listener, (struct sockaddr *)&address, &length) == 0);
+    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        int fd = accept(listener, NULL, NULL); CHECK(fd >= 0); close(listener);
+        int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+        struct timeval timeout = {3, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        SSL_CTX *ctx = SSL_CTX_new(TLS_server_method()); CHECK(ctx);
+        CHECK(SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION));
+        CHECK(SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768"));
+        CHECK(SSL_CTX_use_certificate_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.pem"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_use_PrivateKey_file(ctx, [[fixture stringByAppendingPathComponent:@"pc.key"] fileSystemRepresentation], SSL_FILETYPE_PEM));
+        CHECK(SSL_CTX_load_verify_locations(ctx, [[fixture stringByAppendingPathComponent:@"client.pem"] fileSystemRepresentation], NULL));
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+        SSL *tls = SSL_new(ctx); CHECK(tls); CHECK(SSL_set_fd(tls, fd));
+        CHECK(SSL_accept(tls) == 1);
+        // A PC already known is named by its identity; a PC still to find is not
+        const char *sni = SSL_get_servername(tls, TLSEXT_NAMETYPE_host_name);
+        CHECK(named ? (sni && strncmp(sni, "accio.", 6) == 0) : sni == NULL);
+        pqServe(tls, 0, 2);
+        uint8_t exporter[32];
+        CHECK(SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauOwnerLabel, strlen(BureauOwnerLabel),
+                                         NULL, 0, 0) == 1);
+        serve(tls, exporter);
+        SSL_free(tls); SSL_CTX_free(ctx); close(fd);
+    });
+    return ntohs(address.sin_port);
+}
+static void ownerWait(dispatch_group_t group) {
+    CHECK(dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+}
+// reply 0: the owner's attestation of this PC; 1: unknown key; 2: an attestation of another
+// ML-DSA-87 identity; 3: the fingerprint of another PC.
+static BureauOwnerResult ownerFindScenario(int reply, NSString **name, NSData **certificate) {
+    @synchronized (diagnostics) { [diagnostics removeAllObjects]; }
+    dispatch_group_t group = dispatch_group_create();
+    NSData *seed = ownerSeed();
+    unsigned short port = ownerServer(group, NO, ^(SSL *tls, const uint8_t *exporter) {
+        (void)exporter;
+        NSString *owner = hexString(BureauCertificateHash(ownerPublic(seed)).bytes, 32);
+        CHECK([ownerLine(tls) isEqual:[@"ACCIOPROP1 attestation " stringByAppendingString:owner]]);
+        if (reply == 1) {
+            CHECK(BureauCanalWrite(tls, [@"ACCIOPROP1 inconnu\n" dataUsingEncoding:NSASCIIStringEncoding]));
+            return;
+        }
+        NSData *pq = BureauCertificateHash(der(reply == 2 ? @"pcpq2" : @"pcpq"));
+        NSData *engine = BureauCertificateHash(der(@"pc"));
+        NSData *attestation = ownerSign(seed, 'P', pq.bytes, engine.bytes);
+        NSString *fingerprint = reply == 3 ? hexString(BureauCertificateHash(der(@"client")).bytes, 32) : hexString(engine.bytes, 32);
+        NSMutableData *answer = [[[NSString stringWithFormat:@"ACCIOPROP1 attestation %lu\n", (unsigned long)attestation.length]
+            dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
+        [answer appendData:attestation];
+        [answer appendData:[[NSString stringWithFormat:@"{\"nom\":\"Bureau\",\"empreinte\":\"%@\"}\n", fingerprint.uppercaseString]
+            dataUsingEncoding:NSASCIIStringEncoding]];
+        CHECK(BureauCanalWrite(tls, answer));
+    });
+    BureauOwnerResult result = BureauOwnerFind(@"127.0.0.1", port, seed, name, certificate);
+    ownerWait(group);
+    return result;
+}
+static void ownerTests(void) {
+    NSData *pc = der(@"pc"), *pcPQ = BureauCertificateHash(der(@"pcpq"));
+    NSData *seed = ownerSeed(), *other = ownerOtherSeed();
+    NSData *device = BureauCertificateHash(der(@"client"));
+    // The companion's vectors (aws-lc), also OpenSSL 3.5.9: key from the seed, identifier
+    NSData *publicKey = ownerPublic(seed);
+    CHECK([hexString(publicKey.bytes, 8) isEqual:@"26ba60368bd3f7d5"]);
+    CHECK([hexString(BureauOwnerIdentifier(seed).bytes, 32) isEqual:@"d62a44d16d20d652fc1187aea3ef928f6ce4a0fd8d7e3a353447911cf5160a74"]);
+    CHECK(BureauOwnerIdentifier([NSData data]) == nil);
+    CHECK([BureauDeviceFingerprint() isEqual:device]);
+    // Signatures bound to their act and to their values
+    uint8_t a[32], b[32];
+    memset(a, 0x11, sizeof(a)); memset(b, 0x22, sizeof(b));
+    NSData *signature = ownerSign(seed, 'A', a, b);
+    CHECK(BureauOwnerVerify(publicKey, 'A', a, b, signature));
+    CHECK(!BureauOwnerVerify(publicKey, 'X', a, b, signature));
+    CHECK(!BureauOwnerVerify(publicKey, 'A', b, a, signature));
+    CHECK(!BureauOwnerVerify(ownerPublic(other), 'A', a, b, signature));
+    // Finding a PC: nothing kept from a PC that does not know the key or whose attestation does
+    // not hold, not even its ML-DSA-87 key seen in the preamble
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+    NSString *name = nil;
+    NSData *certificate = nil;
+    CHECK(ownerFindScenario(1, &name, &certificate) == BureauOwnerUnknown && !name && !certificate);
+    CHECK(BureauHostPQPin(pc) == nil);
+    CHECK(ownerFindScenario(2, &name, &certificate) == BureauOwnerWrongPC && !certificate);
+    CHECK(diagnosed(@"proprietaire_attestation_fausse") && BureauHostPQPin(pc) == nil);
+    CHECK(ownerFindScenario(3, &name, &certificate) == BureauOwnerWrongPC && !certificate);
+    CHECK(BureauHostPQPin(pc) == nil);
+    CHECK(ownerFindScenario(0, &name, &certificate) == BureauOwnerDone);
+    CHECK([name isEqual:@"Bureau"] && [certificate isEqual:pc] && [BureauHostPQPin(pc) isEqual:pcPQ]);
+    // Admission: the owner signs this connection and this app's certificate
+    for (int reply = 0; reply < 2; reply++) {
+        dispatch_group_t group = dispatch_group_create();
+        unsigned short port = ownerServer(group, YES, ^(SSL *tls, const uint8_t *exporter) {
+            NSString *expected = [NSString stringWithFormat:@"ACCIOPROP1 admettre %@ 4627",
+                                  hexString(BureauOwnerIdentifier(seed).bytes, 32)];
+            CHECK([ownerLine(tls) isEqual:expected]);
+            NSData *received = ownerRead(tls, 4627);
+            CHECK(BureauOwnerVerify(publicKey, 'A', exporter, device.bytes, received));
+            uint8_t elsewhere[32] = {0};
+            CHECK(!BureauOwnerVerify(publicKey, 'A', elsewhere, device.bytes, received));
+            CHECK(BureauCanalWrite(tls, [(reply == 0 ? @"ACCIOPROP1 ok\n" : @"ACCIOPROP1 refus\n") dataUsingEncoding:NSASCIIStringEncoding]));
+        });
+        BureauOwnerResult result = BureauOwnerAdmit(@"127.0.0.1", port, pc, seed);
+        ownerWait(group);
+        CHECK(result == (reply == 0 ? BureauOwnerDone : BureauOwnerRefused));
+    }
+    // Registration: the attestation of the identity the PC proved, and of its certificate
+    dispatch_group_t group = dispatch_group_create();
+    unsigned short port = ownerServer(group, YES, ^(SSL *tls, const uint8_t *exporter) {
+        (void)exporter;
+        CHECK([ownerLine(tls) isEqual:@"ACCIOPROP1 enregistrer 7219"]);
+        NSData *body = ownerRead(tls, 7219);
+        CHECK([[body subdataWithRange:NSMakeRange(0, 2592)] isEqual:publicKey]);
+        CHECK(BureauOwnerVerify(publicKey, 'P', pcPQ.bytes, BureauCertificateHash(pc).bytes,
+                                [body subdataWithRange:NSMakeRange(2592, 4627)]));
+        CHECK(BureauCanalWrite(tls, [@"ACCIOPROP1 ok\n" dataUsingEncoding:NSASCIIStringEncoding]));
+    });
+    CHECK(BureauOwnerRegister(@"127.0.0.1", port, pc, seed) == BureauOwnerDone);
+    ownerWait(group);
+    // Devices of the owner on this PC
+    group = dispatch_group_create();
+    port = ownerServer(group, YES, ^(SSL *tls, const uint8_t *exporter) {
+        (void)exporter;
+        CHECK([ownerLine(tls) isEqual:[@"ACCIOPROP1 appareils " stringByAppendingString:hexString(BureauOwnerIdentifier(seed).bytes, 32)]]);
+        NSString *list = [NSString stringWithFormat:@"[{\"id\":\"%@\",\"nom\":\"iPhone\",\"derniere_connexion\":1,\"moi\":true},"
+                          "{\"id\":\"court\"}]", hexString(device.bytes, 32)];
+        NSMutableData *answer = [[[NSString stringWithFormat:@"ACCIOPROP1 appareils %lu\n", (unsigned long)list.length]
+            dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
+        [answer appendData:[list dataUsingEncoding:NSASCIIStringEncoding]];
+        CHECK(BureauCanalWrite(tls, answer));
+    });
+    NSArray<NSDictionary *> *devices = nil;
+    CHECK(BureauOwnerDevices(@"127.0.0.1", port, pc, seed, &devices) == BureauOwnerDone);
+    ownerWait(group);
+    CHECK(devices.count == 1 && [devices[0][@"nom"] isEqual:@"iPhone"] && [devices[0][@"moi"] isEqual:@YES]);
+    // Removal of a lost device, bound to this connection
+    group = dispatch_group_create();
+    NSData *lost = hexData("abababababababababababababababababababababababababababababababab");
+    port = ownerServer(group, YES, ^(SSL *tls, const uint8_t *exporter) {
+        NSString *expected = [NSString stringWithFormat:@"ACCIOPROP1 retirer %@ %@ 4627",
+                              hexString(BureauOwnerIdentifier(seed).bytes, 32), hexString(lost.bytes, 32)];
+        CHECK([ownerLine(tls) isEqual:expected]);
+        CHECK(BureauOwnerVerify(publicKey, 'X', exporter, lost.bytes, ownerRead(tls, 4627)));
+        CHECK(BureauCanalWrite(tls, [@"ACCIOPROP1 ok\n" dataUsingEncoding:NSASCIIStringEncoding]));
+    });
+    CHECK(BureauOwnerRemove(@"127.0.0.1", port, pc, seed, lost) == BureauOwnerDone);
+    ownerWait(group);
+    // Replacement: the new key attests this PC, the current key signs the new identifier
+    group = dispatch_group_create();
+    NSData *otherPublic = ownerPublic(other);
+    port = ownerServer(group, YES, ^(SSL *tls, const uint8_t *exporter) {
+        NSString *expected = [NSString stringWithFormat:@"ACCIOPROP1 remplacer %@ 11846",
+                              hexString(BureauOwnerIdentifier(seed).bytes, 32)];
+        CHECK([ownerLine(tls) isEqual:expected]);
+        NSData *body = ownerRead(tls, 11846);
+        CHECK([[body subdataWithRange:NSMakeRange(0, 2592)] isEqual:otherPublic]);
+        CHECK(BureauOwnerVerify(otherPublic, 'P', pcPQ.bytes, BureauCertificateHash(pc).bytes,
+                                [body subdataWithRange:NSMakeRange(2592, 4627)]));
+        CHECK(BureauOwnerVerify(publicKey, 'R', exporter, BureauCertificateHash(otherPublic).bytes,
+                                [body subdataWithRange:NSMakeRange(2592 + 4627, 4627)]));
+        CHECK(BureauCanalWrite(tls, [@"ACCIOPROP1 refus\n" dataUsingEncoding:NSASCIIStringEncoding]));
+    });
+    CHECK(BureauOwnerReplace(@"127.0.0.1", port, pc, seed, other) == BureauOwnerRefused);
+    ownerWait(group);
+    CHECK(BureauOwnerReplace(@"127.0.0.1", 1, pc, seed, seed) == BureauOwnerUnreadable);
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+}
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc == 2); fixture = [NSString stringWithUTF8String:argv[1]];
@@ -591,6 +794,8 @@ int main(int argc, const char **argv) {
         CHECK([content isEqual:[@"{\"secret\":\"S\"}" dataUsingEncoding:NSASCIIStringEncoding]]);
         CHECK([BureauHostPQPin(pc) isEqual:pcPQ]);
         [NSUserDefaults.standardUserDefaults removeObjectForKey:BureauPQKey(pc)];
+        ownerTests();
+        puts("Clé de propriétaire : vecteurs du compagnon, PC retrouvé seulement par son attestation (rien gardé sinon), admission, enregistrement, appareils, retrait et remplacement signés pour la connexion.");
         puts("Code manuel : vecteurs du compagnon, aucun code, code faux, PC sans preuve (rien gardé), contenu reçu après la preuve du PC.");
         puts("Association v3 : vecteurs du compagnon, preuve liée à la connexion, PC gardé seulement après sa propre preuve.");
         puts("Preuve hybride ML-DSA-87 : liée à la connexion dans les deux sens, clé du PC retenue puis exigée (autre clé, absence et signature fausse refusées).");

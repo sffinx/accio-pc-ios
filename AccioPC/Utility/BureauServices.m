@@ -866,6 +866,359 @@ BureauCodeResult BureauManualCode(NSString *address, unsigned short port,
     return result;
 }
 
+// Owner key (companion docs/collage.md, « Clé de propriétaire (ACCIOPROP1) »). Signatures are pure
+// ML-DSA-87 without FIPS 204 context over "Accio PC proprietaire v1\0" ‖ act ‖ a ‖ b (32 bytes
+// each). One request per hybrid TLS connection, after the ACCIOPQ1 proof of both ends; acts other
+// than the attestation are bound to the connection by its TLS exporter.
+#include <openssl/core_names.h>
+#include <openssl/params.h>
+
+static const char BureauOwnerLabel[] = "EXPORTER-Accio-proprietaire-v1";
+static const char BureauOwnerContext[] = "Accio PC proprietaire v1"; // signed with its final NUL
+enum { BureauOwnerPublicSize = 2592 };
+
+// ML-DSA-87 key of a 32-byte seed (FIPS 204 KeyGen_internal), as aws-lc does on the PC.
+static EVP_PKEY *BureauOwnerKey(NSData *seed) {
+    if (seed.length != 32) return NULL;
+    uint8_t bytes[32];
+    memcpy(bytes, seed.bytes, sizeof(bytes));
+    OSSL_PARAM params[2] = {
+        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_DSA_SEED, bytes, sizeof(bytes)),
+        OSSL_PARAM_construct_end(),
+    };
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-DSA-87", NULL);
+    EVP_PKEY *key = NULL;
+    if (!ctx || EVP_PKEY_keygen_init(ctx) != 1 || EVP_PKEY_CTX_set_params(ctx, params) != 1 ||
+        EVP_PKEY_generate(ctx, &key) != 1) {
+        EVP_PKEY_free(key);
+        key = NULL;
+    }
+    EVP_PKEY_CTX_free(ctx);
+    OPENSSL_cleanse(bytes, sizeof(bytes));
+    return key;
+}
+
+static NSData *BureauOwnerPublic(EVP_PKEY *key) {
+    NSMutableData *raw = [NSMutableData dataWithLength:BureauOwnerPublicSize];
+    size_t length = raw.length;
+    if (!key || EVP_PKEY_get_raw_public_key(key, raw.mutableBytes, &length) != 1 || length != BureauOwnerPublicSize) return nil;
+    return raw;
+}
+
+static NSData *BureauOwnerMessage(uint8_t act, const uint8_t a[32], const uint8_t b[32]) {
+    NSMutableData *message = [NSMutableData dataWithBytes:BureauOwnerContext length:sizeof(BureauOwnerContext)];
+    [message appendBytes:&act length:1];
+    [message appendBytes:a length:32];
+    [message appendBytes:b length:32];
+    return message;
+}
+
+static NSData *BureauOwnerSign(EVP_PKEY *key, uint8_t act, const uint8_t a[32], const uint8_t b[32]) {
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    NSMutableData *signature = [NSMutableData dataWithLength:BureauPQSignature];
+    size_t length = signature.length;
+    NSData *message = BureauOwnerMessage(act, a, b);
+    BOOL signed_ = key && ctx && EVP_DigestSignInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1 &&
+        EVP_DigestSign(ctx, signature.mutableBytes, &length, message.bytes, message.length) == 1 &&
+        length == BureauPQSignature;
+    EVP_MD_CTX_free(ctx);
+    return signed_ ? signature : nil;
+}
+
+static BOOL BureauOwnerVerify(NSData *publicKey, uint8_t act, const uint8_t a[32], const uint8_t b[32], NSData *signature) {
+    EVP_PKEY *key = publicKey.length == BureauOwnerPublicSize ?
+        EVP_PKEY_new_raw_public_key_ex(NULL, "ML-DSA-87", NULL, publicKey.bytes, publicKey.length) : NULL;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    NSData *message = BureauOwnerMessage(act, a, b);
+    BOOL valid = key && ctx && signature.length == BureauPQSignature &&
+        EVP_DigestVerifyInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1 &&
+        EVP_DigestVerify(ctx, signature.bytes, signature.length, message.bytes, message.length) == 1;
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return valid;
+}
+
+static NSString *BureauOwnerHex(NSData *data) {
+    NSMutableString *text = [NSMutableString stringWithCapacity:data.length * 2];
+    for (NSUInteger i = 0; i < data.length; i++) [text appendFormat:@"%02x", ((const uint8_t *)data.bytes)[i]];
+    return text;
+}
+
+static NSData *BureauDeviceHash(X509 *client) {
+    unsigned char *der = NULL;
+    int length = client ? i2d_X509(client, &der) : 0;
+    NSData *hash = length > 0 ? BureauCertificateHash([NSData dataWithBytes:der length:(NSUInteger)length]) : nil;
+    OPENSSL_free(der);
+    return hash;
+}
+
+NSData *BureauDeviceFingerprint(void) {
+    NSData *cert = [AccioIdentite certificat];
+    BIO *bio = cert.length ? BIO_new_mem_buf(cert.bytes, (int)cert.length) : NULL;
+    X509 *client = bio ? PEM_read_bio_X509(bio, NULL, NULL, NULL) : NULL;
+    NSData *hash = BureauDeviceHash(client);
+    X509_free(client);
+    BIO_free(bio);
+    return hash;
+}
+
+NSData *BureauOwnerIdentifier(NSData *seed) {
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *publicKey = BureauOwnerPublic(key);
+    EVP_PKEY_free(key);
+    return BureauCertificateHash(publicKey);
+}
+
+// What a request does once connected: the PC's channel certificate, the owner exporter of this
+// connection and this app's device fingerprint.
+typedef BureauOwnerResult (^BureauOwnerExchange)(SSL *tls, NSData *serverCert, const uint8_t exporter[32], NSData *device);
+
+// One owner request: hybrid TLS with this app's device certificate, the PC pinned by serverCert
+// or, when nil (a PC not paired yet), taken as it comes (its handshake signature still checked)
+// and trusted only through the owner's attestation; then the hybrid proof of both ends. The PC's
+// ML-DSA-87 key seen first here is forgotten unless the request succeeds.
+static BureauOwnerResult BureauOwnerRequest(NSString *address, unsigned short port, NSData *serverCert,
+                                            double timeoutSeconds, BureauOwnerExchange exchange) {
+    NSData *cert = [AccioIdentite certificat], *keyData = [AccioIdentite cle];
+    if (!cert.length || !keyData.length) return BureauOwnerUnreadable;
+    int fd = BureauConnect(address, port, timeoutSeconds);
+    if (fd < 0) return BureauOwnerNetwork;
+    BIO *certBio = BIO_new_mem_buf(cert.bytes, (int)cert.length);
+    BIO *keyBio = BIO_new_mem_buf(keyData.bytes, (int)keyData.length);
+    X509 *client = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *clientKey = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    NSData *device = BureauDeviceHash(client);
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *tls = NULL;
+    BureauOwnerResult result = BureauOwnerNetwork;
+    __attribute__((objc_precise_lifetime)) NSData *pin = serverCert;
+    if (ctx && client && clientKey && device && BureauTLSHybrid(ctx) &&
+        SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, clientKey) && SSL_CTX_check_private_key(ctx)) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        if (pin) SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
+        else SSL_CTX_set_cert_verify_callback(ctx, BureauCodeAnyPC, NULL);
+        tls = SSL_new(ctx);
+    }
+    if (tls && (!pin || BureauSelectIdentity(tls, BureauCertificateHash(pin))) && SSL_set_fd(tls, fd) &&
+        BureauTLSConnect(tls)) {
+        X509 *peer = SSL_get1_peer_certificate(tls);
+        unsigned char *der = NULL;
+        int length = peer ? i2d_X509(peer, &der) : 0;
+        NSData *actual = length > 0 ? [NSData dataWithBytes:der length:(NSUInteger)length] : nil;
+        OPENSSL_free(der); X509_free(peer);
+        BOOL known = actual && BureauHostPQPin(actual) != nil;
+        uint8_t exporter[32];
+        if (actual && (!pin || [actual isEqual:pin]) && BureauPQExchange(tls, actual) &&
+            SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauOwnerLabel, strlen(BureauOwnerLabel),
+                                       NULL, 0, 0) == 1) {
+            result = exchange(tls, actual, exporter, device);
+        }
+        if (result != BureauOwnerDone && !pin && actual && !known) BureauHostPQForget(actual);
+    }
+    SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(clientKey);
+    BIO_free(certBio); BIO_free(keyBio); close(fd);
+    return result;
+}
+
+static BOOL BureauOwnerSend(SSL *tls, NSString *line, NSArray<NSData *> *parts) {
+    NSMutableData *out = [[line dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
+    for (NSData *part in parts) [out appendData:part];
+    return out.length && out.length <= INT_MAX && SSL_write(tls, out.bytes, (int)out.length) == (int)out.length;
+}
+
+// "ACCIOPROP1 <answer>": the answer, nil when cut or anything else.
+static NSString *BureauOwnerAnswer(SSL *tls) {
+    NSMutableData *line = [NSMutableData data];
+    if (!BureauCodeLine(tls, line, 96)) return nil;
+    NSString *text = [[NSString alloc] initWithData:line encoding:NSASCIIStringEncoding];
+    return [text hasPrefix:@"ACCIOPROP1 "] ? [text substringFromIndex:11] : nil;
+}
+
+static BureauOwnerResult BureauOwnerStatus(NSString *answer) {
+    if ([answer isEqual:@"ok"]) return BureauOwnerDone;
+    if ([answer isEqual:@"refus"]) return BureauOwnerRefused;
+    if ([answer isEqual:@"inconnu"]) return BureauOwnerUnknown;
+    return answer ? BureauOwnerUnreadable : BureauOwnerNetwork;
+}
+
+// The PC's identity as the owner attests it: SHA-256 of the ML-DSA-87 certificate it proved on this
+// connection, SHA-256 of its channel certificate (the engine's).
+static BOOL BureauOwnerAttested(NSData *serverCert, NSData **pq, NSData **engine) {
+    *pq = BureauHostPQPin(serverCert);
+    *engine = BureauCertificateHash(serverCert);
+    return *pq && *engine;
+}
+
+BureauOwnerResult BureauOwnerRegister(NSString *address, unsigned short port, NSData *serverCert, NSData *seed) {
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *publicKey = BureauOwnerPublic(key);
+    BureauOwnerResult result = BureauOwnerUnreadable;
+    if (serverCert.length && publicKey) {
+        result = BureauOwnerRequest(address, port, serverCert, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+            (void)exporter; (void)device;
+            NSData *pq = nil, *engine = nil;
+            if (!BureauOwnerAttested(pc, &pq, &engine)) return BureauOwnerUnreadable;
+            NSData *attestation = BureauOwnerSign(key, 'P', pq.bytes, engine.bytes);
+            if (!attestation) return BureauOwnerUnreadable;
+            NSString *line = [NSString stringWithFormat:@"ACCIOPROP1 enregistrer %u\n", (unsigned)(publicKey.length + attestation.length)];
+            if (!BureauOwnerSend(tls, line, @[publicKey, attestation])) return BureauOwnerNetwork;
+            return BureauOwnerStatus(BureauOwnerAnswer(tls));
+        });
+    }
+    EVP_PKEY_free(key);
+    if (result == BureauOwnerDone) BureauDiagEvent(@"proprietaire_enregistre", nil);
+    return result;
+}
+
+BureauOwnerResult BureauOwnerFind(NSString *address, unsigned short port, NSData *seed,
+                                  NSString **name, NSData **certificate) {
+    if (name) *name = nil;
+    if (certificate) *certificate = nil;
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *publicKey = BureauOwnerPublic(key);
+    EVP_PKEY_free(key);
+    NSData *owner = BureauCertificateHash(publicKey);
+    if (!owner) return BureauOwnerUnreadable;
+    __block NSString *foundName = nil;
+    __block NSData *found = nil;
+    BureauOwnerResult result = BureauOwnerRequest(address, port, nil, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+        (void)exporter; (void)device;
+        if (!BureauOwnerSend(tls, [NSString stringWithFormat:@"ACCIOPROP1 attestation %@\n", BureauOwnerHex(owner)], @[])) {
+            return BureauOwnerNetwork;
+        }
+        NSString *answer = BureauOwnerAnswer(tls);
+        if (![answer isEqual:[NSString stringWithFormat:@"attestation %d", BureauPQSignature]]) return BureauOwnerStatus(answer);
+        NSMutableData *attestation = [NSMutableData dataWithLength:BureauPQSignature];
+        NSMutableData *line = [NSMutableData data];
+        if (!BureauSSLReadAll(tls, attestation.mutableBytes, attestation.length) || !BureauCodeLine(tls, line, 4096)) {
+            return BureauOwnerNetwork;
+        }
+        NSDictionary *about = [NSJSONSerialization JSONObjectWithData:line options:0 error:nil];
+        NSString *pcName = [about isKindOfClass:NSDictionary.class] ? about[@"nom"] : nil;
+        NSString *fingerprint = [about isKindOfClass:NSDictionary.class] ? about[@"empreinte"] : nil;
+        NSData *pq = nil, *engine = nil;
+        if (![fingerprint isKindOfClass:NSString.class]) return BureauOwnerUnreadable;
+        // Never a PC the owner did not attest, or the attestation of another PC
+        if (!BureauOwnerAttested(pc, &pq, &engine) || ![fingerprint.lowercaseString isEqual:BureauOwnerHex(engine)] ||
+            !BureauOwnerVerify(publicKey, 'P', pq.bytes, engine.bytes, attestation)) {
+            BureauDiagEvent(@"proprietaire_attestation_fausse", nil);
+            return BureauOwnerWrongPC;
+        }
+        foundName = [pcName isKindOfClass:NSString.class] && pcName.length ? pcName : nil;
+        found = pc;
+        return BureauOwnerDone;
+    });
+    if (result == BureauOwnerDone) {
+        if (name) *name = foundName;
+        if (certificate) *certificate = found;
+    }
+    return result;
+}
+
+BureauOwnerResult BureauOwnerAdmit(NSString *address, unsigned short port, NSData *serverCert, NSData *seed) {
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *owner = BureauCertificateHash(BureauOwnerPublic(key));
+    BureauOwnerResult result = BureauOwnerUnreadable;
+    // The PC waits up to 8 s for the engine request before it answers
+    if (serverCert.length && owner) {
+        result = BureauOwnerRequest(address, port, serverCert, 15, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+            (void)pc;
+            NSData *signature = BureauOwnerSign(key, 'A', exporter, device.bytes);
+            if (!signature) return BureauOwnerUnreadable;
+            NSString *line = [NSString stringWithFormat:@"ACCIOPROP1 admettre %@ %u\n", BureauOwnerHex(owner), (unsigned)signature.length];
+            if (!BureauOwnerSend(tls, line, @[signature])) return BureauOwnerNetwork;
+            return BureauOwnerStatus(BureauOwnerAnswer(tls));
+        });
+    }
+    EVP_PKEY_free(key);
+    BureauDiagEvent(@"proprietaire_admission", @{@"r": @(result)});
+    return result;
+}
+
+BureauOwnerResult BureauOwnerDevices(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                     NSArray<NSDictionary *> **devices) {
+    if (devices) *devices = nil;
+    NSData *owner = BureauOwnerIdentifier(seed);
+    if (!serverCert.length || !owner) return BureauOwnerUnreadable;
+    __block NSArray *list = nil;
+    BureauOwnerResult result = BureauOwnerRequest(address, port, serverCert, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+        (void)pc; (void)exporter; (void)device;
+        if (!BureauOwnerSend(tls, [NSString stringWithFormat:@"ACCIOPROP1 appareils %@\n", BureauOwnerHex(owner)], @[])) {
+            return BureauOwnerNetwork;
+        }
+        NSString *answer = BureauOwnerAnswer(tls);
+        if (![answer hasPrefix:@"appareils "]) return BureauOwnerStatus(answer);
+        NSString *size = [answer substringFromIndex:10];
+        if (!size.length || size.length > 6 ||
+            [size rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) {
+            return BureauOwnerUnreadable;
+        }
+        if (size.integerValue > 64 * 1024) return BureauOwnerUnreadable;
+        NSMutableData *body = [NSMutableData dataWithLength:(NSUInteger)size.integerValue];
+        if (!BureauSSLReadAll(tls, body.mutableBytes, body.length)) return BureauOwnerNetwork;
+        NSArray *parsed = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil];
+        if (![parsed isKindOfClass:NSArray.class]) return BureauOwnerUnreadable;
+        NSMutableArray *kept = [NSMutableArray array];
+        for (NSDictionary *entry in parsed) {
+            if (![entry isKindOfClass:NSDictionary.class] || ![entry[@"id"] isKindOfClass:NSString.class] ||
+                [entry[@"id"] length] != 64) continue;
+            [kept addObject:entry];
+        }
+        list = kept;
+        return BureauOwnerDone;
+    });
+    if (result == BureauOwnerDone && devices) *devices = list;
+    return result;
+}
+
+BureauOwnerResult BureauOwnerRemove(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                    NSData *device) {
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *owner = BureauCertificateHash(BureauOwnerPublic(key));
+    BureauOwnerResult result = BureauOwnerUnreadable;
+    if (serverCert.length && owner && device.length == 32) {
+        result = BureauOwnerRequest(address, port, serverCert, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *mine) {
+            (void)pc; (void)mine;
+            NSData *signature = BureauOwnerSign(key, 'X', exporter, device.bytes);
+            if (!signature) return BureauOwnerUnreadable;
+            NSString *line = [NSString stringWithFormat:@"ACCIOPROP1 retirer %@ %@ %u\n", BureauOwnerHex(owner),
+                              BureauOwnerHex(device), (unsigned)signature.length];
+            if (!BureauOwnerSend(tls, line, @[signature])) return BureauOwnerNetwork;
+            return BureauOwnerStatus(BureauOwnerAnswer(tls));
+        });
+    }
+    EVP_PKEY_free(key);
+    BureauDiagEvent(@"proprietaire_retrait", @{@"r": @(result)});
+    return result;
+}
+
+BureauOwnerResult BureauOwnerReplace(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                     NSData *newSeed) {
+    EVP_PKEY *key = BureauOwnerKey(seed), *newKey = BureauOwnerKey(newSeed);
+    NSData *owner = BureauCertificateHash(BureauOwnerPublic(key));
+    NSData *newPublic = BureauOwnerPublic(newKey);
+    NSData *newOwner = BureauCertificateHash(newPublic);
+    BureauOwnerResult result = BureauOwnerUnreadable;
+    if (serverCert.length && owner && newOwner && ![owner isEqual:newOwner]) {
+        result = BureauOwnerRequest(address, port, serverCert, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+            (void)device;
+            NSData *pq = nil, *engine = nil;
+            if (!BureauOwnerAttested(pc, &pq, &engine)) return BureauOwnerUnreadable;
+            NSData *attestation = BureauOwnerSign(newKey, 'P', pq.bytes, engine.bytes);
+            NSData *signature = BureauOwnerSign(key, 'R', exporter, newOwner.bytes);
+            if (!attestation || !signature) return BureauOwnerUnreadable;
+            NSString *line = [NSString stringWithFormat:@"ACCIOPROP1 remplacer %@ %u\n", BureauOwnerHex(owner),
+                              (unsigned)(newPublic.length + attestation.length + signature.length)];
+            if (!BureauOwnerSend(tls, line, @[newPublic, attestation, signature])) return BureauOwnerNetwork;
+            return BureauOwnerStatus(BureauOwnerAnswer(tls));
+        });
+    }
+    EVP_PKEY_free(key);
+    EVP_PKEY_free(newKey);
+    BureauDiagEvent(@"proprietaire_remplacement", @{@"r": @(result)});
+    return result;
+}
+
 NSData *BureauNativePin(NSDictionary *transport) {
     if (![transport isKindOfClass:NSDictionary.class]) return nil;
     NSString *hex = transport[@"empreinte"];
