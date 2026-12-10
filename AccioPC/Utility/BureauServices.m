@@ -1042,6 +1042,7 @@ static BureauOwnerResult BureauOwnerStatus(NSString *answer) {
     if ([answer isEqual:@"ok"]) return BureauOwnerDone;
     if ([answer isEqual:@"refus"]) return BureauOwnerRefused;
     if ([answer isEqual:@"inconnu"]) return BureauOwnerUnknown;
+    if ([answer isEqual:@"retire"]) return BureauOwnerRemoved;
     return answer ? BureauOwnerUnreadable : BureauOwnerNetwork;
 }
 

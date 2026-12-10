@@ -62,6 +62,7 @@ typedef NS_ENUM(int32_t, BureauOwnerResult) {
     BureauOwnerWrongPC,     // the PC's attestation does not hold: never trusted, nothing kept
     BureauOwnerNetwork,     // unreachable, cut, too slow, or no hybrid exchange
     BureauOwnerUnreadable,  // unexpected answer, or this app's keys unavailable
+    BureauOwnerRemoved,     // this phone was removed from this PC: only an association from the PC brings it back
 };
 // SHA-256 of a certificate (DER), nil if empty.
 NSData *BureauFingerprint(NSData *certificate);

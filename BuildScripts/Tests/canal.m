@@ -623,7 +623,8 @@ static void ownerTests(void) {
     CHECK(ownerFindScenario(0, &name, &certificate) == BureauOwnerDone);
     CHECK([name isEqual:@"Bureau"] && [certificate isEqual:pc] && [BureauHostPQPin(pc) isEqual:pcPQ]);
     // Admission: the owner signs this connection and this app's certificate
-    for (int reply = 0; reply < 2; reply++) {
+    // reply 0: admitted; 1: refused; 2: this phone was removed from that PC
+    for (int reply = 0; reply < 3; reply++) {
         dispatch_group_t group = dispatch_group_create();
         unsigned short port = ownerServer(group, YES, ^(SSL *tls, const uint8_t *exporter) {
             NSString *expected = [NSString stringWithFormat:@"ACCIOPROP1 admettre %@ 4627",
@@ -633,11 +634,13 @@ static void ownerTests(void) {
             CHECK(BureauOwnerVerify(publicKey, 'A', exporter, device.bytes, received));
             uint8_t elsewhere[32] = {0};
             CHECK(!BureauOwnerVerify(publicKey, 'A', elsewhere, device.bytes, received));
-            CHECK(BureauCanalWrite(tls, [(reply == 0 ? @"ACCIOPROP1 ok\n" : @"ACCIOPROP1 refus\n") dataUsingEncoding:NSASCIIStringEncoding]));
+            NSArray<NSString *> *answers = @[@"ACCIOPROP1 ok\n", @"ACCIOPROP1 refus\n", @"ACCIOPROP1 retire\n"];
+            CHECK(BureauCanalWrite(tls, [answers[reply] dataUsingEncoding:NSASCIIStringEncoding]));
         });
         BureauOwnerResult result = BureauOwnerAdmit(@"127.0.0.1", port, pc, seed);
         ownerWait(group);
-        CHECK(result == (reply == 0 ? BureauOwnerDone : BureauOwnerRefused));
+        BureauOwnerResult expected[] = {BureauOwnerDone, BureauOwnerRefused, BureauOwnerRemoved};
+        CHECK(result == expected[reply]);
     }
     // Registration: the attestation of the identity the PC proved, and of its certificate
     dispatch_group_t group = dispatch_group_create();
@@ -668,18 +671,23 @@ static void ownerTests(void) {
     CHECK(BureauOwnerDevices(@"127.0.0.1", port, pc, seed, &devices) == BureauOwnerDone);
     ownerWait(group);
     CHECK(devices.count == 1 && [devices[0][@"nom"] isEqual:@"iPhone"] && [devices[0][@"moi"] isEqual:@YES]);
-    // Removal of a lost device, bound to this connection
-    group = dispatch_group_create();
+    // Removal of a lost device, bound to this connection. reply 0: removed; 1: unknown to this
+    // PC (noted there as removed all the same)
     NSData *lost = hexData("abababababababababababababababababababababababababababababababab");
-    port = ownerServer(group, YES, ^(SSL *tls, const uint8_t *exporter) {
-        NSString *expected = [NSString stringWithFormat:@"ACCIOPROP1 retirer %@ %@ 4627",
-                              hexString(BureauOwnerIdentifier(seed).bytes, 32), hexString(lost.bytes, 32)];
-        CHECK([ownerLine(tls) isEqual:expected]);
-        CHECK(BureauOwnerVerify(publicKey, 'X', exporter, lost.bytes, ownerRead(tls, 4627)));
-        CHECK(BureauCanalWrite(tls, [@"ACCIOPROP1 ok\n" dataUsingEncoding:NSASCIIStringEncoding]));
-    });
-    CHECK(BureauOwnerRemove(@"127.0.0.1", port, pc, seed, lost) == BureauOwnerDone);
-    ownerWait(group);
+    for (int reply = 0; reply < 2; reply++) {
+        group = dispatch_group_create();
+        port = ownerServer(group, YES, ^(SSL *tls, const uint8_t *exporter) {
+            NSString *expected = [NSString stringWithFormat:@"ACCIOPROP1 retirer %@ %@ 4627",
+                                  hexString(BureauOwnerIdentifier(seed).bytes, 32), hexString(lost.bytes, 32)];
+            CHECK([ownerLine(tls) isEqual:expected]);
+            CHECK(BureauOwnerVerify(publicKey, 'X', exporter, lost.bytes, ownerRead(tls, 4627)));
+            NSString *answer = reply == 0 ? @"ACCIOPROP1 ok\n" : @"ACCIOPROP1 inconnu\n";
+            CHECK(BureauCanalWrite(tls, [answer dataUsingEncoding:NSASCIIStringEncoding]));
+        });
+        BureauOwnerResult result = BureauOwnerRemove(@"127.0.0.1", port, pc, seed, lost);
+        ownerWait(group);
+        CHECK(result == (reply == 0 ? BureauOwnerDone : BureauOwnerUnknown));
+    }
     // Replacement: the new key attests this PC, the current key signs the new identifier
     group = dispatch_group_create();
     NSData *otherPublic = ownerPublic(other);

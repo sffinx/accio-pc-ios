@@ -6302,6 +6302,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
             }
             AccioHost *host = [self bureauKeepNativeHost:approvedPin certificate:certificate name:association.name
                                             addressPort:association.addressPort select:YES];
+            [self bureauOwnerForgetHost:host];
             [self bureauFinishNativeAssociation:host generation:generation attempts:24];
         });
     });
@@ -6422,10 +6423,17 @@ static void BureauOwnerPendingDone(NSString *device, NSString *key) {
         }
         for (NSString *device in BureauOwnerPendingFor(key)) {
             BureauOwnerResult result = BureauOwnerRemove(ip, base - 3, certificate, seed, BureauOwnerBytes(device));
-            // Refused: this PC does not know that device (never there, or removed by its owner)
-            if (result == BureauOwnerDone || result == BureauOwnerRefused) BureauOwnerPendingDone(device, key);
+            // Unknown: this PC never had that device (noted there as removed all the same).
+            // Refused: this PC will not take it from this key (removed there by another phone)
+            if (result == BureauOwnerDone || result == BureauOwnerUnknown || result == BureauOwnerRefused) BureauOwnerPendingDone(device, key);
         }
     });
+}
+
+// Paired again from the PC (QR code or manual code): the PC may have forgotten this phone, so the
+// owner key is registered there again at its next answer
+- (void)bureauOwnerForgetHost:(AccioHost *)host {
+    if (host.uuid.length) [NSUserDefaults.standardUserDefaults removeObjectForKey:[BureauOwnerHostKey stringByAppendingString:host.uuid]];
 }
 
 // Paired PCs with an address to reach them: @[host, ip, base port]
@@ -6529,6 +6537,7 @@ static void BureauOwnerPendingDone(NSString *device, NSString *key) {
                 }
             });
             BOOL admitted = known;
+            BOOL removed = NO;
             if (!known && certPem.length && keyPem.length && requestName.length) {
                 NSMutableData *approved = [NSMutableData dataWithLength:32];
                 __block PunktfunkStatus knock = PUNKTFUNK_STATUS_TIMEOUT;
@@ -6540,6 +6549,7 @@ static void BureauOwnerPendingDone(NSString *device, NSString *key) {
                 BureauOwnerResult result = BureauOwnerAdmit(ip, base - 3, certificate, seed);
                 dispatch_group_wait(request, dispatch_time(DISPATCH_TIME_NOW, (int64_t)17 * NSEC_PER_SEC));
                 admitted = result == BureauOwnerDone && knock == PUNKTFUNK_STATUS_OK && [approved isEqual:pin];
+                if (result == BureauOwnerRemoved) removed = YES;
                 BureauDiagEvent(@"proprietaire_admis", @{@"r": @(result), @"demande": @((int)knock)});
                 if (admitted) {
                     NSString *addressPort = [NSString stringWithFormat:@"%@:%u", ip, base];
@@ -6551,7 +6561,8 @@ static void BureauOwnerPendingDone(NSString *device, NSString *key) {
                 }
             }
             if (!admitted) {
-                [rows addObject:@[pcName, @"Refusé : réessayez", @"bad"]];
+                // Removed from that PC: only an association from the PC brings this phone back
+                [rows addObject:@[pcName, removed ? @"Retiré : scannez le code de ce PC" : @"Refusé : réessayez", @"bad"]];
                 continue;
             }
             [rows addObject:@[pcName, known ? @"Déjà sur ce téléphone" : @"Accès ouvert à ce téléphone", @"ok"]];
@@ -6732,10 +6743,14 @@ static NSString *BureauOwnerSeen(NSDictionary *device) {
             AccioHost *host = pc[0];
             unsigned short port = (unsigned short)([pc[2] unsignedShortValue] - 3);
             BureauOwnerResult result = BureauOwnerRemove(pc[1], port, host.serverCert, seed, target);
-            // Refused: this PC did not know that device
-            if (result == BureauOwnerDone || result == BureauOwnerRefused) {
+            // Unknown: this PC never had that device, and now refuses it all the same.
+            // Refused: this PC will not take the removal from this key
+            if (result == BureauOwnerDone || result == BureauOwnerUnknown) {
                 [reached addObject:pc];
-                [rows addObject:@[BureauDisplayName(host), result == BureauOwnerDone ? @"Retiré" : @"Ne le connaissait pas", @"ok"]];
+                [rows addObject:@[BureauDisplayName(host), result == BureauOwnerDone ? @"Retiré" : @"Ne le connaissait pas, accès bloqué", @"ok"]];
+            } else if (result == BureauOwnerRefused) {
+                [reached addObject:pc];
+                [rows addObject:@[BureauDisplayName(host), @"Refusé : retirez-le depuis ce PC", @"bad"]];
             } else {
                 [later addObject:host.uuid];
                 [rows addObject:@[BureauDisplayName(host), @"Injoignable : retiré à sa prochaine réponse", @"bad"]];
