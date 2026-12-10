@@ -1,3 +1,23 @@
+diff --git a/crates/client/punktfunk-ffi/src/connection/connect.rs b/crates/client/punktfunk-ffi/src/connection/connect.rs
+index 1c3b313a3..a8265997d 100644
+--- a/crates/client/punktfunk-ffi/src/connection/connect.rs
++++ b/crates/client/punktfunk-ffi/src/connection/connect.rs
+@@ -1516,6 +1516,15 @@ unsafe fn connect_params(
+     })
+ }
+ 
++/// The ceiling, kbps, under which the Automatic rate (`bitrate_kbps = 0`) of every session
++/// connected after this call climbs. `0` clears it; `PUNKTFUNK_ABR_MAX_MBPS` then applies. An
++/// explicit rate ignores it.
++#[cfg(feature = "quic")]
++#[unsafe(no_mangle)]
++pub extern "C" fn punktfunk_set_bitrate_ceiling_kbps(kbps: u32) {
++    punktfunk_core::abr::feed::set_embedder_ceiling_kbps(kbps);
++}
++
+ /// The rate, kbps, a PyroWave quality of `bpp_x100` hundredths of a bit per pixel needs at a
+ /// mode: what the quality row shows. `0` prices the client default
+ /// (`punktfunk_core::pyrowave::BPP_DEFAULT`). Pass the mode a connect would ask for and the
 diff --git a/crates/client/punktfunk-ffi/src/connection/control.rs b/crates/client/punktfunk-ffi/src/connection/control.rs
 index 99ec7f503..93018e5e5 100644
 --- a/crates/client/punktfunk-ffi/src/connection/control.rs
@@ -106,6 +126,58 @@ index e7edecca7..e73ca36eb 100644
      }
  
      /// The C cap and the wire's are one number.
+diff --git a/crates/core/punktfunk-core/src/abr/feed.rs b/crates/core/punktfunk-core/src/abr/feed.rs
+index 76af67ed7..827faed29 100644
+--- a/crates/core/punktfunk-core/src/abr/feed.rs
++++ b/crates/core/punktfunk-core/src/abr/feed.rs
+@@ -114,8 +114,8 @@ impl Feed {
+                 } else {
+                     0
+                 },
+-                ceiling_cap_kbps: env_u32("PUNKTFUNK_ABR_MAX_MBPS")
+-                    .map(|m| m.saturating_mul(1_000)),
++                ceiling_cap_kbps: embedder_ceiling_kbps()
++                    .or_else(|| env_u32("PUNKTFUNK_ABR_MAX_MBPS").map(|m| m.saturating_mul(1_000))),
+                 stream_cap_kbps: facts.stream_cap_kbps,
+                 refresh_hz: facts.refresh_hz,
+                 codec: facts.codec,
+@@ -217,6 +217,19 @@ impl Feed {
+     }
+ }
+ 
++/// The embedder's ceiling on Automatic, kbps; `0` leaves `PUNKTFUNK_ABR_MAX_MBPS`. Read by each
++/// [`Feed::new`], so it binds the sessions opened after it is set.
++static EMBEDDER_CEILING_KBPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++
++/// Sets the ceiling every later session's Automatic rate stays under, kbps. `0` clears it.
++pub fn set_embedder_ceiling_kbps(kbps: u32) {
++    EMBEDDER_CEILING_KBPS.store(kbps, std::sync::atomic::Ordering::Relaxed);
++}
++
++fn embedder_ceiling_kbps() -> Option<u32> {
++    Some(EMBEDDER_CEILING_KBPS.load(std::sync::atomic::Ordering::Relaxed)).filter(|&k| k > 0)
++}
++
+ /// A positive `u32` from the environment. Unset, zero or garbage is `None`.
+ fn env_u32(key: &str) -> Option<u32> {
+     std::env::var(key)
+@@ -228,6 +241,16 @@ fn env_u32(key: &str) -> Option<u32> {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    /// The embedder's ceiling stands until cleared, and a cleared one leaves the environment's.
++    /// The value is far above any test's rate, so a feed built meanwhile is not bound by it.
++    #[test]
++    fn the_embedder_ceiling_is_set_then_cleared() {
++        set_embedder_ceiling_kbps(u32::MAX - 1);
++        assert_eq!(embedder_ceiling_kbps(), Some(u32::MAX - 1));
++        set_embedder_ceiling_kbps(0);
++        assert_eq!(embedder_ceiling_kbps(), None);
++    }
+     use crate::quic::{CODEC_HEVC, CODEC_PYROWAVE};
+ 
+     /// Dead frames speak for the link only on an explicit H.26x rate: Automatic has its
 diff --git a/crates/core/punktfunk-core/src/client/mod.rs b/crates/core/punktfunk-core/src/client/mod.rs
 index 8d978f8fd..8e705cc6f 100644
 --- a/crates/core/punktfunk-core/src/client/mod.rs
@@ -2351,7 +2423,7 @@ index 6ec78ecfb..31a926a75 100644
  pub(crate) mod entry;
  // The IDD-push manager's session touch points; every other OS gets the no-op twin in `main.rs`.
 diff --git a/include/punktfunk_core.h b/include/punktfunk_core.h
-index 28f3777a3..32f3ba181 100644
+index 28f3777a3..39aea2807 100644
 --- a/include/punktfunk_core.h
 +++ b/include/punktfunk_core.h
 @@ -492,7 +492,7 @@
@@ -2372,7 +2444,21 @@ index 28f3777a3..32f3ba181 100644
  } PunktfunkAudioPcm;
  #endif
  
-@@ -4154,6 +4156,33 @@ PunktfunkStatus punktfunk_connection_next_clipboard(PunktfunkConnection *c,
+@@ -2982,6 +2984,13 @@ PunktfunkConnection *punktfunk_connect_opts(const PunktfunkConnectOpts *opts,
+                                             int32_t *status_out);
+ #endif
+ 
++#if defined(PUNKTFUNK_FEATURE_QUIC)
++// The ceiling, kbps, under which the Automatic rate (`bitrate_kbps = 0`) of every session
++// connected after this call climbs. `0` clears it; `PUNKTFUNK_ABR_MAX_MBPS` then applies. An
++// explicit rate ignores it.
++void punktfunk_set_bitrate_ceiling_kbps(uint32_t kbps);
++#endif
++
+ #if defined(PUNKTFUNK_FEATURE_QUIC)
+ // The rate, kbps, a PyroWave quality of `bpp_x100` hundredths of a bit per pixel needs at a
+ // mode: what the quality row shows. `0` prices the client default
+@@ -4154,6 +4163,33 @@ PunktfunkStatus punktfunk_connection_next_clipboard(PunktfunkConnection *c,
                                                      uint32_t timeout_ms);
  #endif
  
