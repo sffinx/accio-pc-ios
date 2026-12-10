@@ -13,9 +13,7 @@
 #include <unistd.h>
 #include <errno.h>
 
-static NSString *const BUREAU_DIAG_KEY = AccioKeyDiagnostic;
 static const NSUInteger BUREAU_DIAG_MAX_EVENTS = 600;
-static BOOL bureauDiagOn;
 static NSTimeInterval bureauDiagStart;
 static NSMutableArray *bureauDiagEvents;
 static NSMutableDictionary *bureauDiagAnomalies;
@@ -65,8 +63,8 @@ static long long BureauDiagNow(void) {
     return (long long)(([NSProcessInfo processInfo].systemUptime - bureauDiagStart) * 1000);
 }
 
-BOOL BureauDiagEnabled(void) {
-    return bureauDiagOn;
+BOOL BureauDiagKeyboardShown(void) {
+    return bureauDiagKeyboardShown;
 }
 
 double BureauDiagUptime(void) {
@@ -81,17 +79,7 @@ void BureauDiagReset(void) {
     });
 }
 
-void BureauDiagSetEnabled(BOOL enabled) {
-    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:BUREAU_DIAG_KEY];
-    BureauDiagReset();
-    bureauDiagOn = enabled;
-    BureauDiagEvent(@"diag", @{@"on": @(enabled)});
-}
-
 void BureauDiagEvent(NSString *code, NSDictionary *data) {
-    if (!bureauDiagOn) {
-        return;
-    }
     long long t = BureauDiagNow();
     dispatch_async(BureauDiagQueue(), ^{
         [bureauDiagEvents addObject:(data.count > 0 ? @[@(t), code, data] : @[@(t), code])];
@@ -102,9 +90,6 @@ void BureauDiagEvent(NSString *code, NSDictionary *data) {
 }
 
 void BureauDiagAnomaly(NSString *code, NSString *detail) {
-    if (!bureauDiagOn) {
-        return;
-    }
     long long t = BureauDiagNow();
     BureauDiagEvent(@"!", @{@"c": code});
     dispatch_async(BureauDiagQueue(), ^{
@@ -117,7 +102,7 @@ void BureauDiagAnomaly(NSString *code, NSString *detail) {
 }
 
 void BureauDiagStat(NSString *code, double value) {
-    if (!bureauDiagOn || isnan(value)) {
+    if (isnan(value)) {
         return;
     }
     dispatch_async(BureauDiagQueue(), ^{
@@ -131,9 +116,6 @@ void BureauDiagStat(NSString *code, double value) {
 }
 
 void BureauDiagPersist(void) {
-    if (!bureauDiagOn) {
-        return;
-    }
     NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
     iso.formatOptions |= NSISO8601DateFormatWithFractionalSeconds;
     NSMutableDictionary *snap = [BureauDiagSnapshot() mutableCopy];
@@ -155,7 +137,8 @@ void BureauDiagInstall(void) {
     bureauDiagStart = [NSProcessInfo processInfo].systemUptime;
     bureauDiagLaunchDate = [NSDate date];
     BureauDiagQueue();
-    bureauDiagOn = [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_DIAG_KEY];
+    // Before 0.16.0 the journal was a switch (off by default): it now always runs, bounded
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:AccioKeyDiagnostic];
     // Previous run: its journal, and whether it ended abruptly while in front
     NSString *dir = BureauDiagDir();
     BOOL crashed = [[NSFileManager defaultManager] fileExistsAtPath:[dir stringByAppendingPathComponent:@"en-cours"]];
@@ -229,9 +212,6 @@ void BureauDiagInstall(void) {
     dispatch_source_set_timer(watch, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC / 2, NSEC_PER_SEC / 20);
     static int ticks = 0;
     dispatch_source_set_event_handler(watch, ^{
-        if (!bureauDiagOn) {
-            return;
-        }
         if (++ticks % 60 == 0) {
             BureauDiagPersist();
         }

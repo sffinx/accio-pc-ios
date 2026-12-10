@@ -33,6 +33,8 @@ typedef NS_ENUM(NSInteger, BureauMessageActionStyle) {
 @property (nonatomic, copy) NSArray<NSArray<NSString *> *> *rows;
 @property (nonatomic, copy) NSArray<NSString *> *rowsHeader;
 @property (nonatomic, copy) NSString *note;               // small line at the end
+@property (nonatomic, strong) UIView *accessory;          // a view of its own under the title (report: capture and note)
+@property (nonatomic) BOOL hideIcon;                      // no hearth nor symbol: the title leads
 @property (nonatomic) BOOL alwaysDark;                    // over the session (dark whatever the phone)
 @property (nonatomic) BOOL modal;                         // no swipe down (closed by the app)
 - (void)addButton:(NSString *)title style:(BureauMessageActionStyle)style handler:(void (^)(void))handler;

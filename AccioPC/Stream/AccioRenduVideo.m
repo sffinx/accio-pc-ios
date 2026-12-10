@@ -8,6 +8,7 @@
 
 #include <stdatomic.h>
 @import UIKit;
+@import CoreImage;
 
 // H.264 and HEVC arrive in Annex B (00 00 01 before each unit); the decoder wants each unit
 // preceded by its length on 4 bytes instead.
@@ -39,6 +40,28 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     PunktfunkHostTiming _nativeTiming[64];
     unsigned _nativeTimingCount;
     unsigned _nativeTimingNext;
+}
+
+// The renderer on screen, for the capture of a report (secousse)
+static __weak AccioRenduVideo *AccioRenduActif;
+
++ (UIImage *)imageAffichee {
+    AccioRenduVideo *rendu = AccioRenduActif;
+    if (rendu == nil) return nil;
+    AVSampleBufferDisplayLayer *couche = rendu->_couche;
+    if (couche == nil || couche.hidden) return nil;
+    CVPixelBufferRef pixels = NULL;
+    if (@available(iOS 17.4, *)) {
+        pixels = [couche.sampleBufferRenderer copyDisplayedPixelBuffer];
+    }
+    if (pixels == NULL) return nil;
+    CIImage *image = [CIImage imageWithCVPixelBuffer:pixels];
+    CVPixelBufferRelease(pixels);
+    CGImageRef cg = [[CIContext contextWithOptions:nil] createCGImage:image fromRect:image.extent];
+    if (cg == NULL) return nil;
+    UIImage *resultat = [UIImage imageWithCGImage:cg];
+    CGImageRelease(cg);
+    return resultat;
 }
 
 - (instancetype)initAvecVue:(AccioVueFlux *)vue delegue:(id<AccioSessionDelegue>)delegue
@@ -96,12 +119,28 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     }
 }
 
+// A full picture under 0.2 bit per pixel shows blurred until the next ones refine it (12/2026:
+// 52 Ko for 2442 × 1230, the encoder kept it to the size of one ordinary picture)
+- (void)bureauVerifierImageComplete:(int)octets {
+    if (!_description) return;
+    CMVideoDimensions d = CMVideoFormatDescriptionGetDimensions(_description);
+    double pixels = (double)d.width * d.height;
+    if (pixels < 1) return;
+    double bpp = octets * 8.0 / pixels;
+    BureauDiagStat(@"key_kb", octets / 1024.0);
+    if (bpp < 0.2) {
+        BureauDiagAnomaly(@"key_soft", [NSString stringWithFormat:@"Image complète très compressée : %d Ko pour %d × %d, elle arrive floue.",
+                                        octets / 1024, d.width, d.height]);
+    }
+}
+
 - (void)preparerFormat:(int)format imagesParSeconde:(int)imagesParSeconde {
     _format = format;
     _imagesParSeconde = imagesParSeconde;
 }
 
 - (void)demarrer {
+    AccioRenduActif = self;
     float rythme = _imagesParSeconde;
     _horloge = [CADisplayLink displayLinkWithTarget:self selector:@selector(afficher:)];
     _horloge.preferredFrameRateRange = CAFrameRateRangeMake(rythme, rythme, rythme);
@@ -459,6 +498,9 @@ static const CFStringRef *const AccioChromas[] = {
         // Nothing can be decoded before the next full picture.
         free(donnees);
         return ACCIO_IMAGE_CLE_DEMANDEE;
+    }
+    if (complete) {
+        [self bureauVerifierImageComplete:longueur];
     }
     if (complete) [self bureauApplyNativeVideoGeometry];
     if (_couche.status == AVQueuedSampleBufferRenderingStatusFailed) {

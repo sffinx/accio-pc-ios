@@ -1852,6 +1852,9 @@ static id BureauSheetBlock(id block) {
     NSTimer *_bureauDiagTimer;      // live figures every 5 s while the diagnostic mode is on
     NSTimeInterval _bureauStreamStart; // uptime when this screen was created (connection timings)
     BOOL _bureauLiaisonFaible; // diagnostic : dernier état de la liaison noté (« conn »)
+    double _bureauFpsMax;      // diagnostic : plus haut rythme reçu de la session
+    int _bureauFpsTicks;
+    BOOL _bureauFpsNoted;
     BureauHearthView *_bureauHearth;   // hearth while connecting, nil once the picture is there
     UIView *_bureauToast;              // message on screen, replaced by the next one
     UIView *_bureauVeil;               // dark of the hearth over the picture until the first image
@@ -2288,6 +2291,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
             typeof(self) strongSelf = weakSelf;
             if (strongSelf != nil && strongSelf->_bureauBlurUntilPicture) {
                 strongSelf->_bureauBlurUntilPicture = NO;
+                BureauDiagAnomaly(@"back_none", @"Retour dans l'appli : aucune image du PC après 2 s.");
                 [strongSelf bureauHidePrivacyBlur];
             }
         });
@@ -2622,6 +2626,11 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 - (void)premiereImage {
     if (_bureauBlurUntilPicture) {
         _bureauBlurUntilPicture = NO;
+        double back = _bureauForegroundAt != nil ? -[_bureauForegroundAt timeIntervalSinceNow] * 1000 : 0;
+        BureauDiagStat(@"back_ms", back);
+        if (back > 1000) {
+            BureauDiagAnomaly(@"back_slow", [NSString stringWithFormat:@"Retour dans l'appli : image après %.1f s.", back / 1000]);
+        }
         [self bureauHidePrivacyBlur];
     }
     // The flame of the hearth opens onto the PC
@@ -2638,7 +2647,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         long long ms = [self bureauSinceStart];
         BureauDiagEvent(@"first_frame", @{@"ms": @(ms)});
         BureauDiagStat(@"first_frame_ms", ms);
-        if (ms > 8000) {
+        if (ms > 3000) {
             BureauDiagAnomaly(@"slow_start", [NSString stringWithFormat:@"Première image après %.1f s.", ms / 1000.0]);
         }
     }
@@ -3762,13 +3771,11 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
                 })},
           ]},
     ]];
-    if (BureauDiagEnabled()) {
-        [sections addObject:@{@"h": @"Dépannage",
-                              @"r": @[
-                                  @{@"t": @"Envoyer un diagnostic", @"k": @"action", @"close": @YES,
-                                    @"run": BureauSheetBlock(^{ [weakSelf bureauSendDiagnostic]; })},
-                              ]}];
-    }
+    [sections addObject:@{@"h": @"Dépannage",
+                          @"r": @[
+                              @{@"t": @"Envoyer un diagnostic", @"k": @"action", @"close": @YES,
+                                @"run": BureauSheetBlock(^{ [weakSelf bureauSendDiagnostic]; })},
+                          ]}];
     return sections;
 }
 
@@ -4357,9 +4364,9 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // Start of a session: what was asked, what the screen shows, and a check that the picture
 // fills the view (the black bars of builds 44-54 were a resolution mismatch)
 - (void)bureauDiagSessionStarted {
-    if (!BureauDiagEnabled()) {
-        return;
-    }
+    _bureauFpsMax = 0;
+    _bureauFpsTicks = 0;
+    _bureauFpsNoted = NO;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self bureauCheckOverlays];
     });
@@ -4387,12 +4394,18 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 
 // Every 5 s: frame rate, losses, latency, with automatic thresholds
 - (void)bureauDiagTick {
-    if (!BureauDiagEnabled()) {
-        return;
-    }
     NSDictionary *live = [_streamMan bureauDiagStats];
     if (live == nil) {
         return;
+    }
+    // Fewer pictures than asked, even at the busiest moment: the PC screen or the encoder runs
+    // slower (12/2026: "même image" put the PC screen at 60 Hz for 120 i/s asked). A still
+    // desktop sends few pictures, so only the highest rate of the session counts, after 30 s.
+    int asked = self.streamConfig.imagesParSeconde;
+    _bureauFpsMax = MAX(_bureauFpsMax, [live[@"rx_fps"] doubleValue]);
+    if (!_bureauFpsNoted && ++_bureauFpsTicks >= 6 && asked > 0 && _bureauFpsMax > 10 && _bureauFpsMax < asked * 0.8) {
+        _bureauFpsNoted = YES;
+        BureauDiagAnomaly(@"fps_low", [NSString stringWithFormat:@"Image à %.0f i/s au plus au lieu de %d.", _bureauFpsMax, asked]);
     }
     for (NSString *key in @[@"fps", @"rx_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms"]) {
         if (live[key] != nil) {
@@ -4446,7 +4459,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 // Automatic check: the menu button stays inside the safe area (never under the Dynamic Island,
 // the corners or the home bar)
 - (void)bureauCheckOverlays {
-    if (!BureauDiagEnabled() || _bureauFab == nil || _bureauFab.superview == nil) {
+    if (_bureauFab == nil || _bureauFab.superview == nil) {
         return;
     }
     CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);

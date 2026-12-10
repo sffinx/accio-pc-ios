@@ -2,27 +2,30 @@
 //  BureauDiag.h
 //  Accio PC
 //
-//  Diagnostic journal, off by default (long press on a PC > "Mode diagnostic"). When on, the
-//  app records compact events, statistics and detected anomalies in memory (no typed text, no
-//  clipboard content). A report (long press > "Diagnostic complet", or the session menu) adds
-//  active tests and automatic checks, is sent to the PC (clipboard helper, MBDIAG1) and can be
-//  shared. Implementation in Utils.m.
+//  Diagnostic journal, always on: the app records compact events, statistics and detected
+//  anomalies in memory, bounded (600 events; no typed text, no clipboard content). A report
+//  (shaking the iPhone, long press > "Diagnostic complet", or the session menu) adds active
+//  tests and automatic checks, is sent to the PC (clipboard helper, MBDIAG1) and can be shared.
+//  Implementation in BureauServices.m.
 //
 
 #import <Foundation/Foundation.h>
 
+// Réglage « Secouer pour signaler » (activé par défaut : la clé dit qu'il est coupé)
+#define BureauDiagShakeOffKey @"AccioSecousseCoupee"
+
 // Called once at launch: lifecycle, memory, heat and main-thread freeze watchers
 void BureauDiagInstall(void);
-BOOL BureauDiagEnabled(void);
+// The keyboard is on screen (shaking then stays iOS's "shake to undo")
+BOOL BureauDiagKeyboardShown(void);
 // Seconds since the app started
 double BureauDiagUptime(void);
-void BureauDiagSetEnabled(BOOL enabled);
 
-// Event: short code + small data (numbers and short strings). Ignored when off.
+// Event: short code + small data (numbers and short strings)
 void BureauDiagEvent(NSString *code, NSDictionary *data);
-// Something wrong, counted per code; detail in French, readable by anyone. Ignored when off.
+// Something wrong, counted per code; detail in French, readable by anyone
 void BureauDiagAnomaly(NSString *code, NSString *detail);
-// Numeric sample (count, min, max, average, last). Ignored when off.
+// Numeric sample (count, min, max, average, last)
 void BureauDiagStat(NSString *code, double value);
 
 // { "ev": [[ms, code, data?]...], "an": {code: {n, d, t}}, "st": {code: [n, min, max, avg, last]} }

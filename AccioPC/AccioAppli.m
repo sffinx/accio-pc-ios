@@ -8,6 +8,47 @@
 #import "Stream/TailscaleBridge.h"
 #import "Utility/BureauDiag.h"
 #import "Utility/BureauPalette.h"
+#import "Stream/AccioRenduVideo.h"
+
+// La fenêtre de l'appli reçoit la secousse : capture de ce qui est à l'écran (l'image du PC en
+// session), puis la carte « Signaler un problème ». Clavier ouvert : la secousse reste
+// « annuler la frappe » d'iOS.
+@interface AccioFenetre : UIWindow
+@end
+
+@implementation AccioFenetre
+
+- (void)motionEnded:(UIEventSubtype)motion withEvent:(UIEvent *)event {
+    if (motion != UIEventSubtypeMotionShake || BureauDiagKeyboardShown() ||
+        [[NSUserDefaults standardUserDefaults] boolForKey:BureauDiagShakeOffKey]) {
+        [super motionEnded:motion withEvent:event];
+        return;
+    }
+    [AccioAccueil bureauReportFromShake:[self bureauCapture]];
+}
+
+// JPEG of 1600 px at most on the long side: readable, a few hundred kilobytes
+- (NSData *)bureauCapture {
+    UIImage *image = [AccioRenduVideo imageAffichee];
+    if (image == nil) {
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:self.bounds];
+        image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [self drawViewHierarchyInRect:self.bounds afterScreenUpdates:NO];
+        }];
+    }
+    CGSize size = image.size;
+    CGFloat scale = MIN(1, 1600 / MAX(MAX(size.width * image.scale, size.height * image.scale), 1));
+    CGSize target = CGSizeMake(round(size.width * image.scale * scale), round(size.height * image.scale * scale));
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = 1;
+    format.opaque = YES;
+    UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:target format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [image drawInRect:(CGRect){CGPointZero, target}];
+    }];
+    return UIImageJPEGRepresentation(small, 0.6);
+}
+
+@end
 
 @implementation AccioAppli
 
@@ -22,7 +63,7 @@
 
 // « Mes PC » à la racine d'une navigation ; la liste installe ensuite sa propre disposition.
 - (void)bureauPreparerFenetre {
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window = [[AccioFenetre alloc] initWithFrame:UIScreen.mainScreen.bounds];
     UICollectionViewFlowLayout *disposition = [[UICollectionViewFlowLayout alloc] init];
     AccioAccueil *accueil = [[AccioAccueil alloc] initWithCollectionViewLayout:disposition];
     self.window.rootViewController = [[AccioNavigation alloc] initWithRootViewController:accueil];

@@ -88,6 +88,7 @@ static BOOL BureauRecentlyAlive(NSString *key) {
 // "Accès partout" being changed: @"on", @"off" or @"logout" until the new state is confirmed
 static NSString *BureauRemoteGoal;
 static CFTimeInterval BureauRemoteGoalSince;
+static NSUInteger BureauRemoteOnlineBefore;   // PCs online when the change started
 static BOOL BureauLandingExpected;      // chosen disconnection: a soft tap when the screen lands in its row
 static CFTimeInterval BureauLandedAt;   // when a session last landed back in its row
 static void (^BureauLandingWaiter)(void); // the PC's answer, waiting for the session to land in its row
@@ -346,9 +347,11 @@ static UIButton *BureauGlassButton(NSString *title, BureauMessageActionStyle sty
     _content.spacing = 8;
     _content.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UIView *icon = [self bureauIconView];
-    [_content addArrangedSubview:icon];
-    [_content setCustomSpacing:12 afterView:icon];
+    if (!self.hideIcon) {
+        UIView *icon = [self bureauIconView];
+        [_content addArrangedSubview:icon];
+        [_content setCustomSpacing:12 afterView:icon];
+    }
     UIFont *titleFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[UIFont systemFontOfSize:22 weight:UIFontWeightSemibold]];
     _titleLabel = [self bureauLabel:_cardTitle font:titleFont color:UIColor.labelColor];
     _titleLabel.accessibilityTraits = UIAccessibilityTraitHeader;
@@ -357,6 +360,11 @@ static UIButton *BureauGlassButton(NSString *title, BureauMessageActionStyle sty
         [_content addArrangedSubview:[self bureauLabel:_message font:[UIFont preferredFontForTextStyle:UIFontTextStyleCallout] color:UIColor.secondaryLabelColor]];
     }
     UIView *last = _content.arrangedSubviews.lastObject;
+    if (self.accessory != nil) {
+        [_content setCustomSpacing:16 afterView:last];
+        [_content addArrangedSubview:self.accessory];
+        last = self.accessory;
+    }
     if (self.code.length > 0) {
         UIView *well = [self bureauCodeView];
         [_content setCustomSpacing:18 afterView:last];
@@ -2035,8 +2043,9 @@ static const CGFloat BureauGridGap = 12;
           @"f": [NSString stringWithFormat:@"Accio PC %@ (%@)",
                  info[@"CFBundleShortVersionString"] ?: @"", info[@"CFBundleVersion"] ?: @""],
           @"r": @[
-              @{@"t": @"Mode diagnostic", @"k": @"switch", @"v": @(BureauDiagEnabled()),
-                @"set": BureauCopy(^(NSNumber *v) { BureauDiagSetEnabled([v boolValue]); })},
+              @{@"t": @"Secouer pour signaler", @"k": @"switch",
+                @"v": @(![[NSUserDefaults standardUserDefaults] boolForKey:BureauDiagShakeOffKey]),
+                @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:![v boolValue] forKey:BureauDiagShakeOffKey]; })},
               @{@"t": @"Lancer un diagnostic complet", @"k": @"action",
                 @"run": BureauCopy(^{ [AccioAccueil bureauRunDiagnosticForHost:nil extra:nil]; })},
               @{@"t": @"Rétablir les réglages recommandés", @"k": @"action", @"red": @YES,
@@ -7098,6 +7107,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
 // keep what they show, the settings row turns a spinner, and from the list a working box shows.
 - (void)bureauBeginRemoteGoal:(NSString *)goal {
     BureauRemoteGoal = goal;
+    BureauRemoteOnlineBefore = [self bureauOnlineCount];
     BureauRemoteGoalSince = CACurrentMediaTime();
     [self bureauHoldOtherRowsExcept:nil];
     if (![self bureauSettingsShown] && _bureauRemoteBusy == nil) {
@@ -7109,6 +7119,15 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
         _bureauRemoteFastPoll = [NSTimer scheduledTimerWithTimeInterval:0.3 target:self selector:@selector(bureauPollTailscale) userInfo:nil repeats:YES];
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
+}
+
+// PCs shown online or in session (the diagnostic compares it around a change of "Accès partout")
+- (NSUInteger)bureauOnlineCount {
+    NSUInteger n = 0;
+    for (AccioHost *h in _bureauHostRows) {
+        if (h.state == StateOnline) n++;
+    }
+    return n;
 }
 
 - (BOOL)bureauSettingsShown {
@@ -7138,6 +7157,20 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
 
 - (void)bureauEndRemoteGoal:(BOOL)confirmed {
     NSString *goal = BureauRemoteGoal;
+    NSString *goalWord = [goal isEqualToString:@"on"] ? @"actif" : @"pause";
+    if (!confirmed) {
+        BureauDiagAnomaly(@"remote_stuck", [NSString stringWithFormat:@"Accès partout : passage en « %@ » non confirmé après 15 s.", goalWord]);
+    }
+    // 5 s later, the PCs online before should still be: else the switch lost them
+    NSUInteger before = BureauRemoteOnlineBefore;
+    __weak typeof(self) weakSelfLost = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSUInteger now = [weakSelfLost bureauOnlineCount];
+        if (weakSelfLost != nil && now < before) {
+            BureauDiagAnomaly(@"remote_lost", [NSString stringWithFormat:@"Accès partout passé en « %@ » : %lu PC en ligne au lieu de %lu, 5 s après.",
+                                                goalWord, (unsigned long)now, (unsigned long)before]);
+        }
+    });
     BureauDiagEvent(@"remote_done", @{@"goal": BureauRemoteGoal ?: @"", @"ok": @(confirmed),
                                       @"ms": @(round((CACurrentMediaTime() - BureauRemoteGoalSince) * 1000))});
     BureauRemoteGoal = nil;
@@ -9117,6 +9150,16 @@ static BOOL BureauHostCanWake(AccioHost *host) {
     }
     if (sameRow && hearth.state != m.flame) {
         BureauDiagEvent(@"row", @{@"pc": m.host.name ?: @"", @"from": @(hearth.state), @"to": @(m.flame), @"quiet": @(quiet)});
+        // The first PC found after the app opened: how long the person waited
+        static BOOL bureauFirstFound = NO;
+        if (!bureauFirstFound && (m.flame == BureauFlameOnline || m.flame == BureauFlameSession)) {
+            bureauFirstFound = YES;
+            double waited = BureauDiagUptime();
+            BureauDiagStat(@"find_ms", waited * 1000);
+            if (waited > 3) {
+                BureauDiagAnomaly(@"find_slow", [NSString stringWithFormat:@"Premier PC trouvé %.1f s après l'ouverture de l'appli.", waited]);
+            }
+        }
     }
     if (quiet && sameRow && hearth.state != m.flame && hearth.window != nil) {
         // Let go after a disconnection: the change shows without the light or the smoke of
@@ -9428,13 +9471,6 @@ static BOOL BureauHostCanWake(AccioHost *host) {
                         [AccioAccueil bureauRunDiagnosticForHost:host extra:nil];
                     });
                 })},
-                @{@"t": @"Mode diagnostic", @"i": @"list.bullet.clipboard",
-                  @"on": BureauCopy(^BOOL {
-                      return BureauDiagEnabled();
-                  }),
-                  @"set": BureauCopy(^(BOOL on) {
-                      BureauDiagSetEnabled(on);
-                  })},
                 @{@"t": @"Tester le réseau", @"i": @"antenna.radiowaves.left.and.right", @"run": BureauCopy(^(BureauPanelPage *p) {
                     dismissThen(p, ^{
                         [weakSelf bureauNetworkTest];
@@ -9802,9 +9838,6 @@ static BOOL BureauHostCanWake(AccioHost *host) {
 
 // Automatic check of the list rows: inside the visible width, not under the side safe areas
 - (void)bureauCheckTiles {
-    if (!BureauDiagEnabled()) {
-        return;
-    }
     UICollectionView *cv = self.collectionView;
     UIEdgeInsets safe = cv.safeAreaInsets;
     NSMutableArray *frames = [NSMutableArray array];
@@ -9886,14 +9919,155 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     [self bureauRunDiagnosticForHost:chosen extra:extra silent:NO reason:@"manuel"];
 }
 
-// Diagnostic mode on: an anomaly sends a report by itself, 8 s later (the events that follow
+// Shaking the iPhone: the capture taken before, a note, what the app already found, then the
+// report to the PC. Nothing opens twice, nor over a card already shown.
++ (void)bureauReportFromShake:(NSData *)capture {
+    static BOOL open = NO;
+    UIViewController *top = [self bureauTopViewController];
+    if (open || [top isKindOfClass:[BureauMessageCard class]]) {
+        return;
+    }
+    BureauDiagEvent(@"shake", @{@"shot": @(capture.length > 0)});
+    NSDictionary *live = [AccioEcranSession bureauCurrentLiveFigures];
+    __block NSData *kept = capture;
+
+    // Capture and note side by side, in a well
+    UIView *well = [[UIView alloc] init];
+    well.backgroundColor = UIColor.tertiarySystemFillColor;
+    well.layer.cornerRadius = 22;
+    well.layer.cornerCurve = kCACornerCurveContinuous;
+    UIImage *image = capture.length > 0 ? [UIImage imageWithData:capture] : nil;
+    UIView *shot = nil;
+    if (image != nil) {
+        CGFloat ratio = image.size.width / MAX(image.size.height, 1);
+        UIImageView *picture = [[UIImageView alloc] initWithImage:image];
+        picture.contentMode = UIViewContentModeScaleAspectFill;
+        picture.clipsToBounds = YES;
+        picture.layer.cornerRadius = 14;
+        picture.layer.cornerCurve = kCACornerCurveContinuous;
+        picture.layer.borderWidth = 1;
+        picture.layer.borderColor = [UIColor.labelColor colorWithAlphaComponent:0.14].CGColor;
+        picture.translatesAutoresizingMaskIntoConstraints = NO;
+        picture.isAccessibilityElement = YES;
+        picture.accessibilityLabel = @"Capture d'écran";
+        picture.userInteractionEnabled = YES;
+        UIButton *remove = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIImageSymbolConfiguration *small = [UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold];
+        [remove setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:small] forState:UIControlStateNormal];
+        remove.tintColor = UIColor.whiteColor;
+        remove.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+        remove.layer.cornerRadius = 12;
+        remove.accessibilityLabel = @"Retirer la capture";
+        remove.translatesAutoresizingMaskIntoConstraints = NO;
+        [picture addSubview:remove];
+        CGFloat height = 132;
+        CGFloat width = MIN(MAX(height * ratio, 74), 200);
+        [NSLayoutConstraint activateConstraints:@[
+            [picture.widthAnchor constraintEqualToConstant:width],
+            [picture.heightAnchor constraintEqualToConstant:height],
+            [remove.widthAnchor constraintEqualToConstant:24],
+            [remove.heightAnchor constraintEqualToConstant:24],
+            [remove.topAnchor constraintEqualToAnchor:picture.topAnchor constant:6],
+            [remove.trailingAnchor constraintEqualToAnchor:picture.trailingAnchor constant:-6],
+        ]];
+        __weak UIImageView *weakPicture = picture;
+        [remove addAction:[UIAction actionWithHandler:^(UIAction *a) {
+            kept = nil;
+            BureauSpring(BureauMotionQuick, ^{
+                weakPicture.hidden = YES;
+                weakPicture.alpha = 0;
+            }, nil);
+        }] forControlEvents:UIControlEventTouchUpInside];
+        shot = picture;
+    }
+    UITextView *text = [[UITextView alloc] init];
+    text.backgroundColor = UIColor.clearColor;
+    text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    text.adjustsFontForContentSizeCategory = YES;
+    text.textColor = UIColor.labelColor;
+    text.textContainerInset = UIEdgeInsetsMake(6, 0, 6, 0);
+    text.textContainer.lineFragmentPadding = 0;
+    text.accessibilityLabel = @"Ce qui s’est passé";
+    text.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *placeholder = [[UILabel alloc] init];
+    placeholder.text = @"Ce qui s’est passé";
+    placeholder.font = text.font;
+    placeholder.adjustsFontForContentSizeCategory = YES;
+    placeholder.textColor = UIColor.tertiaryLabelColor;
+    placeholder.translatesAutoresizingMaskIntoConstraints = NO;
+    placeholder.isAccessibilityElement = NO;
+    [text addSubview:placeholder];
+    __weak UITextView *weakText = text;
+    __weak UILabel *weakPlaceholder = placeholder;
+    id typing = [[NSNotificationCenter defaultCenter] addObserverForName:UITextViewTextDidChangeNotification object:text queue:nil usingBlock:^(NSNotification *n) {
+        weakPlaceholder.hidden = weakText.text.length > 0;
+    }];
+    UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:(shot != nil ? @[shot, text] : @[text])];
+    line.axis = UILayoutConstraintAxisHorizontal;
+    line.alignment = UIStackViewAlignmentTop;
+    line.spacing = 12;
+    line.translatesAutoresizingMaskIntoConstraints = NO;
+    [well addSubview:line];
+    [NSLayoutConstraint activateConstraints:@[
+        [line.leadingAnchor constraintEqualToAnchor:well.leadingAnchor constant:12],
+        [line.trailingAnchor constraintEqualToAnchor:well.trailingAnchor constant:-12],
+        [line.topAnchor constraintEqualToAnchor:well.topAnchor constant:12],
+        [line.bottomAnchor constraintEqualToAnchor:well.bottomAnchor constant:-12],
+        [text.heightAnchor constraintGreaterThanOrEqualToConstant:132],
+        [placeholder.leadingAnchor constraintEqualToAnchor:text.leadingAnchor],
+        [placeholder.topAnchor constraintEqualToAnchor:text.topAnchor constant:6],
+        [placeholder.widthAnchor constraintLessThanOrEqualToAnchor:text.widthAnchor],
+    ]];
+
+    // What the app already found: the anomalies of the journal, then the way to the PC in session
+    NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+    NSDictionary *anomalies = BureauDiagSnapshot()[@"an"];
+    NSArray *codes = [anomalies keysSortedByValueUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"t"] compare:a[@"t"]];
+    }];
+    for (NSString *c in codes) {
+        if (rows.count == 3) break;
+        [rows addObject:@[[anomalies[c][@"d"] description] ?: @"", @"", @"bad"]];
+    }
+    if (live != nil) {
+        AccioHost *host = nil;
+        NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
+        for (AccioHost *h in [AccioStore.shared hosts]) {
+            if ([h.uuid isEqualToString:uuid]) host = h;
+        }
+        BOOL partout = [host.activeAddress hasPrefix:@"127.0.0.1:"];
+        NSString *rtt = live[@"rtt"] != nil ? [NSString stringWithFormat:@"%.0f ms", [live[@"rtt"] doubleValue]] : @"";
+        [rows addObject:@[(partout ? @"Accès partout" : @"Même réseau"), rtt, @"ok"]];
+    }
+
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Signaler un problème" message:nil];
+    card.hideIcon = YES;
+    card.accessory = well;
+    card.rows = rows;
+    card.alwaysDark = live != nil;
+    [card addButton:@"Envoyer au PC" style:BureauMessagePrimary handler:^{
+        open = NO;
+        [[NSNotificationCenter defaultCenter] removeObserver:typing];
+        NSString *note = [text.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        [self bureauRunDiagnosticForHost:nil extra:[AccioEcranSession bureauCurrentLiveFigures] silent:NO reason:@"secousse"
+                                    note:note capture:kept ?: [NSData data]];
+    }];
+    [card addButton:@"Annuler" style:BureauMessageCancel handler:^{
+        open = NO;
+        [[NSNotificationCenter defaultCenter] removeObserver:typing];
+    }];
+    open = YES;
+    BureauPresentMessage(top, card, 0, BureauHapticNone);
+}
+
+// An anomaly sends a report by itself, 8 s later (the events that follow
 // are included), at most one every 2 minutes, without any window
 + (void)bureauWatchAnomalies {
     static BOOL pending = NO;
     static NSDate *last = nil;
     [[NSNotificationCenter defaultCenter] addObserverForName:AccioKeyDiagAnomaly object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
-        if (!BureauDiagEnabled() || pending || (last != nil && [last timeIntervalSinceNow] > -120)) {
+        if (pending || (last != nil && [last timeIntervalSinceNow] > -120)) {
             return;
         }
         pending = YES;
@@ -9908,6 +10082,12 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 }
 
 + (void)bureauRunDiagnosticForHost:(AccioHost *)chosen extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason {
+    [self bureauRunDiagnosticForHost:chosen extra:extra silent:silent reason:reason note:nil capture:nil];
+}
+
++ (void)bureauRunDiagnosticForHost:(AccioHost *)chosen extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason
+                              note:(NSString *)note capture:(NSData *)capture {
+    BOOL shaken = capture != nil || note != nil;
     AccioHost *host = chosen;
     if (host == nil) {
         NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
@@ -9925,6 +10105,12 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     NSMutableArray *issues = [NSMutableArray array];
     report[@"v"] = @1;
     report[@"why"] = reason ?: @"";
+    if (note.length > 0) {
+        report[@"note"] = note;
+    }
+    if (capture.length > 0) {
+        report[@"capture"] = [capture base64EncodedStringWithOptions:0];
+    }
     NSISO8601DateFormatter *isoMs = [[NSISO8601DateFormatter alloc] init];
     isoMs.formatOptions |= NSISO8601DateFormatWithFractionalSeconds;
     isoMs.timeZone = [NSTimeZone localTimeZone];
@@ -10205,16 +10391,13 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         }
         report[@"tests"] = tests;
 
-        // Journal (when the diagnostic mode is on) and its anomalies
+        // Journal and its anomalies
         NSDictionary *snapshot = BureauDiagSnapshot();
-        report[@"diag"] = @{@"on": @(BureauDiagEnabled()), @"an": snapshot[@"an"], @"st": snapshot[@"st"], @"ev": snapshot[@"ev"]};
+        report[@"diag"] = @{@"an": snapshot[@"an"], @"st": snapshot[@"st"], @"ev": snapshot[@"ev"]};
         NSDictionary *anomalies = snapshot[@"an"];
         for (NSString *code in anomalies) {
             BureauAddIssue(issues, [@"an_" stringByAppendingString:code], @"w",
                            [NSString stringWithFormat:@"%@ (%@ fois)", anomalies[code][@"d"], anomalies[code][@"n"]]);
-        }
-        if (!BureauDiagEnabled()) {
-            BureauAddIssue(issues, @"diag_off", @"i", @"Mode diagnostic coupé : pas de journal des événements passés.");
         }
         [issues sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
             NSArray *order = @[@"e", @"w", @"i"];
@@ -10257,6 +10440,19 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             }
             NSString *title = problems == 0 ? @"Aucun problème détecté"
                 : (problems == 1 ? @"1 problème détecté" : [NSString stringWithFormat:@"%lu problèmes détectés", (unsigned long)problems]);
+            if (shaken) {
+                // Shaken: what was found was shown before sending; the card says it went to the PC
+                BureauMessageCard *done = [BureauMessageCard cardWithTitle:(sent ? @"Envoyé au PC" : @"Non envoyé au PC") message:title];
+                done.hearth = sent ? BureauFlameOnline : BureauFlameOffline;
+                [done addButton:@"Partager" style:BureauMessagePlain handler:^{
+                    [self bureauShareReport:json];
+                }];
+                [done addButton:@"OK" style:BureauMessageCancel handler:nil];
+                [AccioAccueil bureauHideBusy:busy then:^{
+                    BureauPresentMessage([self bureauTopViewController], done, 0, sent ? BureauHapticSuccess : BureauHapticNone);
+                }];
+                return;
+            }
             NSDictionary *partoutWords = @{@"ok": @"OK", @"fail": @"PC injoignable", @"login": @"non connecté"};
             NSDictionary *localWords = @{@"ok": @"OK", @"fail": @"PC injoignable", @"other_net": @"non testé (autre réseau)",
                                          @"untested": @"non testé"};
@@ -10282,16 +10478,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             alert.rows = rows;
             alert.note = sent ? @"Rapport envoyé au PC." : @"Rapport non envoyé au PC : partage-le si besoin.";
             [alert addButton:@"Partager le rapport" style:BureauMessagePrimary handler:^{
-                NSDateFormatter *stamp = [[NSDateFormatter alloc] init];
-                stamp.dateFormat = @"yyyyMMdd-HHmmss";
-                NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
-                               [NSString stringWithFormat:@"diagnostic-accio-pc-%@.json", [stamp stringFromDate:[NSDate date]]]];
-                [json writeToURL:file atomically:YES];
-                UIViewController *top = [self bureauTopViewController];
-                UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
-                share.popoverPresentationController.sourceView = top.view;
-                share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1, 1);
-                [top presentViewController:share animated:YES completion:nil];
+                [self bureauShareReport:json];
             }];
             [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
             [AccioAccueil bureauHideBusy:busy then:^{
@@ -10301,12 +10488,18 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     });
 }
 
-// Long press on a PC: switch the journal on or off, with what it records
-+ (void)bureauToggleDiagnosticMode {
-    BOOL on = !BureauDiagEnabled();
-    BureauDiagSetEnabled(on);
-    BureauHaptic(BureauHapticSuccess);
-    [self bureauShowDone:(on ? @"Mode diagnostic activé" : @"Mode diagnostic coupé")];
+// The report as a file, in the share sheet
++ (void)bureauShareReport:(NSData *)json {
+    NSDateFormatter *stamp = [[NSDateFormatter alloc] init];
+    stamp.dateFormat = @"yyyyMMdd-HHmmss";
+    NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
+                   [NSString stringWithFormat:@"diagnostic-accio-pc-%@.json", [stamp stringFromDate:[NSDate date]]]];
+    [json writeToURL:file atomically:YES];
+    UIViewController *top = [self bureauTopViewController];
+    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
+    share.popoverPresentationController.sourceView = top.view;
+    share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1, 1);
+    [top presentViewController:share animated:YES completion:nil];
 }
 
 #pragma mark Accio PC: direct launch and resume

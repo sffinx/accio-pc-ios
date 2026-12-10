@@ -1,5 +1,6 @@
 // Accio PC: decodes and shows the PC's pictures in a sample buffer layer of the stream view.
 @import AVFoundation;
+@import UIKit;
 
 #import "AccioSessionDelegue.h"
 
@@ -9,6 +10,9 @@
 @class AccioVueFlux;
 
 @interface AccioRenduVideo : NSObject
+
+// Main thread: the PC picture on screen now (nil without session or before its first picture)
++ (UIImage *)imageAffichee;
 
 // proportions: width / height requested from the PC, until the bitstream gives its own.
 - (instancetype)initAvecVue:(AccioVueFlux *)vue delegue:(id<AccioSessionDelegue>)delegue

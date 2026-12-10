@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.16.0-alpha
+
+- Secouer l’iPhone ouvre « Signaler un problème » : capture de l’écran, note, puis envoi au PC.
+- Le journal de diagnostic tourne toujours : plus de « Mode diagnostic » à activer.
+- Le diagnostic repère aussi l’image moins fluide que demandé, l’image complète trop compressée, un retour lent dans l’appli, une recherche des PC lente et un passage Local / Accès partout qui perd des PC.
+
 ## 0.15.2-alpha
 
 - Diagnostic : plus de fausse alerte « relais » quand la session passe par le Wi-Fi, ni pour la pause normale de la vidéo en arrière-plan.

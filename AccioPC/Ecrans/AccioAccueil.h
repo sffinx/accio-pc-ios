@@ -30,7 +30,8 @@
 // Diagnostic complet (tests, contrôles, journal) envoyé au PC et partageable.
 + (void)bureauRunDiagnosticForHost:(AccioHost *)host extra:(NSDictionary *)extra;
 + (void)bureauRunDiagnosticForHost:(AccioHost *)host extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason;
-+ (void)bureauToggleDiagnosticMode;
+// Secousse : carte « Signaler un problème » avec la capture prise avant (JPEG), puis rapport.
++ (void)bureauReportFromShake:(NSData *)capture;
 // Changement de mode d'image : ferme la session sur le PC et en ouvre une nouvelle.
 + (void)bureauRestartSessionForNewResolution;
 // Fenêtre de l'accès à distance (Tailscale), aussi ouverte depuis les réglages.
