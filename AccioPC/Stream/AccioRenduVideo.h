@@ -9,6 +9,12 @@
 
 @class AccioVueFlux;
 
+// Format description of the AV1 picture whose temporal unit carries a sequence header, as the
+// session builds it (also used by the probe of the iPhone's decoder). NULL when unreadable;
+// release it otherwise. lumiere and maitrise: HDR metadata, or nil.
+CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, size_t longueur,
+                                                     NSData *lumiere, NSData *maitrise);
+
 @interface AccioRenduVideo : NSObject
 
 // Main thread: the PC picture on screen now (nil without session or before its first picture)

@@ -360,6 +360,11 @@ static const CFStringRef *const AccioChromas[] = {
 
 // AV1 has no parameter sets: the description comes from the sequence header of the picture.
 - (CMVideoFormatDescriptionRef)descriptionAV1:(const uint8_t *)donnees longueur:(size_t)longueur {
+    return AccioCreerDescriptionAV1(donnees, longueur, _lumiere, _maitrise);
+}
+
+CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, size_t longueur,
+                                                     NSData *lumiere, NSData *maitrise) {
     NSMutableData *boite = [NSMutableData dataWithLength:longueur + 4];
     AccioSequenceAV1 s;
     size_t taille = AccioLireAV1(donnees, longueur, &s, boite.mutableBytes, boite.length);
@@ -387,8 +392,8 @@ static const CFStringRef *const AccioChromas[] = {
     }
     extensions[AccioCle(kCMFormatDescriptionExtension_FullRangeVideo)] = @(s.pleineGamme);
     extensions[AccioCle(kCMFormatDescriptionExtension_FieldCount)] = @1;   // progressive
-    extensions[AccioCle(kCMFormatDescriptionExtension_ContentLightLevelInfo)] = _lumiere;
-    extensions[AccioCle(kCMFormatDescriptionExtension_MasteringDisplayColorVolume)] = _maitrise;
+    extensions[AccioCle(kCMFormatDescriptionExtension_ContentLightLevelInfo)] = lumiere;
+    extensions[AccioCle(kCMFormatDescriptionExtension_MasteringDisplayColorVolume)] = maitrise;
     extensions[AccioCle(kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms)] = @{@"av1C": boite};
     extensions[@"BitsPerComponent"] = @(s.profondeur);
     CMVideoFormatDescriptionRef description = NULL;
@@ -406,6 +411,19 @@ static const CFStringRef *const AccioChromas[] = {
                     presentation:(uint64_t)presentationUs {
     CMBlockBufferRef bloc = NULL, image = NULL;
     CMSampleBufferRef echantillon = NULL;
+    if (_format & ACCIO_FORMATS_AV1) {
+        // The av1C sample format: no temporal delimiter, every OBU with its size.
+        unsigned char *obus = malloc(longueur + ACCIO_AV1_MARGE);
+        size_t taille = obus ? AccioEchantillonAV1(donnees, longueur, obus, longueur + ACCIO_AV1_MARGE) : 0;
+        free(donnees);
+        if (!taille) {
+            free(obus);
+            AccioTrace(AccioErreur, @"AV1 : image illisible");
+            return NULL;
+        }
+        donnees = obus;
+        longueur = taille;
+    }
     OSStatus etat = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, donnees, longueur,
         kCFAllocatorMalloc, NULL, 0, longueur, 0, &bloc);
     if (etat != noErr) {

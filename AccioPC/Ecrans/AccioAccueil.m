@@ -35,6 +35,8 @@
 #import "../Utility/BureauCanal.h"
 #import "accio_code.h"
 #import "accio_punktfunk.h"
+#import "AccioRenduVideo.h"
+#include "AccioAV1.h"
 #import <AVFoundation/AVFoundation.h>
 #include <arpa/inet.h>
 
@@ -2009,14 +2011,14 @@ static const CGFloat BureauGridGap = 12;
               @{@"t": @"Qualité maximale", @"k": @"menu", @"o": rateOptions, @"v": rate,
                 @"set": BureauCopy(^(NSNumber *v) { s.bitrate = @([v intValue] * 1000); })},
               @{@"t": @"Format vidéo", @"k": @"menu",
-                @"o": @[@[@"HEVC (recommandé)", @(AccioCodecHEVC)], @[@"H.264", @(AccioCodecH264)], @[@"Automatique", @(AccioCodecAuto)]],
+                @"o": @[@[@"Automatique (recommandé)", @(AccioCodecAuto)], @[@"HEVC", @(AccioCodecHEVC)], @[@"H.264", @(AccioCodecH264)]],
                 @"v": @((int)s.preferredCodec),
                 @"set": BureauCopy(^(NSNumber *v) { s.preferredCodec = [v intValue]; })},
               @{@"t": @"Image régulière", @"k": @"switch", @"v": @(s.useFramePacing),
                 @"set": BureauCopy(^(NSNumber *v) { s.useFramePacing = [v boolValue]; })},
           ]},
         @{@"h": @"Données mobiles",
-          @"f": @"60 i/s et 6 Mb/s au plus.",
+          @"f": @"60 i/s et 6 Mb/s au plus, débit adapté au réseau.",
           @"r": @[
               @{@"t": @"Mode données", @"k": @"menu",
                 @"o": @[@[@"Automatique", @0], @[@"Toujours", @1], @[@"Jamais", @(-1)]],
@@ -6430,23 +6432,118 @@ static BOOL AccioDecode444(void) {
     return resultat;
 }
 
-static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur) {
+// Image clé AV1 de 256 × 256, profil Main, 8 bits 4:2:0 : moitié gauche blanche, moitié droite
+// noire avec une bande grise. Produite pour Accio PC par libaom (BSD-2-Clause) :
+//   ffmpeg -f lavfi -i "color=c=black:s=256x256:r=1,drawbox=x=0:y=0:w=128:h=256:color=white:t=fill,
+//   drawbox=x=128:y=96:w=128:h=64:color=0x808080:t=fill" -frames:v 1 -pix_fmt yuv420p
+//   -c:v libaom-av1 -cpu-used 8 -crf 40 -b:v 0 -f obu
+static const uint8_t AccioImageAV1[] = {
+    0x12, 0x00, 0x0a, 0x0b, 0x00, 0x00, 0x00, 0x03, 0xbf, 0xff, 0xf9, 0xb5, 0xf2, 0x00, 0x80, 0x32,
+    0x32, 0x10, 0x00, 0x94, 0x00, 0x00, 0x00, 0xa0, 0x00, 0x20, 0x01, 0xc4, 0xc8, 0x81, 0x4d, 0xd7,
+    0xd1, 0xcf, 0xf0, 0xe9, 0x5c, 0x74, 0xcf, 0x29, 0xe8, 0xdb, 0xa1, 0xa2, 0xa3, 0xae, 0x8e, 0xa0,
+    0x1a, 0x00, 0x4f, 0x70, 0x29, 0x23, 0x28, 0xf8, 0xb9, 0x14, 0xda, 0x85, 0xcf, 0xfc, 0x4b, 0xde,
+    0x46, 0x92, 0x04,
+};
+
+// Luminance décodée attendue (plage vidéo) en trois points de l'image d'essai.
+static const struct { size_t x, y; int luma; } AccioPointsAV1[] = {{64, 128, 235}, {192, 32, 16}, {192, 128, 126}};
+
+static BOOL AccioPixelsAV1Justes(CVPixelBufferRef image) {
+    if (CVPixelBufferGetPlaneCount(image) < 1 || CVPixelBufferGetWidthOfPlane(image, 0) != 256 ||
+        CVPixelBufferGetHeightOfPlane(image, 0) != 256) return NO;
+    if (CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
+    const uint8_t *luma = CVPixelBufferGetBaseAddressOfPlane(image, 0);
+    size_t ligne = CVPixelBufferGetBytesPerRowOfPlane(image, 0);
+    BOOL justes = luma != NULL;
+    for (size_t i = 0; justes && i < sizeof(AccioPointsAV1) / sizeof(AccioPointsAV1[0]); i++) {
+        int lu = luma[AccioPointsAV1[i].y * ligne + AccioPointsAV1[i].x];
+        justes = abs(lu - AccioPointsAV1[i].luma) <= 12;
+    }
+    CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+    return justes;
+}
+
+// Vrai si l'iPhone décode l'AV1 par le matériel (A17 Pro, M3 et suivants). La réponse de
+// VTIsHardwareDecodeSupported ne prouve pas que l'image sort juste : l'image d'essai passe par le
+// chemin de la session (description av1C, échantillon sans délimiteur) dans une session qui exige
+// le matériel, puis trois pixels sont lus. Idée de la preuve : sonde 4:4:4 ci-dessus.
+static BOOL AccioSondeAV1(void) {
+    if (!VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) return NO;
+    CMVideoFormatDescriptionRef description = AccioCreerDescriptionAV1(AccioImageAV1, sizeof(AccioImageAV1), nil, nil);
+    if (!description) return NO;
+    BOOL resultat = NO;
+    size_t capacite = sizeof(AccioImageAV1) + ACCIO_AV1_MARGE;
+    uint8_t *donnees = malloc(capacite);
+    size_t longueur = donnees ? AccioEchantillonAV1(AccioImageAV1, sizeof(AccioImageAV1), donnees, capacite) : 0;
+    CMBlockBufferRef bloc = NULL;
+    CMSampleBufferRef echantillon = NULL;
+    VTDecompressionSessionRef session = NULL;
+    if (!longueur || CMBlockBufferCreateWithMemoryBlock(NULL, donnees, longueur, kCFAllocatorMalloc, NULL, 0, longueur, 0, &bloc) != noErr) {
+        free(donnees);
+        goto fin;
+    }
+    if (CMSampleBufferCreateReady(NULL, bloc, description, 1, 0, NULL, 1, &longueur, &echantillon) != noErr) goto fin;
+    {
+        NSDictionary *specification = @{(id)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @YES};
+        NSDictionary *sortie = @{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)};
+        if (VTDecompressionSessionCreate(NULL, description, (__bridge CFDictionaryRef)specification,
+                                         (__bridge CFDictionaryRef)sortie, NULL, &session) != noErr) goto fin;
+        __block BOOL justes = NO;
+        OSStatus etat = VTDecompressionSessionDecodeFrameWithOutputHandler(session, echantillon, 0, NULL,
+            ^(OSStatus status, VTDecodeInfoFlags flags, CVImageBufferRef image, CMTime pts, CMTime duree) {
+                if (status == noErr && image != NULL) justes = AccioPixelsAV1Justes(image);
+            });
+        VTDecompressionSessionWaitForAsynchronousFrames(session);
+        resultat = etat == noErr && justes;
+    }
+fin:
+    if (session) {
+        VTDecompressionSessionInvalidate(session);
+        CFRelease(session);
+    }
+    if (echantillon) CFRelease(echantillon);
+    if (bloc) CFRelease(bloc);
+    CFRelease(description);
+    return resultat;
+}
+
+static BOOL AccioDecodeAV1(void) {
+    static BOOL resultat;
+    static dispatch_once_t une;
+    dispatch_once(&une, ^{
+        resultat = AccioSondeAV1();
+        BureauDiagEvent(@"probeAV1", @{@"ok": @(resultat), @"vt": @(VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1))});
+    });
+    return resultat;
+}
+
+// Vrai sous 0,05 bit par pixel : la couleur complète y prend à la luminance les bits du texte
+// (même seuil que le PC, qui ne connaît pas le plafond d'une session à débit automatique).
+static BOOL AccioDebitMince(int kbps, int largeur, int hauteur, int imagesParSeconde) {
+    return (int64_t)kbps * 1000 * 20 < (int64_t)largeur * hauteur * MAX(imagesParSeconde, 1);
+}
+
+// Automatique : AV1 si l'image d'essai le prouve, puis HEVC et H.264 ; le PC prend le meilleur
+// qu'il encode (AV1 sur RTX 40, Radeon RX 7000, Intel Arc et plus récents), sinon HEVC.
+// Un codec choisi limite l'offre à lui et aux plus simples. kbps : plafond de la session.
+static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur, int imagesParSeconde, int kbps) {
     BOOL hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC);
-    BOOL av1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1);
     BOOL hdr10 = (AVPlayer.availableHDRModes & AVPlayerHDRModeHDR10) != 0;
     BOOL hdr = reglages.enableHdr;
     AccioCodec codec = reglages.preferredCodec;
     BOOL connu = codec == AccioCodecAuto || codec == AccioCodecH264 || codec == AccioCodecHEVC || codec == AccioCodecAV1;
     int formats = connu ? ACCIO_FORMAT_H264 : 0;
     if (connu && codec != AccioCodecH264 && hevc) formats |= ACCIO_FORMAT_HEVC;
-    if (codec == AccioCodecAV1 && av1) formats |= ACCIO_FORMAT_AV1;
+    if ((codec == AccioCodecAuto || codec == AccioCodecAV1) && AccioDecodeAV1()) formats |= ACCIO_FORMAT_AV1;
     if (hevc && (hdr || largeur > 4096 || hauteur > 4096)) {
         formats |= ACCIO_FORMAT_HEVC;
         if (hdr && hdr10) formats |= ACCIO_FORMAT_HEVC_10;
     }
-    if ((formats & ACCIO_FORMATS_AV1) && hdr && av1 && hdr10) formats |= ACCIO_FORMAT_AV1_10;
-    // Couleur complète (texte net) quand le HEVC est proposé et que le matériel la décode
-    if ((formats & ACCIO_FORMAT_HEVC) && !(formats & ACCIO_FORMAT_HEVC_10) && AccioDecode444()) formats |= ACCIO_FORMAT_HEVC_444;
+    if ((formats & ACCIO_FORMATS_AV1) && hdr && hdr10) formats |= ACCIO_FORMAT_AV1_10;
+    // Couleur complète (texte net) quand le HEVC est proposé, que le débit la permet et que le
+    // matériel la décode
+    if ((formats & ACCIO_FORMAT_HEVC) && !(formats & ACCIO_FORMAT_HEVC_10) &&
+        !AccioDebitMince(kbps, largeur, hauteur, imagesParSeconde) && AccioDecode444()) formats |= ACCIO_FORMAT_HEVC_444;
     return formats;
 }
 
@@ -6501,7 +6598,8 @@ static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur) 
     _streamConfig.inverserABXY = streamSettings.swapABXYButtons;
     _streamConfig.plusieursManettes = streamSettings.multiController;
     _streamConfig.audio = AccioConfigurationSon(streamSettings.audioConfig.intValue);
-    _streamConfig.formatsVideo = AccioFormatsVideo(streamSettings, _streamConfig.largeur, _streamConfig.hauteur);
+    _streamConfig.formatsVideo = AccioFormatsVideo(streamSettings, _streamConfig.largeur, _streamConfig.hauteur,
+                                                   _streamConfig.imagesParSeconde, _streamConfig.debit);
 }
 
 // Une appli tourne déjà sur le PC : la reprendre, la fermer (puis lancer celle-ci), la masquer.

@@ -10,6 +10,7 @@
 #pragma mark - Accio PC default profile
 
 static NSString* const BUREAU_PROFILE_KEY = AccioKeyProfileV1;
+static NSString* const AccioCleCodecAutomatique = @"AccioCodecAutomatiqueV1";
 
 // Safe-area size of this screen in landscape, in physical pixels (same rule as the
 // "Safe Area" resolution in Settings): long side minus the notch / Dynamic Island insets.
@@ -60,7 +61,7 @@ static NSString* const BUREAU_PROFILE_KEY = AccioKeyProfileV1;
         s.multiController = NO;
         s.swapABXYButtons = NO;
         s.playAudioOnPC = NO;
-        s.preferredCodec = AccioCodecHEVC;
+        s.preferredCodec = AccioCodecAuto;   // AV1 when both ends can, else HEVC
         s.useFramePacing = YES;           // smoothest video
         s.enableHdr = NO;
         s.btMouseSupport = NO;
@@ -74,6 +75,14 @@ static NSString* const BUREAU_PROFILE_KEY = AccioKeyProfileV1;
 - (void) applyBureauProfileIfNeeded {
     if (![[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_PROFILE_KEY]) {
         [self applyBureauProfile];
+    }
+    // Once (0.17.0): HEVC, the former recommended format, becomes Automatic. Automatic offers
+    // the same HEVC and H.264, plus AV1 when the iPhone proves it decodes it.
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:AccioCleCodecAutomatique]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:AccioCleCodecAutomatique];
+        if ([self settings].preferredCodec == AccioCodecHEVC) {
+            [self changeSettings:^(AccioSettings *s) { s.preferredCodec = AccioCodecAuto; }];
+        }
     }
     // Once (build 58): back to "visible edges". The whole screen of builds 55-57 hid the PC's
     // edges under the Dynamic Island and the rounded corners; it stays one tap away.

@@ -355,7 +355,11 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     options.width = config.largeur;
     options.height = config.hauteur;
     options.refresh_hz = config.imagesParSeconde;
-    options.bitrate_kbps = config.debit;
+    // Débit automatique du moteur : il suit le réseau sous le plafond de la session (réglage, ou
+    // mode données) au lieu de saturer un réseau qui faiblit. Simulé avec ce régulateur : mêmes
+    // données sur un bon réseau, 3 à 60 fois moins d'images perdues quand il faiblit.
+    options.bitrate_kbps = 0;
+    punktfunk_set_bitrate_ceiling_kbps((uint32_t)config.debit);
     options.timeout_ms = 15000;
     options.audio_channels = ACCIO_SON_CANAUX(config.audio);
     options.gamepad = PUNKTFUNK_GAMEPAD_XBOX360;
@@ -364,7 +368,11 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     if (formats & ACCIO_FORMATS_H264) options.video_codecs |= PUNKTFUNK_CODEC_H264;
     if (formats & ACCIO_FORMATS_HEVC) options.video_codecs |= PUNKTFUNK_CODEC_HEVC;
     if (formats & ACCIO_FORMATS_AV1) options.video_codecs |= PUNKTFUNK_CODEC_AV1;
-    options.preferred_codec = (options.video_codecs & PUNKTFUNK_CODEC_AV1) ? PUNKTFUNK_CODEC_AV1 :
+    // AV1 d'abord, sauf quand la couleur complète est proposée : à ce débit, le HEVC 4:4:4 garde
+    // le texte plus net que l'AV1, que l'iPhone ne décode qu'en 4:2:0. Le PC qui n'encode pas
+    // l'AV1 retombe sur le HEVC.
+    BOOL av1 = (options.video_codecs & PUNKTFUNK_CODEC_AV1) && !(formats & ACCIO_FORMAT_HEVC_444);
+    options.preferred_codec = av1 ? PUNKTFUNK_CODEC_AV1 :
         ((options.video_codecs & PUNKTFUNK_CODEC_HEVC) ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_H264);
     if (formats & ACCIO_FORMATS_10_BITS) options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT | PUNKTFUNK_VIDEO_CAP_HDR;
     if (formats & ACCIO_FORMAT_HEVC_444) options.video_caps |= PUNKTFUNK_VIDEO_CAP_444;

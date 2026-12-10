@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.0-alpha
+
+- AV1 : quand l’iPhone (15 Pro, 16, 17 et plus récents) et la carte graphique du PC le permettent, l’image passe en AV1, plus nette au même débit. Sinon HEVC, comme avant.
+- Débit adapté au réseau : quand le réseau faiblit, l’image baisse un peu au lieu de saccader ou de se figer. Le plafond reste le réglage « Qualité maximale », 6 Mb/s en mode données.
+- « Format vidéo » : « Automatique » devient le choix recommandé.
+
 ## 0.16.1-alpha
 
 - Diagnostic : repère les gestes qui n’arrivent plus au PC ; plus de fausse alerte sur le nombre d’images quand le bureau bouge peu.

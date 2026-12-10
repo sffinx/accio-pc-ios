@@ -29,3 +29,12 @@ typedef struct {
 // is always enough) is too small.
 size_t AccioLireAV1(const uint8_t *donnees, size_t taille, AccioSequenceAV1 *sequence,
                     uint8_t *boite, size_t capacite);
+
+// Room AccioEchantillonAV1 may need beyond the temporal unit: one size field.
+#define ACCIO_AV1_MARGE 8
+
+// Copies the OBUs of a temporal unit in the sample format of av1C (section 2.4): no temporal
+// delimiter nor padding, every OBU with its size field. sortie must not overlap donnees;
+// taille + ACCIO_AV1_MARGE is always enough. Returns the size written, or 0 for a malformed
+// unit, one with nothing left to decode, or a capacite too small.
+size_t AccioEchantillonAV1(const uint8_t *donnees, size_t taille, uint8_t *sortie, size_t capacite);

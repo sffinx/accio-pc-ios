@@ -5,6 +5,7 @@ production doit retrouver chaque champ et produire la boîte attendue.
 """
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 
@@ -229,4 +230,41 @@ with tempfile.TemporaryDirectory(prefix="accio-av1-") as temporaire:
         assert sortie[-1] == boite.hex(), (nom, sortie[-1], boite.hex())
     for nom, unite in refus.items():
         assert lire(unite) == ["refus"], nom
-print(f"AV1 : {len(cas)} en-têtes de séquence lus et boîtes av1C conformes, {len(refus)} unités refusées.")
+
+    def echantillon(unite):
+        return subprocess.run([str(executable), "echantillon", unite.hex()], check=True,
+                              capture_output=True, text=True, timeout=15).stdout.split()
+
+    seq = sequence(0, 8, 1920, 1080)[0]
+    sans_taille = obu(1, seq, taille=False)
+    echantillons = {
+        "délimiteur retiré": (DELIMITEUR + seq_8 + IMAGE, seq_8 + IMAGE),
+        "taille ajoutée à la dernière unité": (DELIMITEUR + sans_taille, obu(1, seq)),
+        "extension gardée, taille raccourcie": (DELIMITEUR + obu(1, seq, extension=True, longueur=3) + IMAGE,
+                                                obu(1, seq, extension=True) + IMAGE),
+        "remplissage retiré": (DELIMITEUR + seq_8 + obu(15, bytes(5)) + META_CLL + IMAGE,
+                               seq_8 + META_CLL + IMAGE),
+        "image seule": (DELIMITEUR + IMAGE, IMAGE),
+    }
+    for nom, (unite, attendu) in echantillons.items():
+        assert echantillon(unite) == [attendu.hex()], (nom, echantillon(unite), attendu.hex())
+    vides = {
+        "délimiteur seul": DELIMITEUR,
+        "données vides": b"",
+        "bit interdit": bytes([0x80 | seq_8[0]]) + seq_8[1:],
+        "taille au-delà des données": DELIMITEUR + seq_8[:-3],
+    }
+    for nom, unite in vides.items():
+        assert echantillon(unite) == ["refus"], nom
+
+    # The probe picture of the app: its sequence header reads as 8-bit 4:2:0, 256 x 256, and its
+    # sample loses only the temporal delimiter.
+    source = (root / "AccioPC/Ecrans/AccioAccueil.m").read_text(encoding="utf-8")
+    bloc = re.search(r"AccioImageAV1\[\] = \{([^}]*)\}", source)
+    assert bloc, "image d'essai AV1 introuvable"
+    essai = bytes(int(o, 16) for o in re.findall(r"0x([0-9a-fA-F]{2})", bloc.group(1)))
+    champs = lire(essai)
+    assert champs[:-1] == ["0", champs[1], "0", "8", "0", "1", "1", "0", "2", "2", "2", "0", "256", "256"], champs
+    assert essai[:2] == DELIMITEUR and echantillon(essai) == [essai[2:].hex()]
+print(f"AV1 : {len(cas)} en-têtes de séquence lus et boîtes av1C conformes, {len(refus)} unités refusées, "
+      f"{len(echantillons)} échantillons conformes, {len(vides)} refusés, image d'essai lisible.")

@@ -4,7 +4,7 @@
 
 #include <string.h>
 
-enum { OBU_SEQUENCE = 1, OBU_METADATA = 5 };
+enum { OBU_SEQUENCE = 1, OBU_DELIMITEUR = 2, OBU_METADATA = 5, OBU_REMPLISSAGE = 15 };
 
 typedef struct {
     const uint8_t *octets;
@@ -220,4 +220,35 @@ size_t AccioLireAV1(const uint8_t *donnees, size_t taille, AccioSequenceAV1 *seq
         ecrit += obu.fin - obu.debut;
     }
     return ecrit;
+}
+
+size_t AccioEchantillonAV1(const uint8_t *donnees, size_t taille, uint8_t *sortie, size_t capacite) {
+    if (!donnees || !sortie) return 0;
+    AccioObu obu;
+    size_t curseur = 0, ecrit = 0;
+    bool garde = false;
+    int etat;
+    while ((etat = AccioObuSuivante(donnees, taille, &curseur, &obu)) == 1) {
+        if (obu.type == OBU_DELIMITEUR || obu.type == OBU_REMPLISSAGE) continue;
+        uint8_t entete = donnees[obu.debut];
+        size_t extension = (entete & 0x04) ? 1 : 0;
+        size_t charge = obu.fin - obu.charge;
+        uint8_t leb[10];
+        size_t octets = 0;
+        uint64_t reste = charge;
+        do {
+            uint8_t septet = reste & 0x7F;
+            reste >>= 7;
+            leb[octets++] = (uint8_t)(septet | (reste ? 0x80 : 0));
+        } while (reste);
+        if (capacite - ecrit < 1 + extension + octets + charge) return 0;
+        sortie[ecrit++] = entete | 0x02;              // obu_has_size_field
+        if (extension) sortie[ecrit++] = donnees[obu.debut + 1];
+        memcpy(sortie + ecrit, leb, octets);
+        ecrit += octets;
+        memcpy(sortie + ecrit, donnees + obu.charge, charge);
+        ecrit += charge;
+        garde = true;
+    }
+    return etat == 0 && garde ? ecrit : 0;
 }
