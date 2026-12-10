@@ -21,6 +21,13 @@
 @property NSData *nativeServerPin;
 @property NSString *nativeClientCertificate;
 @property NSString *nativeClientKey;
+// ML-DSA-87 side of the session (Punktfunk rollover, FIPS 204): this app's identity, always
+// offered; the PC's ML-DSA-87 pin proved on the channel, once its engine holds this app's key;
+// and whether that key is confirmed there (then the classical pin is no longer accepted).
+@property NSString *nativePqCertificate;
+@property NSString *nativePqKey;
+@property NSData *nativePqPin;
+@property BOOL nativePqConfirmed;
 @property(copy) NSString *bureauScreenMode;
 @property NSNumber *bureauScreenVersion;
 @end

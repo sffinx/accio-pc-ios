@@ -147,7 +147,7 @@ jobs:
           grep tailscale.com go.mod
 
       - name: Code manuel d'association (libacciocode.a, iOS arm64)
-        # Bibliothèque Rust de l'appli : SPAKE2, preuve et boîte du PC, au format du compagnon
+        # Bibliothèque Rust de l'appli : clé Argon2id de l'association et du code manuel, preuves HMAC, au format du compagnon
         # (docs/collage.md). Essais unitaires sur le Mac du runner, puis compilation pour l'iPhone.
         working-directory: libs/acciocode
         run: |

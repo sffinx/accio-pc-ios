@@ -235,6 +235,7 @@ void BureauDiagInstall(void) {
 #import "AccioIdentite.h"
 #include <openssl/ssl.h>
 #include <openssl/pem.h>
+#include <openssl/err.h>
 
 static int BureauConnect(NSString *address, unsigned short port, double timeoutSeconds) {
     struct addrinfo hints = {0};
@@ -302,11 +303,234 @@ static int BureauSelectIdentity(SSL *tls, NSData *fingerprint) {
     return SSL_set_tlsext_host_name(tls, name);
 }
 
+// Post-quantum hybrid key exchange only (RFC 10024), TLS 1.3 only, as on the PC
+// (accio_pc_securite::tls): X25519MLKEM768 first, SecP256r1MLKEM768 for FIPS-curve stacks.
+// No classical group is offered, so no peer can fall back to one.
+static int BureauTLSHybrid(SSL_CTX *ctx) {
+    return SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) == 1 &&
+        SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768:SecP256r1MLKEM768") == 1;
+}
+
+// Defense in depth after the handshake: TLS 1.3 and one of the two hybrid groups.
+static BOOL BureauTLSHybridNegotiated(SSL *tls) {
+    if (SSL_version(tls) != TLS1_3_VERSION) return NO;
+    const char *name = SSL_group_to_name(tls, SSL_get_negotiated_group(tls));
+    return name && (strcmp(name, "X25519MLKEM768") == 0 || strcmp(name, "SecP256r1MLKEM768") == 0);
+}
+
+// SSL_connect, then the hybrid check. A peer without a hybrid exchange is never used, and the
+// refusal is recorded in the diagnostic (never silent).
+static BOOL BureauTLSConnect(SSL *tls) {
+    ERR_clear_error();
+    if (SSL_connect(tls) == 1) {
+        if (BureauTLSHybridNegotiated(tls)) return YES;
+        BureauDiagEvent(@"tls_classique", nil);
+        return NO;
+    }
+    int reason = ERR_GET_REASON(ERR_peek_last_error());
+    if (reason == SSL_R_SSLV3_ALERT_HANDSHAKE_FAILURE || reason == SSL_R_NO_SHARED_GROUPS ||
+        reason == SSL_R_BAD_KEY_SHARE || reason == SSL_R_WRONG_CURVE || reason == SSL_R_UNSUPPORTED_PROTOCOL ||
+        reason == SSL_R_TLSV1_ALERT_PROTOCOL_VERSION) {
+        BureauDiagEvent(@"tls_hybride_refuse", @{@"r": @(reason)});
+    }
+    return NO;
+}
+
 static NSData *BureauCertificateHash(NSData *certificate) {
     unsigned char hash[32];
     unsigned int length = 0;
     if (!certificate.length || EVP_Digest(certificate.bytes, certificate.length, hash, &length, EVP_sha256(), NULL) != 1 || length != 32) return nil;
     return [NSData dataWithBytes:hash length:32];
+}
+
+// Hybrid proof right after the TLS handshake (ACCIOPQ1, docs/collage.md of the companion): this
+// app signs the connection's TLS exporter with its ML-DSA-87 key (FIPS 204); the PC answers with
+// what its engine holds of that key and its own ML-DSA-87 proof. The PC's key is kept on first
+// sight, on a channel already pinned by its classical certificate with a hybrid ML-KEM exchange,
+// and required from then on: a missing, foreign or invalid proof closes the connection.
+static const char BureauPQLabel[] = "EXPORTER-Accio-preuve-hybride-v1";
+static const char BureauPQContext[] = "Accio PC - preuve hybride v1"; // signed with its final NUL
+enum { BureauPQSignature = 4627, BureauPQCertificateMax = 16 * 1024 };
+
+static NSMutableDictionary<NSString *, NSNumber *> *BureauPQHeldTable(void) {
+    static NSMutableDictionary<NSString *, NSNumber *> *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ table = [NSMutableDictionary dictionary]; });
+    return table;
+}
+
+static NSString *BureauPQKey(NSData *serverCert) {
+    NSData *hash = BureauCertificateHash(serverCert);
+    if (hash.length != 32) return nil;
+    NSMutableString *key = [NSMutableString stringWithString:@"AccioPQ."];
+    for (NSUInteger i = 0; i < 32; i++) [key appendFormat:@"%02x", ((const uint8_t *)hash.bytes)[i]];
+    return key;
+}
+
+NSData *BureauHostPQPin(NSData *serverCert) {
+    NSString *key = BureauPQKey(serverCert);
+    NSData *pin = key ? [NSUserDefaults.standardUserDefaults dataForKey:key] : nil;
+    return pin.length == 32 ? pin : nil;
+}
+
+int BureauHostPQHeld(NSData *serverCert) {
+    NSString *key = BureauPQKey(serverCert);
+    NSMutableDictionary<NSString *, NSNumber *> *table = BureauPQHeldTable();
+    @synchronized (table) { return key ? table[key].intValue : 0; }
+}
+
+void BureauHostPQNoteHeld(NSData *serverCert, int held) {
+    NSString *key = BureauPQKey(serverCert);
+    NSMutableDictionary<NSString *, NSNumber *> *table = BureauPQHeldTable();
+    if (!key || held < 0 || held > 2) return;
+    @synchronized (table) { table[key] = @(held); }
+}
+
+void BureauHostPQForget(NSData *serverCert) {
+    NSString *key = BureauPQKey(serverCert);
+    if (!key) return;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    NSMutableDictionary<NSString *, NSNumber *> *table = BureauPQHeldTable();
+    @synchronized (table) { [table removeObjectForKey:key]; }
+}
+
+static NSData *BureauPQMessage(uint8_t role, const uint8_t exporter[32]) {
+    NSMutableData *message = [NSMutableData dataWithBytes:BureauPQContext length:sizeof(BureauPQContext)];
+    [message appendBytes:&role length:1];
+    [message appendBytes:exporter length:32];
+    return message;
+}
+
+// ML-DSA-87 signature of `role` over this connection, checked with the key of `certificate` (DER).
+static BOOL BureauPQVerify(NSData *certificate, const uint8_t *signature, size_t length,
+                           uint8_t role, const uint8_t exporter[32]) {
+    const unsigned char *cursor = certificate.bytes;
+    X509 *x509 = d2i_X509(NULL, &cursor, (long)certificate.length);
+    EVP_PKEY *key = x509 ? X509_get0_pubkey(x509) : NULL;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    NSData *message = BureauPQMessage(role, exporter);
+    BOOL valid = key && ctx && cursor == (const unsigned char *)certificate.bytes + certificate.length &&
+        EVP_PKEY_is_a(key, "ML-DSA-87") && length == BureauPQSignature &&
+        EVP_DigestVerifyInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1 &&
+        EVP_DigestVerify(ctx, signature, length, message.bytes, message.length) == 1;
+    EVP_MD_CTX_free(ctx);
+    X509_free(x509);
+    return valid;
+}
+
+// This app's proof: certificate length (2 bytes, big-endian), certificate DER, signature.
+static NSData *BureauPQProve(const uint8_t exporter[32]) {
+    NSData *certPem = [AccioIdentite certificatPQ], *keyPem = [AccioIdentite clePQ];
+    if (!certPem.length || !keyPem.length) return nil;
+    BIO *certBio = BIO_new_mem_buf(certPem.bytes, (int)certPem.length);
+    BIO *keyBio = BIO_new_mem_buf(keyPem.bytes, (int)keyPem.length);
+    X509 *x509 = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *key = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    unsigned char *der = NULL;
+    int derLength = x509 ? i2d_X509(x509, &der) : 0;
+    NSMutableData *proof = nil;
+    size_t signatureLength = BureauPQSignature;
+    uint8_t signature[BureauPQSignature];
+    NSData *message = BureauPQMessage('A', exporter);
+    if (key && ctx && derLength > 0 && (NSUInteger)derLength <= BureauPQCertificateMax &&
+        EVP_PKEY_is_a(key, "ML-DSA-87") && X509_check_private_key(x509, key) == 1 &&
+        EVP_DigestSignInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1 &&
+        EVP_DigestSign(ctx, signature, &signatureLength, message.bytes, message.length) == 1 &&
+        signatureLength == BureauPQSignature) {
+        uint8_t size[2] = {(uint8_t)(derLength >> 8), (uint8_t)derLength};
+        proof = [NSMutableData dataWithBytes:size length:2];
+        [proof appendBytes:der length:(NSUInteger)derLength];
+        [proof appendBytes:signature length:signatureLength];
+    }
+    OPENSSL_free(der);
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    X509_free(x509);
+    BIO_free(certBio);
+    BIO_free(keyBio);
+    return proof;
+}
+
+static BOOL BureauSSLReadAll(SSL *tls, uint8_t *buffer, size_t length) {
+    size_t got = 0;
+    while (got < length) {
+        int n = SSL_read(tls, buffer + got, (int)MIN(length - got, (size_t)INT_MAX));
+        if (n <= 0) return NO;
+        got += (size_t)n;
+    }
+    return YES;
+}
+
+static BOOL BureauPQExchange(SSL *tls, NSData *serverCert) {
+    uint8_t exporter[32];
+    if (SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauPQLabel, strlen(BureauPQLabel),
+                                   NULL, 0, 0) != 1) return NO;
+    NSData *proof = BureauPQProve(exporter);
+    if (!proof) {
+        BureauDiagEvent(@"pq_identite", nil);
+        return NO;
+    }
+    NSMutableData *out = [[[NSString stringWithFormat:@"ACCIOPQ1 %lu\n", (unsigned long)proof.length]
+        dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    [out appendData:proof];
+    if (SSL_write(tls, out.bytes, (int)out.length) != (int)out.length) return NO;
+    // Reply: "ACCIOPQ1 <bytes>\n", what the PC holds of this app's key (0, 1, 2), its proof.
+    static const char prefix[] = "ACCIOPQ1 ";
+    const size_t start = sizeof(prefix) - 1;
+    char line[24];
+    size_t used = 0;
+    BOOL complete = NO;
+    while (used < sizeof(line) && SSL_read(tls, line + used, 1) == 1) {
+        if (line[used] == '\n') { complete = YES; break; }
+        used++;
+    }
+    if (!complete || used <= start || used > start + 5 || memcmp(line, prefix, start) != 0) return NO;
+    unsigned long length = 0;
+    for (size_t i = start; i < used; i++) {
+        if (line[i] < '0' || line[i] > '9') return NO;
+        length = length * 10 + (unsigned long)(line[i] - '0');
+    }
+    if (length < 1 || length > 1 + 2 + BureauPQCertificateMax + BureauPQSignature) return NO;
+    NSMutableData *body = [NSMutableData dataWithLength:length];
+    uint8_t *bytes = body.mutableBytes;
+    if (!BureauSSLReadAll(tls, bytes, length) || bytes[0] > 2) return NO;
+    NSData *pinned = BureauHostPQPin(serverCert);
+    if (length == 1) {
+        // The PC has no ML-DSA-87 identity: refused once its key is known, never downgraded.
+        if (pinned) {
+            BureauDiagEvent(@"pq_preuve_absente", nil);
+            return NO;
+        }
+        BureauHostPQNoteHeld(serverCert, bytes[0]);
+        return YES;
+    }
+    size_t certificateLength = length >= 3 ? ((size_t)bytes[1] << 8 | bytes[2]) : 0;
+    if (!certificateLength || certificateLength > BureauPQCertificateMax ||
+        length != 3 + certificateLength + BureauPQSignature) return NO;
+    NSData *certificate = [NSData dataWithBytes:bytes + 3 length:certificateLength];
+    NSData *hash = BureauCertificateHash(certificate);
+    if (pinned && (hash.length != 32 || CRYPTO_memcmp(hash.bytes, pinned.bytes, 32) != 0)) {
+        BureauDiagEvent(@"pq_autre_identite", nil);
+        return NO;
+    }
+    if (!BureauPQVerify(certificate, bytes + 3 + certificateLength, BureauPQSignature, 'P', exporter)) {
+        BureauDiagEvent(@"pq_preuve_invalide", nil);
+        return NO;
+    }
+    if (!pinned) {
+        NSString *key = BureauPQKey(serverCert);
+        if (!key || hash.length != 32) return NO;
+        [NSUserDefaults.standardUserDefaults setObject:hash forKey:key];
+        BureauDiagEvent(@"pq_pc_retenu", nil);
+    }
+    BureauHostPQNoteHeld(serverCert, bytes[0]);
+    return YES;
+}
+
+// Hybrid TLS handshake, then the hybrid proof of both ends.
+static BOOL BureauSecureConnect(SSL *tls, NSData *serverCert) {
+    return BureauTLSConnect(tls) && BureauPQExchange(tls, serverCert);
 }
 
 static int BureauVerifyFingerprint(X509_STORE_CTX *store, void *context) {
@@ -333,13 +557,13 @@ NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *
     SSL *tls = NULL;
     NSData *result = nil;
     __attribute__((objc_precise_lifetime)) NSData *pin = fingerprint;
-    if (ctx && client && key && SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+    if (ctx && client && key && BureauTLSHybrid(ctx) &&
         SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, key) && SSL_CTX_check_private_key(ctx)) {
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
         SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyFingerprint, (__bridge void *)pin);
         tls = SSL_new(ctx);
     }
-    if (tls && BureauSelectIdentity(tls, pin) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) {
+    if (tls && BureauSelectIdentity(tls, pin) && SSL_set_fd(tls, fd) && BureauTLSConnect(tls)) {
         X509 *peer = SSL_get1_peer_certificate(tls);
         unsigned char *der = NULL;
         int length = peer ? i2d_X509(peer, &der) : 0;
@@ -353,6 +577,98 @@ NSData *BureauNativeCertificate(NSString *address, unsigned short port, NSData *
 
 BOOL BureauCompanionReachable(NSString *address, unsigned short port, NSData *certificate) {
     return certificate.length && [BureauNativeCertificate(address, port, BureauCertificateHash(certificate)) isEqual:certificate];
+}
+
+// Association v3 (companion docs/collage.md, « Première association native »): while the engine
+// request waits, this app proves on the channel that it saw the QR code. HMAC-SHA-256 of the key
+// drawn from the secret (libs/acciocode, Argon2id) over this connection's TLS exporter, role 'A';
+// the PC answers with its own, role 'P', only after approving the request of this certificate.
+static const char BureauAssocLabel[] = "EXPORTER-Accio-association-v3";
+static const char BureauAssocContext[] = "Accio PC association 3 preuve"; // with its final NUL
+
+static BOOL BureauAssociationMAC(NSData *key, uint8_t role, const uint8_t exporter[32], uint8_t out[32]) {
+    uint8_t message[sizeof(BureauAssocContext) + 1 + 32];
+    memcpy(message, BureauAssocContext, sizeof(BureauAssocContext));
+    message[sizeof(BureauAssocContext)] = role;
+    memcpy(message + sizeof(BureauAssocContext) + 1, exporter, 32);
+    size_t length = 0;
+    return key.length == 32 &&
+        EVP_Q_mac(NULL, "HMAC", NULL, "SHA256", NULL, key.bytes, 32, message, sizeof(message), out, 32, &length) != NULL &&
+        length == 32;
+}
+
+NSData *BureauAssociationProve(NSString *address, unsigned short port, NSData *fingerprint, NSData *key,
+                               BOOL *refused, BOOL *pinnedNow) {
+    if (refused) *refused = NO;
+    if (pinnedNow) *pinnedNow = NO;
+    if (fingerprint.length != 32 || key.length != 32) return nil;
+    NSData *cert = [AccioIdentite certificat], *keyData = [AccioIdentite cle];
+    if (!cert.length || !keyData.length) return nil;
+    // The PC may wait a few seconds for the engine request before it answers
+    int fd = BureauConnect(address, port, 12);
+    if (fd < 0) return nil;
+    BIO *certBio = BIO_new_mem_buf(cert.bytes, (int)cert.length);
+    BIO *keyBio = BIO_new_mem_buf(keyData.bytes, (int)keyData.length);
+    X509 *client = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *clientKey = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *tls = NULL;
+    NSData *result = nil;
+    __attribute__((objc_precise_lifetime)) NSData *pin = fingerprint;
+    if (ctx && client && clientKey && BureauTLSHybrid(ctx) &&
+        SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, clientKey) && SSL_CTX_check_private_key(ctx)) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyFingerprint, (__bridge void *)pin);
+        tls = SSL_new(ctx);
+    }
+    if (tls && BureauSelectIdentity(tls, pin) && SSL_set_fd(tls, fd) && BureauTLSConnect(tls)) {
+        X509 *peer = SSL_get1_peer_certificate(tls);
+        unsigned char *der = NULL;
+        int length = peer ? i2d_X509(peer, &der) : 0;
+        NSData *serverCert = length > 0 ? [NSData dataWithBytes:der length:(NSUInteger)length] : nil;
+        OPENSSL_free(der); X509_free(peer);
+        BOOL known = serverCert && BureauHostPQPin(serverCert) != nil;
+        uint8_t exporter[32], proof[32], expected[32];
+        if (serverCert && SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauAssocLabel,
+                                                     strlen(BureauAssocLabel), NULL, 0, 0) == 1 &&
+            BureauPQExchange(tls, serverCert) && BureauAssociationMAC(key, 'A', exporter, proof)) {
+            char line[12 + 64 + 2] = "ACCIOASSOC3 ";
+            for (int i = 0; i < 32; i++) snprintf(line + 12 + 2 * i, 3, "%02x", proof[i]);
+            line[12 + 64] = '\n';
+            char reply[96];
+            size_t used = 0;
+            BOOL complete = NO;
+            if (SSL_write(tls, line, 12 + 64 + 1) == 12 + 64 + 1) {
+                while (used < sizeof(reply) && SSL_read(tls, reply + used, 1) == 1) {
+                    if (reply[used] == '\n') { complete = YES; break; }
+                    used++;
+                }
+            }
+            uint8_t received[32];
+            BOOL readable = complete && used == 12 + 64 && memcmp(reply, "ACCIOASSOC3 ", 12) == 0;
+            for (int i = 0; readable && i < 32; i++) {
+                unsigned int byte = 0;
+                char pair[3] = {reply[12 + 2 * i], reply[13 + 2 * i], 0};
+                readable = isxdigit((unsigned char)pair[0]) && isxdigit((unsigned char)pair[1]) && sscanf(pair, "%2x", &byte) == 1;
+                received[i] = (uint8_t)byte;
+            }
+            if (readable && BureauAssociationMAC(key, 'P', exporter, expected) && CRYPTO_memcmp(received, expected, 32) == 0) {
+                result = serverCert;
+                if (pinnedNow) *pinnedNow = !known;
+                BureauDiagEvent(@"assoc_pc_prouve", nil);
+            } else if (complete) {
+                // A refusal, or a PC that cannot prove it saw the QR code: never kept
+                if (refused) *refused = YES;
+                BureauDiagEvent(readable ? @"assoc_pc_preuve_fausse" : @"assoc_refus", nil);
+            }
+            OPENSSL_cleanse(proof, sizeof(proof));
+            OPENSSL_cleanse(expected, sizeof(expected));
+        }
+        if (!result && serverCert && !known) BureauHostPQForget(serverCert);
+    }
+    SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(clientKey);
+    BIO_free(certBio); BIO_free(keyBio); close(fd);
+    return result;
 }
 
 NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *serverCert, NSData *payload, BOOL textReply, double timeoutSeconds) {
@@ -371,13 +687,13 @@ NSData *BureauHelperExchange(NSString *address, unsigned short port, NSData *ser
     NSData *result = nil;
     // Keep the pinned NSData alive for the complete SSL handshake.
     __attribute__((objc_precise_lifetime)) NSData *pin = serverCert;
-    if (ctx && client && key && SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+    if (ctx && client && key && BureauTLSHybrid(ctx) &&
         SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, key) && SSL_CTX_check_private_key(ctx)) {
         SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
         SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
         tls = SSL_new(ctx);
     }
-    if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1 &&
+    if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && BureauSecureConnect(tls, pin) &&
         SSL_write(tls, payload.bytes, (int)payload.length) == (int)payload.length) {
         char line[48];
         size_t used = 0;
@@ -419,6 +735,494 @@ NSString *BureauHelperRequest(NSString *address, unsigned short port, NSData *se
 }
 
 #import "BureauCanal.h"
+
+// Manual code (companion docs/collage.md, « Code manuel d'association »). This app does not know
+// the PC's certificate yet: hybrid TLS with this app's device certificate, the PC's certificate
+// taken as it comes (its handshake signature is still checked) and trusted only once the PC has
+// proved the code. The PC sends a salt, deriveKey draws the key from the code and that salt
+// (libs/acciocode, Argon2id), and both proofs are HMAC-SHA-256 over this connection's TLS
+// exporter, as in the association v3. The PC then sends what its QR code carries.
+static const char BureauCodeLabel[] = "EXPORTER-Accio-code-v2";
+static const char BureauCodePrefix[] = "ACCIOCODE2 ";
+
+static int BureauCodeAnyPC(X509_STORE_CTX *store, void *context) {
+    (void)context;
+    return X509_STORE_CTX_get0_cert(store) != NULL;
+}
+
+// One line without its '\n'; NO when cut, too long or absent.
+static BOOL BureauCodeLine(SSL *tls, NSMutableData *line, size_t limit) {
+    char byte = 0;
+    line.length = 0;
+    while (line.length <= limit && SSL_read(tls, &byte, 1) == 1) {
+        if (byte == '\n') return YES;
+        [line appendBytes:&byte length:1];
+    }
+    return NO;
+}
+
+static BOOL BureauCodeHex(NSData *line, size_t offset, uint8_t *out, size_t count) {
+    const char *text = line.bytes;
+    if (line.length != offset + 2 * count) return NO;
+    for (size_t i = 0; i < count; i++) {
+        unsigned int byte = 0;
+        char pair[3] = {text[offset + 2 * i], text[offset + 2 * i + 1], 0};
+        if (!isxdigit((unsigned char)pair[0]) || !isxdigit((unsigned char)pair[1]) || sscanf(pair, "%2x", &byte) != 1) return NO;
+        out[i] = (uint8_t)byte;
+    }
+    return YES;
+}
+
+// "ACCIOCODE2 aucun | faux <n> | annule | refus": the PC's answer, or -1 for anything else.
+static int BureauCodeRefusal(NSData *line, uint32_t *remaining) {
+    const size_t start = sizeof(BureauCodePrefix) - 1;
+    if (line.length <= start || memcmp(line.bytes, BureauCodePrefix, start) != 0) return -1;
+    NSString *rest = [[NSString alloc] initWithBytes:(const char *)line.bytes + start length:line.length - start
+                                            encoding:NSASCIIStringEncoding];
+    if ([rest isEqual:@"aucun"]) return BureauCodeNone;
+    if ([rest isEqual:@"annule"]) return BureauCodeCancelled;
+    if ([rest isEqual:@"refus"]) return BureauCodeUnreadable;
+    if ([rest hasPrefix:@"faux "] && rest.length > 5 && rest.length <= 7) {
+        NSString *count = [rest substringFromIndex:5];
+        if ([count rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) return -1;
+        if (remaining) *remaining = (uint32_t)count.intValue;
+        return BureauCodeWrong;
+    }
+    return -1;
+}
+
+BureauCodeResult BureauManualCode(NSString *address, unsigned short port,
+                                  BOOL (^deriveKey)(const uint8_t salt[16], uint8_t key[32]),
+                                  NSData **content, uint32_t *remaining) {
+    if (content) *content = nil;
+    if (remaining) *remaining = 0;
+    NSData *cert = [AccioIdentite certificat], *keyData = [AccioIdentite cle];
+    if (!cert.length || !keyData.length || !deriveKey) return BureauCodeNetwork;
+    // Argon2id on the PC and here: the companion allows 30 s per read
+    int fd = BureauConnect(address, port, 30);
+    if (fd < 0) return BureauCodeNetwork;
+    BIO *certBio = BIO_new_mem_buf(cert.bytes, (int)cert.length);
+    BIO *keyBio = BIO_new_mem_buf(keyData.bytes, (int)keyData.length);
+    X509 *client = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *clientKey = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *tls = NULL;
+    BureauCodeResult result = BureauCodeNetwork;
+    if (ctx && client && clientKey && BureauTLSHybrid(ctx) &&
+        SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, clientKey) && SSL_CTX_check_private_key(ctx)) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        SSL_CTX_set_cert_verify_callback(ctx, BureauCodeAnyPC, NULL);
+        tls = SSL_new(ctx);
+    }
+    if (tls && SSL_set_fd(tls, fd) && BureauTLSConnect(tls)) {
+        X509 *peer = SSL_get1_peer_certificate(tls);
+        unsigned char *der = NULL;
+        int length = peer ? i2d_X509(peer, &der) : 0;
+        NSData *serverCert = length > 0 ? [NSData dataWithBytes:der length:(NSUInteger)length] : nil;
+        OPENSSL_free(der); X509_free(peer);
+        BOOL known = serverCert && BureauHostPQPin(serverCert) != nil;
+        uint8_t exporter[32], salt[16], keyBytes[32], proof[32], expected[32];
+        NSData *key = [NSData dataWithBytesNoCopy:keyBytes length:sizeof(keyBytes) freeWhenDone:NO];
+        NSMutableData *line = [NSMutableData data];
+        const size_t start = sizeof(BureauCodePrefix) - 1;
+        if (serverCert && SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauCodeLabel,
+                                                     strlen(BureauCodeLabel), NULL, 0, 0) == 1 &&
+            BureauPQExchange(tls, serverCert) && SSL_write(tls, "ACCIOCODE2\n", 11) == 11 &&
+            BureauCodeLine(tls, line, 96)) {
+            int refusal = BureauCodeRefusal(line, remaining);
+            if (refusal >= 0) {
+                result = (BureauCodeResult)refusal;
+            } else if (!BureauCodeHex(line, start, salt, sizeof(salt)) || !deriveKey(salt, keyBytes)) {
+                result = BureauCodeUnreadable;
+            } else if (BureauAssociationMAC(key, 'A', exporter, proof)) {
+                char out[11 + 64 + 2] = "ACCIOCODE2 ";
+                for (int i = 0; i < 32; i++) snprintf(out + 11 + 2 * i, 3, "%02x", proof[i]);
+                out[11 + 64] = '\n';
+                result = BureauCodeUnreadable;
+                if (SSL_write(tls, out, 11 + 64 + 1) != 11 + 64 + 1 || !BureauCodeLine(tls, line, 96)) {
+                    result = BureauCodeNetwork;
+                } else if ((refusal = BureauCodeRefusal(line, remaining)) >= 0) {
+                    result = (BureauCodeResult)refusal;
+                } else if (!BureauCodeHex(line, start, proof, sizeof(proof)) ||
+                           !BureauAssociationMAC(key, 'P', exporter, expected) || CRYPTO_memcmp(proof, expected, 32) != 0) {
+                    // Nothing from a PC that cannot prove the code
+                    result = BureauCodeWrongPC;
+                    BureauDiagEvent(@"code_pc_preuve_fausse", nil);
+                } else if (!BureauCodeLine(tls, line, 4096)) {
+                    result = BureauCodeNetwork;
+                } else {
+                    if (content) *content = [line copy];
+                    result = BureauCodeReceived;
+                }
+            }
+            OPENSSL_cleanse(keyBytes, sizeof(keyBytes));
+            OPENSSL_cleanse(proof, sizeof(proof));
+            OPENSSL_cleanse(expected, sizeof(expected));
+        }
+        if (result != BureauCodeReceived && serverCert && !known) BureauHostPQForget(serverCert);
+    }
+    SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(clientKey);
+    BIO_free(certBio); BIO_free(keyBio); close(fd);
+    return result;
+}
+
+// Owner key (companion docs/collage.md, « Clé de propriétaire (ACCIOPROP1) »). Signatures are pure
+// ML-DSA-87 without FIPS 204 context over "Accio PC proprietaire v1\0" ‖ act ‖ a ‖ b (32 bytes
+// each). One request per hybrid TLS connection, after the ACCIOPQ1 proof of both ends; acts other
+// than the attestation are bound to the connection by its TLS exporter.
+#include <openssl/core_names.h>
+#include <openssl/params.h>
+
+static const char BureauOwnerLabel[] = "EXPORTER-Accio-proprietaire-v1";
+static const char BureauOwnerContext[] = "Accio PC proprietaire v1"; // signed with its final NUL
+enum { BureauOwnerPublicSize = 2592 };
+
+// ML-DSA-87 key of a 32-byte seed (FIPS 204 KeyGen_internal), as aws-lc does on the PC.
+static EVP_PKEY *BureauOwnerKey(NSData *seed) {
+    if (seed.length != 32) return NULL;
+    uint8_t bytes[32];
+    memcpy(bytes, seed.bytes, sizeof(bytes));
+    OSSL_PARAM params[2] = {
+        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_DSA_SEED, bytes, sizeof(bytes)),
+        OSSL_PARAM_construct_end(),
+    };
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "ML-DSA-87", NULL);
+    EVP_PKEY *key = NULL;
+    if (!ctx || EVP_PKEY_keygen_init(ctx) != 1 || EVP_PKEY_CTX_set_params(ctx, params) != 1 ||
+        EVP_PKEY_generate(ctx, &key) != 1) {
+        EVP_PKEY_free(key);
+        key = NULL;
+    }
+    EVP_PKEY_CTX_free(ctx);
+    OPENSSL_cleanse(bytes, sizeof(bytes));
+    return key;
+}
+
+static NSData *BureauOwnerPublic(EVP_PKEY *key) {
+    NSMutableData *raw = [NSMutableData dataWithLength:BureauOwnerPublicSize];
+    size_t length = raw.length;
+    if (!key || EVP_PKEY_get_raw_public_key(key, raw.mutableBytes, &length) != 1 || length != BureauOwnerPublicSize) return nil;
+    return raw;
+}
+
+static NSData *BureauOwnerMessage(uint8_t act, const uint8_t a[32], const uint8_t b[32]) {
+    NSMutableData *message = [NSMutableData dataWithBytes:BureauOwnerContext length:sizeof(BureauOwnerContext)];
+    [message appendBytes:&act length:1];
+    [message appendBytes:a length:32];
+    [message appendBytes:b length:32];
+    return message;
+}
+
+static NSData *BureauOwnerSign(EVP_PKEY *key, uint8_t act, const uint8_t a[32], const uint8_t b[32]) {
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    NSMutableData *signature = [NSMutableData dataWithLength:BureauPQSignature];
+    size_t length = signature.length;
+    NSData *message = BureauOwnerMessage(act, a, b);
+    BOOL signed_ = key && ctx && EVP_DigestSignInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1 &&
+        EVP_DigestSign(ctx, signature.mutableBytes, &length, message.bytes, message.length) == 1 &&
+        length == BureauPQSignature;
+    EVP_MD_CTX_free(ctx);
+    return signed_ ? signature : nil;
+}
+
+static BOOL BureauOwnerVerify(NSData *publicKey, uint8_t act, const uint8_t a[32], const uint8_t b[32], NSData *signature) {
+    EVP_PKEY *key = publicKey.length == BureauOwnerPublicSize ?
+        EVP_PKEY_new_raw_public_key_ex(NULL, "ML-DSA-87", NULL, publicKey.bytes, publicKey.length) : NULL;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    NSData *message = BureauOwnerMessage(act, a, b);
+    BOOL valid = key && ctx && signature.length == BureauPQSignature &&
+        EVP_DigestVerifyInit_ex(ctx, NULL, NULL, NULL, NULL, key, NULL) == 1 &&
+        EVP_DigestVerify(ctx, signature.bytes, signature.length, message.bytes, message.length) == 1;
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return valid;
+}
+
+static NSString *BureauOwnerHex(NSData *data) {
+    NSMutableString *text = [NSMutableString stringWithCapacity:data.length * 2];
+    for (NSUInteger i = 0; i < data.length; i++) [text appendFormat:@"%02x", ((const uint8_t *)data.bytes)[i]];
+    return text;
+}
+
+static NSData *BureauDeviceHash(X509 *client) {
+    unsigned char *der = NULL;
+    int length = client ? i2d_X509(client, &der) : 0;
+    NSData *hash = length > 0 ? BureauCertificateHash([NSData dataWithBytes:der length:(NSUInteger)length]) : nil;
+    OPENSSL_free(der);
+    return hash;
+}
+
+NSData *BureauFingerprint(NSData *certificate) {
+    return BureauCertificateHash(certificate);
+}
+
+NSData *BureauDeviceFingerprint(void) {
+    NSData *cert = [AccioIdentite certificat];
+    BIO *bio = cert.length ? BIO_new_mem_buf(cert.bytes, (int)cert.length) : NULL;
+    X509 *client = bio ? PEM_read_bio_X509(bio, NULL, NULL, NULL) : NULL;
+    NSData *hash = BureauDeviceHash(client);
+    X509_free(client);
+    BIO_free(bio);
+    return hash;
+}
+
+NSData *BureauOwnerIdentifier(NSData *seed) {
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *publicKey = BureauOwnerPublic(key);
+    EVP_PKEY_free(key);
+    return BureauCertificateHash(publicKey);
+}
+
+// What a request does once connected: the PC's channel certificate, the owner exporter of this
+// connection and this app's device fingerprint.
+typedef BureauOwnerResult (^BureauOwnerExchange)(SSL *tls, NSData *serverCert, const uint8_t exporter[32], NSData *device);
+
+// One owner request: hybrid TLS with this app's device certificate, the PC pinned by serverCert
+// or, when nil (a PC not paired yet), taken as it comes (its handshake signature still checked)
+// and trusted only through the owner's attestation; then the hybrid proof of both ends. The PC's
+// ML-DSA-87 key seen first here is forgotten unless the request succeeds.
+static BureauOwnerResult BureauOwnerRequest(NSString *address, unsigned short port, NSData *serverCert,
+                                            double timeoutSeconds, BureauOwnerExchange exchange) {
+    NSData *cert = [AccioIdentite certificat], *keyData = [AccioIdentite cle];
+    if (!cert.length || !keyData.length) return BureauOwnerUnreadable;
+    int fd = BureauConnect(address, port, timeoutSeconds);
+    if (fd < 0) return BureauOwnerNetwork;
+    BIO *certBio = BIO_new_mem_buf(cert.bytes, (int)cert.length);
+    BIO *keyBio = BIO_new_mem_buf(keyData.bytes, (int)keyData.length);
+    X509 *client = certBio ? PEM_read_bio_X509(certBio, NULL, NULL, NULL) : NULL;
+    EVP_PKEY *clientKey = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
+    NSData *device = BureauDeviceHash(client);
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL *tls = NULL;
+    BureauOwnerResult result = BureauOwnerNetwork;
+    __attribute__((objc_precise_lifetime)) NSData *pin = serverCert;
+    if (ctx && client && clientKey && device && BureauTLSHybrid(ctx) &&
+        SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, clientKey) && SSL_CTX_check_private_key(ctx)) {
+        SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+        if (pin) SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
+        else SSL_CTX_set_cert_verify_callback(ctx, BureauCodeAnyPC, NULL);
+        tls = SSL_new(ctx);
+    }
+    if (tls && (!pin || BureauSelectIdentity(tls, BureauCertificateHash(pin))) && SSL_set_fd(tls, fd) &&
+        BureauTLSConnect(tls)) {
+        X509 *peer = SSL_get1_peer_certificate(tls);
+        unsigned char *der = NULL;
+        int length = peer ? i2d_X509(peer, &der) : 0;
+        NSData *actual = length > 0 ? [NSData dataWithBytes:der length:(NSUInteger)length] : nil;
+        OPENSSL_free(der); X509_free(peer);
+        BOOL known = actual && BureauHostPQPin(actual) != nil;
+        uint8_t exporter[32];
+        if (actual && (!pin || [actual isEqual:pin]) && BureauPQExchange(tls, actual) &&
+            SSL_export_keying_material(tls, exporter, sizeof(exporter), BureauOwnerLabel, strlen(BureauOwnerLabel),
+                                       NULL, 0, 0) == 1) {
+            result = exchange(tls, actual, exporter, device);
+        }
+        if (result != BureauOwnerDone && !pin && actual && !known) BureauHostPQForget(actual);
+    }
+    SSL_free(tls); SSL_CTX_free(ctx); X509_free(client); EVP_PKEY_free(clientKey);
+    BIO_free(certBio); BIO_free(keyBio); close(fd);
+    return result;
+}
+
+static BOOL BureauOwnerSend(SSL *tls, NSString *line, NSArray<NSData *> *parts) {
+    NSMutableData *out = [[line dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
+    for (NSData *part in parts) [out appendData:part];
+    return out.length && out.length <= INT_MAX && SSL_write(tls, out.bytes, (int)out.length) == (int)out.length;
+}
+
+// "ACCIOPROP1 <answer>": the answer, nil when cut or anything else.
+static NSString *BureauOwnerAnswer(SSL *tls) {
+    NSMutableData *line = [NSMutableData data];
+    if (!BureauCodeLine(tls, line, 96)) return nil;
+    NSString *text = [[NSString alloc] initWithData:line encoding:NSASCIIStringEncoding];
+    return [text hasPrefix:@"ACCIOPROP1 "] ? [text substringFromIndex:11] : nil;
+}
+
+static BureauOwnerResult BureauOwnerStatus(NSString *answer) {
+    if ([answer isEqual:@"ok"]) return BureauOwnerDone;
+    if ([answer isEqual:@"refus"]) return BureauOwnerRefused;
+    if ([answer isEqual:@"inconnu"]) return BureauOwnerUnknown;
+    if ([answer isEqual:@"retire"]) return BureauOwnerRemoved;
+    return answer ? BureauOwnerUnreadable : BureauOwnerNetwork;
+}
+
+// The PC's identity as the owner attests it: SHA-256 of the ML-DSA-87 certificate it proved on this
+// connection, SHA-256 of its channel certificate (the engine's).
+static BOOL BureauOwnerAttested(NSData *serverCert, NSData **pq, NSData **engine) {
+    *pq = BureauHostPQPin(serverCert);
+    *engine = BureauCertificateHash(serverCert);
+    return *pq && *engine;
+}
+
+BureauOwnerResult BureauOwnerRegister(NSString *address, unsigned short port, NSData *serverCert, NSData *seed) {
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *publicKey = BureauOwnerPublic(key);
+    BureauOwnerResult result = BureauOwnerUnreadable;
+    if (serverCert.length && publicKey) {
+        result = BureauOwnerRequest(address, port, serverCert, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+            (void)exporter; (void)device;
+            NSData *pq = nil, *engine = nil;
+            if (!BureauOwnerAttested(pc, &pq, &engine)) return BureauOwnerUnreadable;
+            NSData *attestation = BureauOwnerSign(key, 'P', pq.bytes, engine.bytes);
+            if (!attestation) return BureauOwnerUnreadable;
+            NSString *line = [NSString stringWithFormat:@"ACCIOPROP1 enregistrer %u\n", (unsigned)(publicKey.length + attestation.length)];
+            if (!BureauOwnerSend(tls, line, @[publicKey, attestation])) return BureauOwnerNetwork;
+            return BureauOwnerStatus(BureauOwnerAnswer(tls));
+        });
+    }
+    EVP_PKEY_free(key);
+    if (result == BureauOwnerDone) BureauDiagEvent(@"proprietaire_enregistre", nil);
+    return result;
+}
+
+BureauOwnerResult BureauOwnerFind(NSString *address, unsigned short port, NSData *seed,
+                                  NSString **name, NSData **certificate) {
+    if (name) *name = nil;
+    if (certificate) *certificate = nil;
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *publicKey = BureauOwnerPublic(key);
+    EVP_PKEY_free(key);
+    NSData *owner = BureauCertificateHash(publicKey);
+    if (!owner) return BureauOwnerUnreadable;
+    __block NSString *foundName = nil;
+    __block NSData *found = nil;
+    BureauOwnerResult result = BureauOwnerRequest(address, port, nil, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+        (void)exporter; (void)device;
+        if (!BureauOwnerSend(tls, [NSString stringWithFormat:@"ACCIOPROP1 attestation %@\n", BureauOwnerHex(owner)], @[])) {
+            return BureauOwnerNetwork;
+        }
+        NSString *answer = BureauOwnerAnswer(tls);
+        if (![answer isEqual:[NSString stringWithFormat:@"attestation %d", BureauPQSignature]]) return BureauOwnerStatus(answer);
+        NSMutableData *attestation = [NSMutableData dataWithLength:BureauPQSignature];
+        NSMutableData *line = [NSMutableData data];
+        if (!BureauSSLReadAll(tls, attestation.mutableBytes, attestation.length) || !BureauCodeLine(tls, line, 4096)) {
+            return BureauOwnerNetwork;
+        }
+        NSDictionary *about = [NSJSONSerialization JSONObjectWithData:line options:0 error:nil];
+        NSString *pcName = [about isKindOfClass:NSDictionary.class] ? about[@"nom"] : nil;
+        NSString *fingerprint = [about isKindOfClass:NSDictionary.class] ? about[@"empreinte"] : nil;
+        NSData *pq = nil, *engine = nil;
+        if (![fingerprint isKindOfClass:NSString.class]) return BureauOwnerUnreadable;
+        // Never a PC the owner did not attest, or the attestation of another PC
+        if (!BureauOwnerAttested(pc, &pq, &engine) || ![fingerprint.lowercaseString isEqual:BureauOwnerHex(engine)] ||
+            !BureauOwnerVerify(publicKey, 'P', pq.bytes, engine.bytes, attestation)) {
+            BureauDiagEvent(@"proprietaire_attestation_fausse", nil);
+            return BureauOwnerWrongPC;
+        }
+        foundName = [pcName isKindOfClass:NSString.class] && pcName.length ? pcName : nil;
+        found = pc;
+        return BureauOwnerDone;
+    });
+    if (result == BureauOwnerDone) {
+        if (name) *name = foundName;
+        if (certificate) *certificate = found;
+    }
+    return result;
+}
+
+BureauOwnerResult BureauOwnerAdmit(NSString *address, unsigned short port, NSData *serverCert, NSData *seed) {
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *owner = BureauCertificateHash(BureauOwnerPublic(key));
+    BureauOwnerResult result = BureauOwnerUnreadable;
+    // The PC waits up to 8 s for the engine request before it answers
+    if (serverCert.length && owner) {
+        result = BureauOwnerRequest(address, port, serverCert, 15, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+            (void)pc;
+            NSData *signature = BureauOwnerSign(key, 'A', exporter, device.bytes);
+            if (!signature) return BureauOwnerUnreadable;
+            NSString *line = [NSString stringWithFormat:@"ACCIOPROP1 admettre %@ %u\n", BureauOwnerHex(owner), (unsigned)signature.length];
+            if (!BureauOwnerSend(tls, line, @[signature])) return BureauOwnerNetwork;
+            return BureauOwnerStatus(BureauOwnerAnswer(tls));
+        });
+    }
+    EVP_PKEY_free(key);
+    BureauDiagEvent(@"proprietaire_admission", @{@"r": @(result)});
+    return result;
+}
+
+BureauOwnerResult BureauOwnerDevices(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                     NSArray<NSDictionary *> **devices) {
+    if (devices) *devices = nil;
+    NSData *owner = BureauOwnerIdentifier(seed);
+    if (!serverCert.length || !owner) return BureauOwnerUnreadable;
+    __block NSArray *list = nil;
+    BureauOwnerResult result = BureauOwnerRequest(address, port, serverCert, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+        (void)pc; (void)exporter; (void)device;
+        if (!BureauOwnerSend(tls, [NSString stringWithFormat:@"ACCIOPROP1 appareils %@\n", BureauOwnerHex(owner)], @[])) {
+            return BureauOwnerNetwork;
+        }
+        NSString *answer = BureauOwnerAnswer(tls);
+        if (![answer hasPrefix:@"appareils "]) return BureauOwnerStatus(answer);
+        NSString *size = [answer substringFromIndex:10];
+        if (!size.length || size.length > 6 ||
+            [size rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) {
+            return BureauOwnerUnreadable;
+        }
+        if (size.integerValue > 64 * 1024) return BureauOwnerUnreadable;
+        NSMutableData *body = [NSMutableData dataWithLength:(NSUInteger)size.integerValue];
+        if (!BureauSSLReadAll(tls, body.mutableBytes, body.length)) return BureauOwnerNetwork;
+        NSArray *parsed = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil];
+        if (![parsed isKindOfClass:NSArray.class]) return BureauOwnerUnreadable;
+        NSMutableArray *kept = [NSMutableArray array];
+        for (NSDictionary *entry in parsed) {
+            if (![entry isKindOfClass:NSDictionary.class] || ![entry[@"id"] isKindOfClass:NSString.class] ||
+                [entry[@"id"] length] != 64) continue;
+            [kept addObject:entry];
+        }
+        list = kept;
+        return BureauOwnerDone;
+    });
+    if (result == BureauOwnerDone && devices) *devices = list;
+    return result;
+}
+
+BureauOwnerResult BureauOwnerRemove(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                    NSData *device) {
+    EVP_PKEY *key = BureauOwnerKey(seed);
+    NSData *owner = BureauCertificateHash(BureauOwnerPublic(key));
+    BureauOwnerResult result = BureauOwnerUnreadable;
+    if (serverCert.length && owner && device.length == 32) {
+        result = BureauOwnerRequest(address, port, serverCert, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *mine) {
+            (void)pc; (void)mine;
+            NSData *signature = BureauOwnerSign(key, 'X', exporter, device.bytes);
+            if (!signature) return BureauOwnerUnreadable;
+            NSString *line = [NSString stringWithFormat:@"ACCIOPROP1 retirer %@ %@ %u\n", BureauOwnerHex(owner),
+                              BureauOwnerHex(device), (unsigned)signature.length];
+            if (!BureauOwnerSend(tls, line, @[signature])) return BureauOwnerNetwork;
+            return BureauOwnerStatus(BureauOwnerAnswer(tls));
+        });
+    }
+    EVP_PKEY_free(key);
+    BureauDiagEvent(@"proprietaire_retrait", @{@"r": @(result)});
+    return result;
+}
+
+BureauOwnerResult BureauOwnerReplace(NSString *address, unsigned short port, NSData *serverCert, NSData *seed,
+                                     NSData *newSeed) {
+    EVP_PKEY *key = BureauOwnerKey(seed), *newKey = BureauOwnerKey(newSeed);
+    NSData *owner = BureauCertificateHash(BureauOwnerPublic(key));
+    NSData *newPublic = BureauOwnerPublic(newKey);
+    NSData *newOwner = BureauCertificateHash(newPublic);
+    BureauOwnerResult result = BureauOwnerUnreadable;
+    if (serverCert.length && owner && newOwner && ![owner isEqual:newOwner]) {
+        result = BureauOwnerRequest(address, port, serverCert, 10, ^BureauOwnerResult(SSL *tls, NSData *pc, const uint8_t *exporter, NSData *device) {
+            (void)device;
+            NSData *pq = nil, *engine = nil;
+            if (!BureauOwnerAttested(pc, &pq, &engine)) return BureauOwnerUnreadable;
+            NSData *attestation = BureauOwnerSign(newKey, 'P', pq.bytes, engine.bytes);
+            NSData *signature = BureauOwnerSign(key, 'R', exporter, newOwner.bytes);
+            if (!attestation || !signature) return BureauOwnerUnreadable;
+            NSString *line = [NSString stringWithFormat:@"ACCIOPROP1 remplacer %@ %u\n", BureauOwnerHex(owner),
+                              (unsigned)(newPublic.length + attestation.length + signature.length)];
+            if (!BureauOwnerSend(tls, line, @[newPublic, attestation, signature])) return BureauOwnerNetwork;
+            return BureauOwnerStatus(BureauOwnerAnswer(tls));
+        });
+    }
+    EVP_PKEY_free(key);
+    EVP_PKEY_free(newKey);
+    BureauDiagEvent(@"proprietaire_remplacement", @{@"r": @(result)});
+    return result;
+}
 
 NSData *BureauNativePin(NSDictionary *transport) {
     if (![transport isKindOfClass:NSDictionary.class]) return nil;
@@ -722,14 +1526,15 @@ static NSData *BureauCanalJSON(NSDictionary *message) {
                 EVP_PKEY *key = keyBio ? PEM_read_bio_PrivateKey(keyBio, NULL, NULL, NULL) : NULL;
                 SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
                 SSL *tls = NULL;
-                if (ctx && client && key && pin.length && SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION) &&
+                if (ctx && client && key && pin.length && BureauTLSHybrid(ctx) &&
                     SSL_CTX_use_certificate(ctx, client) && SSL_CTX_use_PrivateKey(ctx, key) && SSL_CTX_check_private_key(ctx)) {
                     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
                     SSL_CTX_set_cert_verify_callback(ctx, BureauVerifyPeer, (__bridge void *)pin);
                     tls = SSL_new(ctx);
                 }
                 NSTimeInterval start = BureauCanalNow();
-                if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) && SSL_connect(tls) == 1) {
+                if (tls && BureauSelectIdentity(tls, BureauCertificateHash(pin)) && SSL_set_fd(tls, fd) &&
+                    BureauSecureConnect(tls, pin)) {
                     [_lock lock]; _connectedAddress = addressPort; [_lock unlock];
                     [self exchange:tls socket:fd];
                 }

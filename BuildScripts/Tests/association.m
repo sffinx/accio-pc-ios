@@ -33,30 +33,48 @@ int main(void) {
             NSData *bad = [NSData dataWithBytes:&address length:sizeof(address)];
             CHECK(BureauNativeCodeCandidates(@[bad], 52998, proto).count == 0);
         }
-        NSString *body = @"ABCDEFGHIJKLMNOP:AAAAAAAAAAAAAAAAAAAAAAAAAA:1234:7F000001";
-        for (int version = 1; version <= 3; version++) {
+        // QR v3: secret, fingerprint, address, optional port. Versions 1 and 2 are older
+        // companions (update the PC), 4 and later a newer one (update the app).
+        NSString *body = @"ABCDEFGHIJKLMNOP:AAAAAAAAAAAAAAAAAAAAAAAAAA:7F000001";
+        for (int version = 1; version <= 4; version++) {
             BOOL newer = NO;
-            BureauAssociation *a = [BureauAssociation associationFromQRCode:
-                [NSString stringWithFormat:@"ACCIO:%d:%@", version, body] newer:&newer];
-            if (version == 3) { CHECK(!a && newer); continue; }
-            CHECK(a && !newer && a.native == (version == 2));
+            NSString *qr = [NSString stringWithFormat:@"ACCIO:%d:%@", version, body];
+            BureauAssociation *a = [BureauAssociation associationFromQRCode:qr newer:&newer];
+            CHECK([BureauAssociation isOlderQRCode:qr] == (version < 3));
+            if (version != 3) { CHECK(!a && newer == (version == 4)); continue; }
+            CHECK(a && !newer && a.native && !a.manual);
             CHECK(a.port == 48989 && a.fingerprint.length == 16 && [a.address isEqual:@"127.0.0.1"]);
-            CHECK([a.token isEqual:@"ABCDEFGHIJKLMNOP"] && [a.pin isEqual:@"1234"]);
+            CHECK([a.secret isEqual:@"ABCDEFGHIJKLMNOP"]);
         }
+        NSString *withPort = [NSString stringWithFormat:@"ACCIO:3:%@:51989", body];
+        CHECK([BureauAssociation associationFromQRCode:withPort newer:NULL].port == 51989);
+        // The version 2 layout (with the 4-digit code) is not read as version 3
+        CHECK(![BureauAssociation associationFromQRCode:@"ACCIO:3:ABCDEFGHIJKLMNOP:AAAAAAAAAAAAAAAAAAAAAAAAAA:1234:7F000001" newer:NULL]);
+        for (NSString *qr in @[@"ACCIO:3:ABCDEFGHIJKLMNO:AAAAAAAAAAAAAAAAAAAAAAAAAA:7F000001",
+                               @"ACCIO:3:ABCDEFGHIJKLMNO1:AAAAAAAAAAAAAAAAAAAAAAAAAA:7F000001",
+                               @"ACCIO:3:ABCDEFGHIJKLMNOP:AAAAAAAAAAAAAAAAAAAAAAAAAB:7F000001",
+                               @"ACCIO:3:ABCDEFGHIJKLMNOP:AAAAAAAAAAAAAAAAAAAAAAAAAA:7F00000G"])
+            CHECK(![BureauAssociation associationFromQRCode:qr newer:NULL]);
         for (NSString *port in @[@"0", @"3", @"65527", @"65536", @"-1", @"abc"]) {
-            NSString *qr = [NSString stringWithFormat:@"ACCIO:2:%@:%@", body, port];
+            NSString *qr = [NSString stringWithFormat:@"ACCIO:3:%@:%@", body, port];
             CHECK(![BureauAssociation associationFromQRCode:qr newer:NULL]);
         }
-        NSMutableDictionary *box = [@{@"jeton":@"ABCDEFGHIJKLMNOP", @"empreinte":[@"ab" stringByPaddingToLength:64 withString:@"ab" startingAtIndex:0],
-            @"code":@"1234", @"port":@51989, @"nom":@"Bureau"} mutableCopy];
-        for (id engine in @[NSNull.null, @"historique", @"natif", @"autre", @42]) {
+        // Manual code box: the same secret and the complete fingerprint, native engine only
+        NSMutableDictionary *box = [@{@"secret":@"ABCDEFGHIJKLMNOP", @"empreinte":[@"ab" stringByPaddingToLength:64 withString:@"ab" startingAtIndex:0],
+            @"port":@51989, @"nom":@"Bureau", @"moteur":@"natif"} mutableCopy];
+        NSData *data = [NSJSONSerialization dataWithJSONObject:box options:0 error:NULL];
+        BureauAssociation *manual = [BureauAssociation associationFromBox:data address:@"127.0.0.1"];
+        CHECK(manual && manual.manual && manual.native && manual.fingerprint.length == 32 && [manual.secret isEqual:@"ABCDEFGHIJKLMNOP"]);
+        CHECK(manual.port == 51989 && [manual.name isEqual:@"Bureau"]);
+        for (id engine in @[NSNull.null, @"historique", @"autre", @42]) {
             if (engine == NSNull.null) [box removeObjectForKey:@"moteur"];
             else box[@"moteur"] = engine;
-            NSData *data = [NSJSONSerialization dataWithJSONObject:box options:0 error:NULL];
-            BureauAssociation *a = [BureauAssociation associationFromBox:data address:@"127.0.0.1"];
-            if ([engine isEqual:@"autre"] || [engine isEqual:@42]) CHECK(!a);
-            else CHECK(a && a.manual && a.fingerprint.length == 32 && a.native == [engine isEqual:@"natif"]);
+            CHECK(![BureauAssociation associationFromBox:[NSJSONSerialization dataWithJSONObject:box options:0 error:NULL] address:@"127.0.0.1"]);
         }
-        puts("Association : découverte native indépendante des PC connus, ports, QR, code et refus des annonces invalides vérifiés.");
+        box[@"moteur"] = @"natif";
+        [box removeObjectForKey:@"secret"];
+        box[@"jeton"] = @"ABCDEFGHIJKLMNOP";
+        CHECK(![BureauAssociation associationFromBox:[NSJSONSerialization dataWithJSONObject:box options:0 error:NULL] address:@"127.0.0.1"]);
+        puts("Association : découverte native indépendante des PC connus, ports, QR v3, boîte du code et refus des annonces invalides vérifiés.");
     }
 }
