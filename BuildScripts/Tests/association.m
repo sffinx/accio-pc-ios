@@ -46,7 +46,8 @@ int main(void) {
             CHECK(a.port == 48989 && a.fingerprint.length == 16 && [a.address isEqual:@"127.0.0.1"]);
             CHECK([a.secret isEqual:@"ABCDEFGHIJKLMNOP"]);
         }
-        CHECK([BureauAssociation associationFromQRCode:[NSString stringWithFormat:@"ACCIO:3:%@:51989", body] newer:NULL].port == 51989);
+        NSString *withPort = [NSString stringWithFormat:@"ACCIO:3:%@:51989", body];
+        CHECK([BureauAssociation associationFromQRCode:withPort newer:NULL].port == 51989);
         // The version 2 layout (with the 4-digit code) is not read as version 3
         CHECK(![BureauAssociation associationFromQRCode:@"ACCIO:3:ABCDEFGHIJKLMNOP:AAAAAAAAAAAAAAAAAAAAAAAAAA:1234:7F000001" newer:NULL]);
         for (NSString *qr in @[@"ACCIO:3:ABCDEFGHIJKLMNO:AAAAAAAAAAAAAAAAAAAAAAAAAA:7F000001",
