@@ -23,4 +23,19 @@ bool accio_association_preuve(const uint8_t *cle, uint8_t role, const uint8_t *e
 // Vrai si preuve (32 octets) est celle de role sur cet exportateur (temps constant).
 bool accio_association_verifier(const uint8_t *cle, uint8_t role, const uint8_t *exportateur, const uint8_t *preuve);
 
+// Phrase de secours (BIP-39, liste française) et clé de propriétaire (docs/collage.md du
+// compagnon, « Clé de propriétaire »). Les 12 mots de l'entropie (16 octets), séparés par une
+// espace, en UTF-8 aux accents décomposés, zéro final compris dans max (256 suffisent).
+bool accio_phrase_mots(const uint8_t *entropie, char *sortie, size_t max);
+// Phrase tapée → entropie (16 octets) : 12 mots entiers ou leurs 4 premières lettres, accents et
+// majuscules libres. Faux si un mot est inconnu ou ambigu, ou si la somme de contrôle est fausse.
+bool accio_phrase_entropie(const char *saisie, uint8_t *entropie);
+// Au plus nombre mots de la liste qui commencent par debut (sans accents), séparés par '\n'.
+bool accio_phrase_suggestions(const char *debut, size_t nombre, char *sortie, size_t max);
+// Graine ML-DSA-87 (32 octets) de la clé de propriétaire : HKDF-SHA-256 de l'entropie.
+bool accio_proprietaire_graine(const uint8_t *entropie, uint8_t *graine);
+// Nom de la demande d'accès d'un téléphone admis par la clé (empreinte de son certificat, 32
+// octets) : 16 caractères et un zéro final (17 octets).
+bool accio_proprietaire_nom_demande(const uint8_t *empreinte, char *nom);
+
 #endif

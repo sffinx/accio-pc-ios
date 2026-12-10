@@ -3,6 +3,8 @@
 //! - [`association`] : clé de l'association v3, tirée par Argon2id du secret du QR code ou du
 //!   code manuel, nom de la demande d'appairage, preuves HMAC-SHA-256 (format du compagnon,
 //!   `docs/collage.md`, « Première association native » et « Code manuel d'association »).
+//! - [`phrase`] : phrase de secours de 12 mots (BIP-39, liste française), graine de la clé de
+//!   propriétaire, nom de la demande d'accès d'un téléphone admis par elle.
 //! - [`normaliser`] : le code manuel de 12 caractères (`ABCD-EFGH-JKLM`) tel que l'utilisateur
 //!   le tape. L'échange `ACCIOCODE2` lui-même passe par le canal TLS hybride de l'appli
 //!   (OpenSSL, `BureauServices.m`) ; la clé du code vient de [`association`], salée par le PC.
@@ -13,6 +15,7 @@
 //! Interface C pour l'appli : `include/accio_code.h`.
 
 pub mod association;
+pub mod phrase;
 
 use std::ffi::{c_char, CStr};
 
