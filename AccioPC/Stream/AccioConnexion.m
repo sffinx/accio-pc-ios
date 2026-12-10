@@ -9,6 +9,7 @@
 #import "TailscaleBridge.h"
 
 #include "StreamTypes.h"
+#include "AccioIdentiteSession.h"
 #include <os/lock.h>
 #include <stdatomic.h>
 #include <limits.h>
@@ -436,7 +437,8 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     if (formats & ACCIO_FORMAT_HEVC_444) options.video_caps |= PUNKTFUNK_VIDEO_CAP_444;
     if (atomic_load(&_nativeStop)) return;
     [_delegue etapeCommencee:@"connexion"];
-    PunktfunkConnection *connection = AccioPunktfunkOpen(&options, &status);
+    uint8_t observedHostPin[32] = {0};
+    PunktfunkConnection *connection = AccioPunktfunkOpenObserved(&options, observedHostPin, &status);
     if (!connection) {
         if (!atomic_load(&_nativeStop)) {
             [_delegue etape:@"connexion" finie:status];
@@ -471,10 +473,15 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
                 BureauDiagEvent(@"pq_session_repli", nil);
             }
         } else if (options.pq_pin_sha256) {
-            // The PC dialed on its ML-DSA-87 pin must say so; a classical-only session is refused.
-            BureauDiagEvent(@"pq_session_absente", nil);
-            status = PUNKTFUNK_STATUS_CRYPTO;
-            goto cleanup;
+            // Punktfunk reports pin changes, not the current identity. After confirmation,
+            // no change is normal; still require the authenticated certificate to match.
+            if (!AccioSessionIdentiteConfirmee(options.pq_pin_confirmed,
+                                                options.pq_pin_sha256, observedHostPin)) {
+                BureauDiagEvent(@"pq_session_absente", nil);
+                status = PUNKTFUNK_STATUS_CRYPTO;
+                goto cleanup;
+            }
+            BureauDiagEvent(@"pq_session", @{@"s": @(PUNKTFUNK_PQ_PIN_CONFIRMED)});
         }
     }
     [_delegue etape:etape finie:PUNKTFUNK_STATUS_OK];
