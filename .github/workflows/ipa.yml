@@ -13,7 +13,7 @@ on:
       macos_runner:
         description: Runner macOS standard pour cette compilation
         type: choice
-        default: macos-latest
+        default: macos-26-intel
         options:
           - macos-latest
           - macos-26-intel
@@ -28,8 +28,9 @@ permissions:
 jobs:
   ipa:
     name: IPA iOS
-    # Choix explicite si le pool ARM manque de capacité, sans runner payant.
-    runs-on: ${{ inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-latest' }}
+    # Runner standard Intel lorsque le pool ARM attend ; la cible iPhone reste arm64.
+    # Le lancement manuel conserve le choix explicite de macos-latest.
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
     permissions:
       contents: read
     timeout-minutes: 60
@@ -281,7 +282,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     needs: ipa
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     permissions:
       contents: write
     steps:
