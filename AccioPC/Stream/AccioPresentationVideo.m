@@ -70,7 +70,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     uint64_t _ciblesValides, _ciblesManquees, _creneauxManques, _ptsEgaux, _ptsRecule;
     uint32_t _attenteAUMax;
     double _ecartMaximum, _retardMaximum;
-    AccioDistributionVideo _dureeDecodage, _dureeAffichage, _dureeTotale, _dureeGPU, _ageAU;
+    AccioDistributionVideo _dureeDecodage, _dureeAffichage, _dureeTotale, _dureeGPU, _ageAU, _attenteDecodeur;
     NSDictionary *_diagnosticNatif;
     CFTimeInterval _dernierDiagnosticNatif;
 }
@@ -275,6 +275,12 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 - (void)noterAbandonDecodage {
     [_verrou lock];
     if (_active && !_suspendue) ++_abandonVT;
+    [_verrou unlock];
+}
+
+- (void)noterAttenteDecodeur:(double)millisecondes {
+    [_verrou lock];
+    if (_active && !_suspendue) AccioMesurerDuree(&_attenteDecodeur, millisecondes);
     [_verrou unlock];
 }
 
@@ -601,6 +607,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     AccioAjouterDistribution(mesures, @"pull_to_disp_ms", _dureeTotale);
     AccioAjouterDistribution(mesures, @"gpu_ms", _dureeGPU);
     AccioAjouterDistribution(mesures, @"au_age_ms", _ageAU);
+    AccioAjouterDistribution(mesures, @"vt_wait_ms", _attenteDecodeur);
     [mesures addEntriesFromDictionary:_diagnosticNatif ?: @{}];
     mesures[@"native_age_ms"] = _dernierDiagnosticNatif > 0 ?
         @((maintenant - _dernierDiagnosticNatif) * 1000) : (id)NSNull.null;
@@ -630,7 +637,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _ecartMaximum = _retardMaximum = 0;
     _periodeFenetre = 0;
     _dureeDecodage = _dureeAffichage = _dureeTotale = _dureeGPU = (AccioDistributionVideo){0};
-    _ageAU = (AccioDistributionVideo){0};
+    _ageAU = _attenteDecodeur = (AccioDistributionVideo){0};
 }
 
 - (UIImage *)imageAffichee {

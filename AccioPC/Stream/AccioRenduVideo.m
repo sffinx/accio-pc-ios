@@ -33,7 +33,7 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     atomic_bool _reprise;
     atomic_bool _arret;
     atomic_int _erreurDecodeur;
-    atomic_uint _decodagesEnVol;
+    dispatch_semaphore_t _placesDecodeur;
     atomic_bool _sortieObservee;
     atomic_ullong _generation;
     PunktfunkConnection *_nativeConnection;
@@ -82,7 +82,7 @@ static __weak AccioRenduVideo *AccioRenduActif;
         atomic_init(&_enArrierePlan, false);
         atomic_init(&_reprise, false);
         atomic_init(&_erreurDecodeur, noErr);
-        atomic_init(&_decodagesEnVol, 0);
+        _placesDecodeur = dispatch_semaphore_create(2);
         atomic_init(&_sortieObservee, false);
         atomic_init(&_generation, 0);
         atomic_init(&_nativeStatus, PUNKTFUNK_STATUS_OK);
@@ -694,6 +694,25 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     return YES;
 }
 
+// Appel uniquement sur la file vidéo. Le même délai que next_au laisse la
+// suspension et l’arrêt interrompre une attente, sans modifier la cadence.
+- (BOOL)prendrePlaceDecodeur {
+    if (dispatch_semaphore_wait(_placesDecodeur, DISPATCH_TIME_NOW) != 0) {
+        CFTimeInterval debut = CACurrentMediaTime();
+        do {
+            if (atomic_load(&_arret) || atomic_load(&_enArrierePlan) || atomic_load(&_reprise)) return NO;
+        } while (dispatch_semaphore_wait(_placesDecodeur,
+                    dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC)) != 0);
+        [_presentation noterAttenteDecodeur:(CACurrentMediaTime() - debut) * 1000];
+    }
+    if (atomic_load(&_arret) || atomic_load(&_enArrierePlan) || atomic_load(&_reprise) ||
+        atomic_load(&_erreurDecodeur)) {
+        dispatch_semaphore_signal(_placesDecodeur);
+        return NO;
+    }
+    return YES;
+}
+
 - (int)soumettre:(unsigned char *)donnees longueur:(int)longueur type:(int)type
            image:(const AccioVideoFrame *)image {
     BOOL complete = image->frameType == ACCIO_IMAGE_CLE;
@@ -743,11 +762,9 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
         _causeCle = @"echantillon";
         return ACCIO_IMAGE_CLE_DEMANDEE;
     }
-    // Deux décodages au plus en vol. L'attente ne concerne que cette file, jamais main.
-    // Une AU de référence n'est pas jetée pour faire de la place à une autre.
-    if (atomic_load(&_decodagesEnVol) >= 2) VTDecompressionSessionWaitForAsynchronousFrames(_decodeur);
-    if (atomic_load(&_arret) || atomic_load(&_enArrierePlan) || atomic_load(&_reprise) ||
-        atomic_load(&_erreurDecodeur)) {
+    // Deux décodages au plus. Une seule place suffit pour repartir : la vidange
+    // de toutes les sorties VT est réservée à la fermeture du décodeur.
+    if (![self prendrePlaceDecodeur]) {
         CFRelease(echantillon);
         return ACCIO_IMAGE_ACCEPTEE;
     }
@@ -758,14 +775,17 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     uint32_t flags = _flagsRecus;
     CFTimeInterval reception = _reception;
     NSData *maitrise = _maitrise, *lumiere = _lumiere;
-    atomic_fetch_add(&_decodagesEnVol, 1);
     OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(_decodeur, echantillon,
         kVTDecodeFrame_EnableAsynchronousDecompression, NULL,
         ^(OSStatus etat, VTDecodeInfoFlags infos, CVImageBufferRef pixels, CMTime pts, CMTime duree) {
             (void)pts; (void)duree;
-            atomic_fetch_sub(&self->_decodagesEnVol, 1);
-            if (atomic_load(&self->_arret) || atomic_load(&self->_enArrierePlan) || atomic_load(&self->_reprise) ||
-                generation != atomic_load(&self->_generation)) return;
+            BOOL obsolete = atomic_load(&self->_arret) || atomic_load(&self->_enArrierePlan) ||
+                atomic_load(&self->_reprise) || generation != atomic_load(&self->_generation);
+            BOOL reinitialiser = etat == kVTVideoDecoderBadDataErr || etat == kVTInvalidSessionErr ||
+                etat == kVTVideoDecoderMalfunctionErr;
+            if (!obsolete && reinitialiser) atomic_store(&self->_erreurDecodeur, etat);
+            dispatch_semaphore_signal(self->_placesDecodeur);
+            if (obsolete) return;
             CFTimeInterval maintenant = CACurrentMediaTime();
             if (self->_mesurerDecode) {
                 double us = (maintenant - reception) * 1000000.0;
@@ -781,12 +801,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
                 BureauDiagEvent(@"video_decode_error", @{@"status": @(etat), @"flags": @(infos), @"n": @(numero)});
                 // Un rejet de référence peut rendre toute la chaîne suivante indécodable.
                 // La file vidéo recrée la session et redemande une seule image autonome.
-                if (etat == kVTVideoDecoderBadDataErr || etat == kVTInvalidSessionErr ||
-                    etat == kVTVideoDecoderMalfunctionErr) {
-                    atomic_store(&self->_erreurDecodeur, etat);
-                } else {
-                    punktfunk_connection_recovery_on_no_output(self->_nativeConnection);
-                }
+                if (!reinitialiser) punktfunk_connection_recovery_on_no_output(self->_nativeConnection);
                 return;
             }
             if (!atomic_exchange(&self->_sortieObservee, true)) {
@@ -829,7 +844,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     CFRelease(echantillon);
     if (status != noErr) {
         // Apple garantit que le handler n'est pas appelé si DecodeFrame refuse l'AU.
-        atomic_fetch_sub(&_decodagesEnVol, 1);
+        dispatch_semaphore_signal(_placesDecodeur);
         [_presentation noterErreurDecodage];
         BureauDiagEvent(@"video_decode_refused", @{@"status": @(status), @"n": @(numero)});
         if (status == kVTVideoDecoderBadDataErr || status == kVTInvalidSessionErr ||

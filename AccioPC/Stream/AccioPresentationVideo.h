@@ -30,6 +30,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)noterDecodage:(CFTimeInterval)maintenant reception:(CFTimeInterval)reception;
 - (void)noterAbandonDecodage;
 - (void)noterErreurDecodage;
+// Temps passé à attendre la libération d’une des deux places VideoToolbox.
+- (void)noterAttenteDecodeur:(double)millisecondes;
 - (void)noterReferenceManquante;
 - (void)noterAttenteRecuperation;
 // Conserve les pixels ; remplace uniquement une image DÉCODÉE en attente.

@@ -72,6 +72,7 @@ int main(void) {
         print("Vidéo : CoreMedia NON testé ici (macOS requis).")
     else:
         (work / "video-buffer-under-test.inc").write_text(
+            method("- (BOOL)prendrePlaceDecodeur") +
             method("- (CMSampleBufferRef)echantillon:") + method("- (OSStatus)ajouterUnite:"),
             encoding="utf-8")
         executable = work / "video-buffer"
