@@ -4,6 +4,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
+#include <stdatomic.h>
 
 static unsigned events;
 static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
@@ -47,6 +48,7 @@ static void BureauDiagEvent(NSString *name, NSDictionary *fields) {
     BOOL _nativeConnection;
     CMVideoFormatDescriptionRef _description;
     float _proportions;
+    atomic_bool _arret;
 }
 - (void)bureauApplyNativeVideoGeometry;
 @end
@@ -88,7 +90,9 @@ int main(void) {
         AccioVueFlux *view = [AccioVueFlux new];
         view.bounds = CGRectMake(0, 0, 814, 410);
         view.layer = [CALayer layer];
-        [view.layer addSublayer:[AVSampleBufferDisplayLayer layer]];
+        CALayer *video = [CALayer layer];
+        video.name = @"AccioVideo";
+        [view.layer addSublayer:video];
         [view bureauSetVideoSize:CGSizeMake(2442, 1230)];
         Renderer *renderer = [Renderer new];
         renderer->_vue = view;

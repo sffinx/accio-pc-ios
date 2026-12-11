@@ -13,7 +13,7 @@ PunktfunkConnection *AccioPunktfunkOpenObserved(const PunktfunkConnectOpts *o,
     if (observed) memset(observed, 0, 32);
     if (status) *status = PUNKTFUNK_STATUS_INVALID_ARG;
     if (!status || !o || o->struct_size != sizeof(*o) ||
-        punktfunk_abi_version() != 86 || !o->host || !o->host[0] || !o->port ||
+        punktfunk_abi_version() != 87 || !o->host || !o->host[0] || !o->port ||
         !o->pin_sha256 || !o->client_cert_pem || !o->client_cert_pem[0] ||
         !o->client_key_pem || !o->client_key_pem[0] ||
         o->width < 2 || o->height < 2 || !o->refresh_hz ||

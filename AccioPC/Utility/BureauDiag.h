@@ -25,10 +25,23 @@ double BureauDiagUptime(void);
 void BureauDiagEvent(NSString *code, NSDictionary *data);
 // Something wrong, counted per code; detail in French, readable by anyone
 void BureauDiagAnomaly(NSString *code, NSString *detail);
-// Numeric sample (count, min, max, average, last)
+// Échantillon numérique fini : précision entière en mémoire, arrondi à 0,1 au rapport.
+// Les valeurs NaN et infinies sont ignorées ; elles ne deviennent jamais un zéro.
 void BureauDiagStat(NSString *code, double value);
 
-// { "ev": [[ms, code, data?]...], "an": {code: {n, d, t}}, "st": {code: [n, min, max, avg, last]} }
+// Fenêtre vidéo commune aux étapes réception/décodage/présentation, une fois par seconde.
+// 360 fenêtres conservées, indépendantes des 600 événements. Au plus 128 champs par fenêtre.
+// Dictionnaire plat de nombres
+// finis ou NSNull (mesure indisponible), clés techniques uniquement : jamais de texte,
+// image, coordonnées d'entrée, identifiant d'appareil ni adresse. Une valeur refusée devient
+// NSNull et incrémente invalid_fields. t_ms (depuis le lancement) et seq sont réservés.
+void BureauDiagVideoWindow(NSDictionary *mesures);
+// Exemple d'image anormale seulement, choisi par l'appelant ; 64 derniers conservés.
+// Même format et horloge que les fenêtres. Ne pas appeler pour chaque image normale.
+void BureauDiagVideoFrame(NSDictionary *mesures);
+
+// { "ev": [[ms, code, data?]...], "an": {code: {n, d, t}}, "st": {code: [n, min, max, avg, last]},
+//   "video_schema": 2, "video": [{t_ms, seq, ...}], "video_frames": [{t_ms, seq, ...}] }
 NSDictionary *BureauDiagSnapshot(void);
 void BureauDiagReset(void);
 

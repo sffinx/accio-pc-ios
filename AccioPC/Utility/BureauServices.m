@@ -12,12 +12,19 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <errno.h>
+#include <math.h>
 
 static const NSUInteger BUREAU_DIAG_MAX_EVENTS = 600;
+static const NSUInteger BUREAU_DIAG_MAX_VIDEO_WINDOWS = 360;
+static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FRAMES = 64;
 static NSTimeInterval bureauDiagStart;
 static NSMutableArray *bureauDiagEvents;
 static NSMutableDictionary *bureauDiagAnomalies;
 static NSMutableDictionary *bureauDiagStats;
+static NSMutableArray *bureauDiagVideoWindows;
+static NSMutableArray *bureauDiagVideoFrames;
+static unsigned long long bureauDiagVideoSequence;
+static unsigned long long bureauDiagFrameSequence;
 static NSDate *bureauDiagLaunchDate;
 static NSDictionary *bureauDiagPrevious;
 static BOOL bureauDiagKeyboardShown;
@@ -55,6 +62,8 @@ static dispatch_queue_t BureauDiagQueue(void) {
         bureauDiagEvents = [NSMutableArray array];
         bureauDiagAnomalies = [NSMutableDictionary dictionary];
         bureauDiagStats = [NSMutableDictionary dictionary];
+        bureauDiagVideoWindows = [NSMutableArray array];
+        bureauDiagVideoFrames = [NSMutableArray array];
     });
     return queue;
 }
@@ -76,6 +85,9 @@ void BureauDiagReset(void) {
         [bureauDiagEvents removeAllObjects];
         [bureauDiagAnomalies removeAllObjects];
         [bureauDiagStats removeAllObjects];
+        [bureauDiagVideoWindows removeAllObjects];
+        [bureauDiagVideoFrames removeAllObjects];
+        bureauDiagVideoSequence = bureauDiagFrameSequence = 0;
     });
 }
 
@@ -101,8 +113,23 @@ void BureauDiagAnomaly(NSString *code, NSString *detail) {
     });
 }
 
+// Ne jamais réinjecter un arrondi dans la moyenne suivante. Avec mille zéros puis mille
+// dizaines, un arrondi à chaque ajout pouvait laisser la moyenne à zéro au lieu de cinq.
+// Les signes opposés évitent la soustraction qui pourrait déborder pour deux valeurs finies.
+static double BureauDiagAverage(double previous, double value, double count) {
+    if (count <= 0) return value;
+    double total = count + 1;
+    if (signbit(previous) == signbit(value)) return previous + (value - previous) / total;
+    return previous * (count / total) + value / total;
+}
+
+static double BureauDiagRound(double value) {
+    double scaled = value * 10;
+    return isfinite(scaled) ? round(scaled) / 10 : value;
+}
+
 void BureauDiagStat(NSString *code, double value) {
-    if (isnan(value)) {
+    if (!isfinite(value) || !code.length) {
         return;
     }
     dispatch_async(BureauDiagQueue(), ^{
@@ -110,9 +137,59 @@ void BureauDiagStat(NSString *code, double value) {
         double n = old ? [old[0] doubleValue] : 0;
         double mn = old ? MIN([old[1] doubleValue], value) : value;
         double mx = old ? MAX([old[2] doubleValue], value) : value;
-        double avg = old ? ([old[3] doubleValue] * n + value) / (n + 1) : value;
-        bureauDiagStats[code] = @[@(n + 1), @(round(mn * 10) / 10), @(round(mx * 10) / 10), @(round(avg * 10) / 10), @(round(value * 10) / 10)];
+        double avg = BureauDiagAverage(old ? [old[3] doubleValue] : 0, value, n);
+        bureauDiagStats[code] = @[@(n + 1), @(mn), @(mx), @(avg), @(value)];
     });
+}
+
+// Une copie de scalaires seulement : les buffers, les contenus du PC et les textes libres
+// ne peuvent pas entrer dans cette télémétrie. Une mesure indisponible reste explicite.
+static NSDictionary *BureauDiagVideoEntry(NSDictionary *mesures, long long timestamp) {
+    NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+    NSUInteger invalid = 0;
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"];
+    for (id key in mesures) {
+        if (![key isKindOfClass:NSString.class] || ![key length] || [key length] > 64 ||
+            [key rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) {
+            invalid++;
+            continue;
+        }
+        if ([key isEqual:@"t_ms"] || [key isEqual:@"seq"] || [key isEqual:@"invalid_fields"]) continue;
+        if (entry.count >= 128) { invalid++; continue; }
+        id value = mesures[key];
+        if ([value isKindOfClass:NSNumber.class] && isfinite([value doubleValue])) {
+            entry[key] = value;
+        } else {
+            entry[key] = NSNull.null;
+            if (value != NSNull.null) invalid++;
+        }
+    }
+    entry[@"t_ms"] = @(timestamp);
+    if (invalid) entry[@"invalid_fields"] = @(invalid);
+    return [entry copy];
+}
+
+static void BureauDiagAppendVideo(NSDictionary *mesures, BOOL frame) {
+    NSDictionary *entry = BureauDiagVideoEntry(mesures, BureauDiagNow());
+    dispatch_async(BureauDiagQueue(), ^{
+        NSMutableDictionary *numbered = [entry mutableCopy];
+        numbered[@"seq"] = frame ? @(++bureauDiagFrameSequence) : @(++bureauDiagVideoSequence);
+        NSMutableArray *entries = frame ? bureauDiagVideoFrames : bureauDiagVideoWindows;
+        NSUInteger capacity = frame ? BUREAU_DIAG_MAX_VIDEO_FRAMES : BUREAU_DIAG_MAX_VIDEO_WINDOWS;
+        [entries addObject:[numbered copy]];
+        if (entries.count > capacity) {
+            [entries removeObjectsInRange:NSMakeRange(0, entries.count - capacity)];
+        }
+    });
+}
+
+void BureauDiagVideoWindow(NSDictionary *mesures) {
+    BureauDiagAppendVideo(mesures, NO);
+}
+
+void BureauDiagVideoFrame(NSDictionary *mesures) {
+    BureauDiagAppendVideo(mesures, YES);
 }
 
 void BureauDiagPersist(void) {
@@ -128,7 +205,16 @@ void BureauDiagPersist(void) {
 NSDictionary *BureauDiagSnapshot(void) {
     __block NSDictionary *snapshot;
     dispatch_sync(BureauDiagQueue(), ^{
-        snapshot = @{@"ev": [bureauDiagEvents copy], @"an": [bureauDiagAnomalies copy], @"st": [bureauDiagStats copy]};
+        NSMutableDictionary *stats = [NSMutableDictionary dictionaryWithCapacity:bureauDiagStats.count];
+        [bureauDiagStats enumerateKeysAndObjectsUsingBlock:^(NSString *code, NSArray *raw, BOOL *stop) {
+            (void)stop;
+            stats[code] = @[raw[0], @(BureauDiagRound([raw[1] doubleValue])),
+                @(BureauDiagRound([raw[2] doubleValue])), @(BureauDiagRound([raw[3] doubleValue])),
+                @(BureauDiagRound([raw[4] doubleValue]))];
+        }];
+        snapshot = @{@"ev": [bureauDiagEvents copy], @"an": [bureauDiagAnomalies copy], @"st": [stats copy],
+            @"video_schema": @2, @"video": [bureauDiagVideoWindows copy],
+            @"video_frames": [bureauDiagVideoFrames copy]};
     });
     return snapshot;
 }

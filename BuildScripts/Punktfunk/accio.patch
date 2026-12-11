@@ -69,6 +69,347 @@ index 99ec7f503..93018e5e5 100644
  /// Compositor the host resolved (`PUNKTFUNK_COMPOSITOR_*`; Welcome echo of
  /// [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
  /// PipeWire node carries no cursor, so the host composites one in.
+diff --git a/crates/client/punktfunk-ffi/src/connection/diagnostic.rs b/crates/client/punktfunk-ffi/src/connection/diagnostic.rs
+new file mode 100644
+index 000000000..ad5f3a9ad
+--- /dev/null
++++ b/crates/client/punktfunk-ffi/src/connection/diagnostic.rs
+@@ -0,0 +1,314 @@
++//! Versioned numeric video diagnostics. No translated overlay, text content, or queue drain.
++
++#[cfg(feature = "quic")]
++use crate::*;
++
++pub const PUNKTFUNK_VIDEO_DIAG_WINDOW: u32 = 1;
++pub const PUNKTFUNK_VIDEO_DIAG_DECODE: u32 = 2;
++pub const PUNKTFUNK_VIDEO_DIAG_ENCODE: u32 = 4;
++pub const PUNKTFUNK_VIDEO_DIAG_OWD: u32 = 8;
++pub const PUNKTFUNK_VIDEO_DIAG_REQUEST: u32 = 16;
++pub const PUNKTFUNK_VIDEO_DIAG_OPERATOR_CAP: u32 = 32;
++
++/// Numeric observation, version 1. Window fields belong to ONE native ABR publication;
++/// `window_age_ms` names its age even while no video arrives or a probe suppresses reports.
++/// Live rate, probe, queue and recovery states are sampled separately, not atomically with
++/// that older window. No function consumes windows or resets counters.
++///
++/// Fields whose `valid` bit is clear are unavailable: the embedder must report null, not
++/// invent a measured zero. `current_kbps == 0` means the host never reported a rate.
++#[cfg(feature = "quic")]
++#[repr(C)]
++#[derive(Clone, Copy, Debug, Default)]
++pub struct PunktfunkVideoDiagnosticV1 {
++    pub version: u32,
++    pub struct_size: u32,
++    /// `PUNKTFUNK_VIDEO_DIAG_*` availability bits.
++    pub valid: u32,
++    /// Local monotonic milliseconds since native-handle creation, not the PC clock.
++    pub sampled_elapsed_ms: u64,
++    /// Immutable Welcome rate, then latest `BitrateChanged` ack. Neither is measured traffic.
++    pub start_kbps: u32,
++    pub current_kbps: u32,
++    /// Valid with WINDOW; ceiling the controller may climb to at that window.
++    pub ceiling_kbps: u32,
++    /// Valid with OPERATOR_CAP; ceiling configured for this session, not a global re-read.
++    pub operator_cap_kbps: u32,
++    /// Window-end milliseconds since native ABR feed start (its own epoch), age and duration.
++    pub window_t_ms: u64,
++    pub window_age_ms: u64,
++    pub window_duration_ms: u64,
++    /// WINDOW. Discarded windows were not judged; their reason is unavailable (zero).
++    pub window_discarded: u32,
++    /// WINDOW: 0 unavailable/discarded, 1 clean, 2 quiet, 3 blip, 4 lost frame, 5 flush,
++    /// 6 shard loss, 7 delay, 8 decode, 9 encode, 10 recovery keyframe requests.
++    pub reason: u32,
++    /// WINDOW. Standing last cut until a climb: 0 none, 1 loss, 2 repairs, 3 decoder,
++    /// 4 encoder, 5 delay. This is distinct from the latest window's reason.
++    pub last_cut: u32,
++    pub window_rate_kbps: u32,
++    /// Valid with REQUEST, not an ack. Can differ from `current_kbps`.
++    pub request_kbps: u32,
++    /// WINDOW. Delivered wire rate net of probes plus the native audio reservation.
++    pub actual_kbps: u32,
++    pub loss_ppm: u32,
++    pub window_dropped: u64,
++    pub socket_drops: u32,
++    /// Recovery asks the controller judged (probe-aftermath asks are removed upstream).
++    pub recovery_kf: u32,
++    /// Decoder-starvation asks, logged by core but never judged as link congestion.
++    pub starved_kf: u32,
++    /// WINDOW. Native flush/backlog evidence, not inferred from low display FPS.
++    pub flushed: u32,
++    pub backlog: u32,
++    /// DECODE / ENCODE / OWD respectively. Delay can legitimately be negative.
++    pub decode_us: i64,
++    pub encode_us: i64,
++    pub owd_us: i64,
++    /// Host pacing link rate. Source: 1 Ethernet ports, 2 measured, 3 fallback floor.
++    /// Only source 2 is a measured capacity estimate.
++    pub link_kbps: u32,
++    pub link_source: u32,
++    /// Latest requested probe; target/duration stay after completion. Zero before any probe.
++    pub probe_active: u32,
++    pub probe_done: u32,
++    pub probe_ramp: u32,
++    pub probe_target_kbps: u32,
++    pub probe_duration_ms: u32,
++    pub recovery_hold: u32,
++    pub decode_reporting: u32,
++    pub pending_video: u32,
++}
++
++#[cfg(feature = "quic")]
++fn reason_code(reason: punktfunk_core::abr::Reason) -> u32 {
++    use punktfunk_core::abr::Reason;
++    match reason {
++        Reason::Clean => 1,
++        Reason::Quiet => 2,
++        Reason::Blip => 3,
++        Reason::LostFrame => 4,
++        Reason::Flush => 5,
++        Reason::Loss => 6,
++        Reason::Owd => 7,
++        Reason::Decode => 8,
++        Reason::Encode => 9,
++        Reason::KeyframeAsks => 10,
++    }
++}
++
++#[cfg(feature = "quic")]
++fn diagnostic_v1(d: punktfunk_core::client::VideoDiagnostic) -> PunktfunkVideoDiagnosticV1 {
++    use punktfunk_core::abr::LinkSource;
++    let mut out = PunktfunkVideoDiagnosticV1 {
++        version: 1,
++        struct_size: std::mem::size_of::<PunktfunkVideoDiagnosticV1>() as u32,
++        sampled_elapsed_ms: d.sampled_elapsed_ms,
++        start_kbps: d.start_kbps,
++        current_kbps: d.current_kbps,
++        link_kbps: d.link.0,
++        link_source: match d.link.1 {
++            LinkSource::Ports => 1,
++            LinkSource::Measured => 2,
++            LinkSource::Floor => 3,
++        },
++        probe_active: u32::from(d.probe_active),
++        probe_done: u32::from(d.probe_done),
++        probe_ramp: u32::from(d.probe_ramp),
++        probe_target_kbps: d.probe_target_kbps,
++        probe_duration_ms: d.probe_duration_ms,
++        recovery_hold: u32::from(d.recovery_hold),
++        decode_reporting: u32::from(d.decode_reporting),
++        pending_video: d.pending_video,
++        ..Default::default()
++    };
++    if let Some(a) = d.abr {
++        let w = a.window;
++        out.valid |= PUNKTFUNK_VIDEO_DIAG_WINDOW;
++        out.window_t_ms = w.t_ms;
++        out.window_age_ms = d.window_age_ms.unwrap_or(0);
++        out.window_duration_ms = w.sample.duration_ms;
++        out.window_discarded = u32::from(w.discarded);
++        out.reason = if w.discarded {
++            0
++        } else {
++            reason_code(w.reason)
++        };
++        out.last_cut = a
++            .last_cut
++            .and_then(punktfunk_core::hud::RateCut::of_reason)
++            .map_or(0, |c| c as u32);
++        out.ceiling_kbps = a.ceiling_kbps;
++        if let Some(cap) = a.operator_cap_kbps {
++            out.valid |= PUNKTFUNK_VIDEO_DIAG_OPERATOR_CAP;
++            out.operator_cap_kbps = cap;
++        }
++        out.window_rate_kbps = w.rate_kbps;
++        if let Some(request) = w.request_kbps {
++            out.valid |= PUNKTFUNK_VIDEO_DIAG_REQUEST;
++            out.request_kbps = request;
++        }
++        out.actual_kbps = w.sample.actual_kbps;
++        out.loss_ppm = w.sample.loss_ppm;
++        out.window_dropped = w.sample.dropped;
++        out.socket_drops = w.sample.sock_drops;
++        out.recovery_kf = w.sample.recovery_kf;
++        out.starved_kf = w.sample.starved_kf;
++        out.flushed = u32::from(w.sample.flushed);
++        out.backlog = u32::from(w.sample.backlog);
++        if let Some(us) = w.sample.decode_mean_us {
++            out.valid |= PUNKTFUNK_VIDEO_DIAG_DECODE;
++            out.decode_us = us;
++        }
++        if let Some(us) = w.sample.encode_mean_us {
++            out.valid |= PUNKTFUNK_VIDEO_DIAG_ENCODE;
++            out.encode_us = us;
++        }
++        if let Some(us) = w.sample.owd_mean_us {
++            out.valid |= PUNKTFUNK_VIDEO_DIAG_OWD;
++            out.owd_us = us;
++        }
++    }
++    out
++}
++
++/// Read-only, versioned video diagnostic. Does not drain ABR history, tick the controller,
++/// request recovery, or read pixel contents. All internal locks are short and taken separately.
++///
++/// # Safety
++/// `c` is a valid connection or NULL; `out` is NULL or writable for one whole V1 struct.
++#[cfg(feature = "quic")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn punktfunk_connection_video_diagnostic_v1(
++    c: *const PunktfunkConnection,
++    out: *mut PunktfunkVideoDiagnosticV1,
++) -> PunktfunkStatus {
++    conn_out!(c, out => diagnostic_v1(c.inner.video_diagnostic()))
++}
++
++#[cfg(all(test, feature = "quic"))]
++mod tests {
++    use super::*;
++
++    fn empty() -> punktfunk_core::client::VideoDiagnostic {
++        punktfunk_core::client::VideoDiagnostic {
++            sampled_elapsed_ms: 10,
++            start_kbps: 30_000,
++            current_kbps: 2_000,
++            abr: None,
++            window_age_ms: None,
++            link: (800_000, punktfunk_core::abr::LinkSource::Floor),
++            probe_active: false,
++            probe_done: false,
++            probe_ramp: false,
++            probe_target_kbps: 0,
++            probe_duration_ms: 0,
++            recovery_hold: false,
++            decode_reporting: true,
++            pending_video: 0,
++        }
++    }
++
++    #[test]
++    fn a_null_handle_preserves_the_output() {
++        let mut out = PunktfunkVideoDiagnosticV1 {
++            version: 99,
++            ..Default::default()
++        };
++        // SAFETY: null is documented, and out is live and correctly sized.
++        let status =
++            unsafe { punktfunk_connection_video_diagnostic_v1(std::ptr::null(), &mut out) };
++        assert_eq!(status, PunktfunkStatus::NullPointer);
++        assert_eq!(out.version, 99);
++    }
++
++    #[test]
++    fn unavailable_measurements_do_not_claim_zero_latency_or_capacity() {
++        let out = diagnostic_v1(empty());
++        assert_eq!(out.version, 1);
++        assert_eq!(
++            out.struct_size as usize,
++            std::mem::size_of::<PunktfunkVideoDiagnosticV1>()
++        );
++        assert_eq!(out.valid, 0, "zeros are unavailable, not measurements");
++        assert_eq!(
++            (out.start_kbps, out.current_kbps, out.link_source),
++            (30_000, 2_000, 3)
++        );
++    }
++
++    #[test]
++    fn the_ffi_keeps_window_provenance_unknowns_and_measured_zero_distinct() {
++        use punktfunk_core::abr::{
++            DiagnosticWindow, Reason, WindowActivity, WindowRecord, WindowSample,
++        };
++        let mut d = empty();
++        d.abr = Some(DiagnosticWindow {
++            window: WindowRecord {
++                t_ms: 1234,
++                rate_kbps: 15_000,
++                request_kbps: Some(12_000),
++                discarded: false,
++                reason: Reason::Decode,
++                sample: WindowSample {
++                    now: std::time::Instant::now(),
++                    duration_ms: 877,
++                    dropped: 2,
++                    loss_ppm: 300,
++                    owd_mean_us: Some(-42),
++                    delay: None,
++                    decode_mean_us: Some(0),
++                    decoded: 72,
++                    encode_mean_us: None,
++                    actual_kbps: 14_000,
++                    flushed: false,
++                    backlog: true,
++                    recovery_kf: 2,
++                    starved_kf: 3,
++                    activity: WindowActivity::Unmarked,
++                    head: 1,
++                    mid: 2,
++                    tail: 3,
++                    sock_drops: 4,
++                },
++            },
++            ceiling_kbps: 20_000,
++            operator_cap_kbps: Some(30_000),
++            last_cut: Some(Reason::Decode),
++        });
++        d.window_age_ms = Some(321);
++        let out = diagnostic_v1(d);
++        assert_eq!(
++            out.valid,
++            PUNKTFUNK_VIDEO_DIAG_WINDOW
++                | PUNKTFUNK_VIDEO_DIAG_DECODE
++                | PUNKTFUNK_VIDEO_DIAG_OWD
++                | PUNKTFUNK_VIDEO_DIAG_REQUEST
++                | PUNKTFUNK_VIDEO_DIAG_OPERATOR_CAP
++        );
++        assert_eq!(
++            (out.window_t_ms, out.window_age_ms, out.window_duration_ms),
++            (1234, 321, 877)
++        );
++        assert_eq!(
++            (out.decode_us, out.owd_us, out.reason, out.last_cut),
++            (0, -42, 8, 3)
++        );
++        assert_eq!(
++            (out.current_kbps, out.window_rate_kbps, out.request_kbps),
++            (2_000, 15_000, 12_000)
++        );
++        assert_eq!(
++            (
++                out.recovery_kf,
++                out.starved_kf,
++                out.socket_drops,
++                out.backlog
++            ),
++            (2, 3, 4, 1)
++        );
++        d.abr.as_mut().unwrap().window.discarded = true;
++        let out = diagnostic_v1(d);
++        assert_eq!((out.window_discarded, out.reason, out.last_cut), (1, 0, 3));
++    }
++}
+diff --git a/crates/client/punktfunk-ffi/src/connection/mod.rs b/crates/client/punktfunk-ffi/src/connection/mod.rs
+index 07a5eb399..d5d9532f2 100644
+--- a/crates/client/punktfunk-ffi/src/connection/mod.rs
++++ b/crates/client/punktfunk-ffi/src/connection/mod.rs
+@@ -21,6 +21,8 @@ mod clipboard;
+ 
+ mod control;
+ 
++mod diagnostic;
++
+ mod au_memory;
+ 
+ mod mgmt;
+@@ -29,6 +31,7 @@ pub use au_memory::*;
+ pub use clipboard::*;
+ pub use connect::*;
+ pub use control::*;
++pub use diagnostic::*;
+ #[cfg(feature = "quic")]
+ pub use host::*;
+ #[cfg(feature = "quic")]
 diff --git a/crates/client/punktfunk-ffi/src/connection/planes.rs b/crates/client/punktfunk-ffi/src/connection/planes.rs
 index 002f1b627..887b3b0d9 100644
 --- a/crates/client/punktfunk-ffi/src/connection/planes.rs
@@ -112,7 +453,7 @@ index d4ed9ee38..7764771bc 100644
          grants: quic::GRANT_ALL,
          expires_in_secs: 0,
 diff --git a/crates/client/punktfunk-ffi/src/lib.rs b/crates/client/punktfunk-ffi/src/lib.rs
-index e7edecca7..e73ca36eb 100644
+index e7edecca7..0a2cc54ac 100644
 --- a/crates/client/punktfunk-ffi/src/lib.rs
 +++ b/crates/client/punktfunk-ffi/src/lib.rs
 @@ -350,8 +350,8 @@ mod abi_version_tests {
@@ -121,11 +462,26 @@ index e7edecca7..e73ca36eb 100644
          // Current ABI. A bump must update this pin.
 -        assert_eq!(punktfunk_core::ABI_VERSION, 83);
 -        assert_eq!(super::punktfunk_abi_version(), 83);
-+        assert_eq!(punktfunk_core::ABI_VERSION, 86);
-+        assert_eq!(super::punktfunk_abi_version(), 86);
++        assert_eq!(punktfunk_core::ABI_VERSION, 87);
++        assert_eq!(super::punktfunk_abi_version(), 87);
      }
  
      /// The C cap and the wire's are one number.
+diff --git a/crates/core/punktfunk-core/src/abr/controller.rs b/crates/core/punktfunk-core/src/abr/controller.rs
+index 70af086df..23d697f22 100644
+--- a/crates/core/punktfunk-core/src/abr/controller.rs
++++ b/crates/core/punktfunk-core/src/abr/controller.rs
+@@ -335,6 +335,10 @@ pub(crate) struct BitrateController {
+ }
+ 
+ impl BitrateController {
++    pub(super) fn operator_cap_kbps(&self) -> Option<u32> {
++        self.ceiling_cap_kbps
++    }
++
+     /// `start_kbps` is the Welcome-resolved Automatic rate, or `0` for a
+     /// permanently-disabled controller (explicit bitrate / old host).
+     /// `ceiling_cap_kbps` is the operator's ceiling, read from the
 diff --git a/crates/core/punktfunk-core/src/abr/feed.rs b/crates/core/punktfunk-core/src/abr/feed.rs
 index 76af67ed7..827faed29 100644
 --- a/crates/core/punktfunk-core/src/abr/feed.rs
@@ -178,11 +534,473 @@ index 76af67ed7..827faed29 100644
      use crate::quic::{CODEC_HEVC, CODEC_PYROWAVE};
  
      /// Dead frames speak for the link only on an explicit H.26x rate: Automatic has its
+diff --git a/crates/core/punktfunk-core/src/abr/mod.rs b/crates/core/punktfunk-core/src/abr/mod.rs
+index 6b78bae0e..e0d1e0a7a 100644
+--- a/crates/core/punktfunk-core/src/abr/mod.rs
++++ b/crates/core/punktfunk-core/src/abr/mod.rs
+@@ -199,6 +199,16 @@ pub struct WindowRecord {
+     pub reason: Reason,
+ }
+ 
++/// A read-only publication from one closed controller window. The optional cap is the
++/// session's operator limit, not a value re-read from the environment by a diagnostic.
++#[derive(Clone, Copy, Debug)]
++pub struct DiagnosticWindow {
++    pub window: WindowRecord,
++    pub ceiling_kbps: u32,
++    pub operator_cap_kbps: Option<u32>,
++    pub last_cut: Option<Reason>,
++}
++
+ /// What the bring-up ramp measured, for a client writing it down.
+ #[derive(Clone, Debug)]
+ pub struct RampRecord {
+@@ -270,6 +280,15 @@ pub struct Driver {
+ impl Driver {
+     pub fn new(cfg: DriverConfig, now: Instant) -> Self {
+         let mut abr = BitrateController::new(cfg.start_kbps, cfg.ceiling_cap_kbps);
++        // A capped Automatic session cannot spend capacity above that cap. Keep the
++        // probe's proof margin (2x burst, 10/7 ramp), but apply it to the usable cap.
++        // Explicit pins and probe-only speed tests keep their own measurement contract.
++        let (probe_cap, probe_target) = automatic_probe_limits(
++            cfg.stream_cap_kbps,
++            cfg.ceiling_cap_kbps,
++            cfg.probe_target_kbps,
++            cfg.probe_only,
++        );
+         // Bound the probe by stream shape, not raw link capacity: a fat LAN
+         // otherwise licenses rates no inter-coded stream can use.
+         abr.set_stream_cap(cfg.stream_cap_kbps);
+@@ -310,8 +329,8 @@ impl Driver {
+                 None => probe::CapacityProbe::new(
+                     cfg.probe && cfg.start_kbps > 0,
+                     cfg.ramp,
+-                    cfg.probe_target_kbps,
+-                    cfg.stream_cap_kbps,
++                    probe_target,
++                    probe_cap,
+                     cfg.probe_only,
+                     now,
+                 ),
+@@ -622,6 +641,17 @@ impl Driver {
+         self.abr.last_cut()
+     }
+ 
++    /// Publish the ceiling and standing cut beside the exact window that observed them.
++    /// Reading this does not drain the controller, acknowledge a rate, or run a tick.
++    pub fn diagnostic_window(&self, window: WindowRecord) -> DiagnosticWindow {
++        DiagnosticWindow {
++            window,
++            ceiling_kbps: self.abr.ceiling_kbps,
++            operator_cap_kbps: self.abr.operator_cap_kbps(),
++            last_cut: self.abr.last_cut(),
++        }
++    }
++
+     /// The rate the session is running at — the host's latest ack, or the
+     /// Welcome rate before one. What a window is judged against.
+     pub fn target_kbps(&self) -> u32 {
+@@ -962,6 +992,24 @@ pub fn stream_ceiling_kbps(
+     u32::try_from(pixel_rate.saturating_mul(milli_bpp) / 1_000_000).unwrap_or(u32::MAX)
+ }
+ 
++/// Limits for Automatic's capacity measurement. The explicit test override can lower
++/// the target but cannot make a capped video session probe capacity it will not use.
++fn automatic_probe_limits(
++    stream_cap: u32,
++    operator_cap: Option<u32>,
++    target: Option<u32>,
++    probe_only: bool,
++) -> (u32, Option<u32>) {
++    let Some(cap) = operator_cap.filter(|_| !probe_only) else {
++        return (stream_cap, target);
++    };
++    let usable = stream_cap.min(cap);
++    (
++        usable,
++        target.map(|k| k.min(probe::probe_target_kbps(usable))),
++    )
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -1165,6 +1213,105 @@ mod tests {
+         Driver::new(quiet_config(), at)
+     }
+ 
++    #[test]
++    fn capped_automatic_probes_only_the_capacity_that_video_can_use() {
++        let now = Instant::now();
++        let burst = |shape, ceiling, target, probe_only| {
++            let mut d = Driver::new(
++                DriverConfig {
++                    stream_cap_kbps: shape,
++                    ceiling_cap_kbps: ceiling,
++                    probe_target_kbps: target,
++                    probe: true,
++                    probe_only,
++                    ..quiet_config()
++                },
++                now,
++            );
++            d.probe
++                .poll(now + std::time::Duration::from_secs(3), 1, 1)
++                .unwrap()
++        };
++        // Field failure: 405494 * 2 * 800 / 8 = 81.1 MB for a 30 Mbps session.
++        assert_eq!(burst(405_494, Some(30_000), None, false), (60_000, 800));
++        assert_eq!(burst(20_000, Some(30_000), None, false), (40_000, 800));
++        assert_eq!(burst(405_494, None, None, false), (810_988, 800));
++        assert_eq!(
++            burst(405_494, Some(30_000), Some(400_000), false),
++            (60_000, 800)
++        );
++        assert_eq!(
++            burst(405_494, Some(30_000), Some(40_000), false),
++            (40_000, 800)
++        );
++        assert_eq!(
++            burst(405_494, Some(30_000), Some(400_000), true),
++            (400_000, 800)
++        );
++    }
++
++    #[test]
++    fn capped_ramp_keeps_the_proof_margin_and_explicit_tests_keep_their_contract() {
++        let now = Instant::now();
++        let config = DriverConfig {
++            stream_cap_kbps: 405_494,
++            ceiling_cap_kbps: Some(30_000),
++            probe: true,
++            ramp: true,
++            ..quiet_config()
++        };
++        let (d, _, acts) = ramp_session(Driver::new(config, now), now, 10_000_000, 2_500);
++        let maximum = acts
++            .iter()
++            .filter_map(|(_, a)| match a {
++                Action::Probe { target_kbps, .. } => Some(*target_kbps),
++                _ => None,
++            })
++            .max()
++            .unwrap();
++        assert_eq!(maximum, 300_000u32.div_ceil(7));
++        assert!(
++            u64::from(maximum) * 7 / 10 >= 30_000,
++            "probe cannot prove the user's cap"
++        );
++        assert!(d.abr.ceiling_kbps <= 30_000);
++
++        let config = DriverConfig {
++            ceiling_cap_kbps: Some(30_000),
++            probe_only: true,
++            probe_target_kbps: Some(400_000),
++            probe: true,
++            ramp: true,
++            ..quiet_config()
++        };
++        let (_, _, acts) = ramp_session(Driver::new(config, now), now, 10_000_000, 2_500);
++        assert!(acts.iter().any(|(_, a)| matches!(
++            a,
++            Action::Probe {
++                target_kbps: 400_000,
++                ..
++            }
++        )));
++
++        for config in [fixed_config(), pyrowave_fixed_config()] {
++            let config = DriverConfig {
++                ceiling_cap_kbps: Some(30_000),
++                ..config
++            };
++            let (_, _, acts) = ramp_session(Driver::new(config, now), now, 10_000_000, 2_500);
++            assert!(
++                !asks_for_a_rate(&acts),
++                "an Automatic cap changed an explicit rate"
++            );
++            assert!(
++                acts.iter().any(
++                    |(_, a)| matches!(a, Action::Probe { target_kbps, .. } if *target_kbps > 60_000)
++                ),
++                "an explicit/pinned rate inherited the Automatic probe cap"
++            );
++        }
++    }
++
+     /// `windows` report windows a millisecond at a time: 20 Mbit/s of video, an AU every
+     /// 16 ms, and `loss` (`[head, mid, tail]`) added once per window. Every action, in order.
+     fn drive(d: &mut Driver, at: Instant, windows: u64, loss: [u64; 3]) -> Vec<Action> {
+diff --git a/crates/core/punktfunk-core/src/abr/sample.rs b/crates/core/punktfunk-core/src/abr/sample.rs
+index b234a00a9..454aadedf 100644
+--- a/crates/core/punktfunk-core/src/abr/sample.rs
++++ b/crates/core/punktfunk-core/src/abr/sample.rs
+@@ -76,6 +76,8 @@ pub struct DelayTrend {
+ #[derive(Clone, Copy, Debug)]
+ pub struct WindowSample {
+     pub now: std::time::Instant,
++    /// Actual denominator used for `actual_kbps`, after any probe/rebuild rebase.
++    pub duration_ms: u64,
+     pub dropped: u64,
+     pub loss_ppm: u32,
+     pub owd_mean_us: Option<i64>,
+@@ -109,6 +111,7 @@ impl WindowSample {
+     pub(crate) fn at(now: std::time::Instant) -> Self {
+         WindowSample {
+             now,
++            duration_ms: WINDOW.as_millis() as u64,
+             dropped: 0,
+             loss_ppm: 0,
+             owd_mean_us: None,
+diff --git a/crates/core/punktfunk-core/src/abr/window.rs b/crates/core/punktfunk-core/src/abr/window.rs
+index 50c8844da..226ee71e9 100644
+--- a/crates/core/punktfunk-core/src/abr/window.rs
++++ b/crates/core/punktfunk-core/src/abr/window.rs
+@@ -406,6 +406,7 @@ impl WindowAccumulator {
+             };
+         let sample = WindowSample {
+             now,
++            duration_ms: window_ms,
+             dropped,
+             loss_ppm,
+             owd_mean_us: (self.owd_frames > 0)
+diff --git a/crates/core/punktfunk-core/src/client/diagnostic.rs b/crates/core/punktfunk-core/src/client/diagnostic.rs
+new file mode 100644
+index 000000000..7f628a47c
+--- /dev/null
++++ b/crates/core/punktfunk-core/src/client/diagnostic.rs
+@@ -0,0 +1,163 @@
++//! Read-only numeric diagnostics. One controller publication is copied under one short
++//! lock. No lock is held while another is acquired, and no consumer queue is drained.
++
++use super::worker::ClientShared;
++use std::sync::atomic::Ordering;
++use std::time::Instant;
++
++/// cbindgen:ignore
++#[derive(Clone, Copy, Debug)]
++pub struct VideoDiagnostic {
++    /// Local monotonic milliseconds since this native handle was born. This is not a
++    /// host capture timestamp, and `window.t_ms` has its own feed-start epoch.
++    pub sampled_elapsed_ms: u64,
++    pub start_kbps: u32,
++    pub current_kbps: u32,
++    pub abr: Option<crate::abr::DiagnosticWindow>,
++    /// Age of that publication, measured using its monotonic sample instant.
++    pub window_age_ms: Option<u64>,
++    /// Pacing rate and its evidence. Floor is a fallback, never measured capacity.
++    pub link: (u32, crate::abr::LinkSource),
++    pub probe_active: bool,
++    pub probe_done: bool,
++    pub probe_ramp: bool,
++    pub probe_target_kbps: u32,
++    pub probe_duration_ms: u32,
++    pub recovery_hold: bool,
++    pub decode_reporting: bool,
++    pub pending_video: u32,
++}
++
++pub(super) fn snapshot(
++    shared: &ClientShared,
++    born: Instant,
++    start_kbps: u32,
++    decode_reporting: bool,
++    now: Instant,
++) -> VideoDiagnostic {
++    let abr = *shared
++        .abr_diagnostic
++        .lock()
++        .unwrap_or_else(|e| e.into_inner());
++    let link = *shared.link.lock().unwrap_or_else(|e| e.into_inner());
++    let (probe_active, probe_done, probe_ramp, probe_target_kbps, probe_duration_ms) = {
++        let probe = shared.probe.lock().unwrap_or_else(|e| e.into_inner());
++        (
++            probe.active,
++            probe.done,
++            probe.ramp,
++            probe.target_kbps,
++            probe.duration_ms,
++        )
++    };
++    let recovery_hold = shared
++        .recovery
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .holding();
++    VideoDiagnostic {
++        sampled_elapsed_ms: now
++            .saturating_duration_since(born)
++            .as_millis()
++            .min(u128::from(u64::MAX)) as u64,
++        start_kbps,
++        current_kbps: shared.live_bitrate_kbps.load(Ordering::Relaxed),
++        abr,
++        window_age_ms: abr.map(|a| {
++            now.saturating_duration_since(a.window.sample.now)
++                .as_millis()
++                .min(u128::from(u64::MAX)) as u64
++        }),
++        link,
++        probe_active,
++        probe_done,
++        probe_ramp,
++        probe_target_kbps,
++        probe_duration_ms,
++        recovery_hold,
++        decode_reporting,
++        pending_video: shared.frames.depth().try_into().unwrap_or(u32::MAX),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::abr::{DiagnosticWindow, Reason, WindowRecord, WindowSample};
++    use std::time::Duration;
++
++    fn publication(now: Instant, n: u32) -> DiagnosticWindow {
++        DiagnosticWindow {
++            window: WindowRecord {
++                t_ms: u64::from(n),
++                rate_kbps: n,
++                request_kbps: Some(n + 1),
++                sample: WindowSample::at(now),
++                discarded: false,
++                reason: Reason::Decode,
++            },
++            ceiling_kbps: n + 2,
++            operator_cap_kbps: Some(n + 3),
++            last_cut: Some(Reason::Decode),
++        }
++    }
++
++    #[test]
++    fn reading_diagnostics_keeps_the_native_window_and_its_age() {
++        let shared = ClientShared::new(crate::config::Mode::default());
++        let start = Instant::now();
++        let empty = snapshot(&shared, start, 30_000, true, start);
++        assert!(empty.abr.is_none() && empty.window_age_ms.is_none());
++        let published = publication(start + Duration::from_millis(750), 750);
++        shared
++            .abr_windows
++            .lock()
++            .unwrap()
++            .push_back(published.window);
++        *shared.abr_diagnostic.lock().unwrap() = Some(published);
++        shared.live_bitrate_kbps.store(2_000, Ordering::Relaxed);
++        for _ in 0..3 {
++            let got = snapshot(&shared, start, 30_000, true, start + Duration::from_secs(2));
++            assert_eq!(got.sampled_elapsed_ms, 2_000);
++            assert_eq!(got.window_age_ms, Some(1_250));
++            assert_eq!((got.start_kbps, got.current_kbps), (30_000, 2_000));
++            let a = got.abr.unwrap();
++            assert_eq!(
++                (a.window.t_ms, a.ceiling_kbps, a.operator_cap_kbps),
++                (750, 752, Some(753))
++            );
++        }
++        assert_eq!(
++            shared.abr_windows.lock().unwrap().len(),
++            1,
++            "diagnostic consumed a window"
++        );
++    }
++
++    #[test]
++    fn a_concurrent_snapshot_never_mixes_two_controller_publications() {
++        let shared = std::sync::Arc::new(ClientShared::new(crate::config::Mode::default()));
++        let now = Instant::now();
++        let writer = shared.clone();
++        let thread = std::thread::spawn(move || {
++            for n in 1..10_000 {
++                *writer.abr_diagnostic.lock().unwrap() = Some(publication(now, n));
++            }
++        });
++        for _ in 0..10_000 {
++            if let Some(a) = snapshot(&shared, now, 0, false, now).abr {
++                let n = a.window.rate_kbps;
++                assert_eq!(
++                    (
++                        a.window.t_ms,
++                        a.window.request_kbps,
++                        a.ceiling_kbps,
++                        a.operator_cap_kbps
++                    ),
++                    (u64::from(n), Some(n + 1), n + 2, Some(n + 3))
++                );
++            }
++        }
++        thread.join().unwrap();
++    }
++}
 diff --git a/crates/core/punktfunk-core/src/client/mod.rs b/crates/core/punktfunk-core/src/client/mod.rs
-index 8d978f8fd..8e705cc6f 100644
+index 8d978f8fd..3c6196aad 100644
 --- a/crates/core/punktfunk-core/src/client/mod.rs
 +++ b/crates/core/punktfunk-core/src/client/mod.rs
-@@ -1729,6 +1729,11 @@ impl NativeClient {
+@@ -30,6 +30,8 @@ use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+ 
+ mod control;
++/// cbindgen:ignore
++mod diagnostic;
+ pub(crate) mod frame_channel;
+ pub mod health;
+ pub mod library_watch;
+@@ -52,6 +54,7 @@ use crate::rumble;
+ mod touch_surface;
+ mod worker;
+ 
++pub use self::diagnostic::VideoDiagnostic;
+ pub use self::planes::AudioPacket;
+ pub use self::probe::ProbeOutcome;
+ pub use self::touch_surface::SurfaceTouch;
+@@ -1594,11 +1597,24 @@ impl NativeClient {
+         self.shared.live_bitrate_kbps.load(Ordering::Relaxed)
+     }
+ 
++    /// Numeric, read-only diagnostics. The ABR publication keeps one closed window whole;
++    /// live transport/probe/recovery states are sampled separately, with no locks nested.
++    pub fn video_diagnostic(&self) -> VideoDiagnostic {
++        diagnostic::snapshot(
++            &self.shared,
++            self.born,
++            self.resolved_bitrate_kbps,
++            self.wants_decode,
++            Instant::now(),
++        )
++    }
++
+     /// Burst filler at `target_kbps` for `duration_ms` beside the video. Non-blocking; poll
+     /// [`NativeClient::probe_result`] until `done`. Resets any prior measurement. Host clamps
+     /// ≤ 10 Gbps, ≤ 5 s.
+     pub fn request_probe(&self, target_kbps: u32, duration_ms: u32) -> Result<()> {
+         self.send_probe(
++            target_kbps,
+             duration_ms,
+             CtrlRequest::Probe(ProbeRequest {
+                 target_kbps,
+@@ -1610,13 +1626,18 @@ impl NativeClient {
+     /// A shaped burst ([`crate::quic::ProbeShaped`]): frame-sized bursts at line rate, or
+     /// paced groups, at the same average rate. Same polling as [`Self::request_probe`].
+     pub fn request_probe_shaped(&self, shape: crate::quic::ProbeShaped) -> Result<()> {
+-        self.send_probe(shape.duration_ms, CtrlRequest::ProbeShaped(shape))
++        self.send_probe(
++            shape.target_kbps,
++            shape.duration_ms,
++            CtrlRequest::ProbeShaped(shape),
++        )
+     }
+ 
+-    fn send_probe(&self, duration_ms: u32, req: CtrlRequest) -> Result<()> {
++    fn send_probe(&self, target_kbps: u32, duration_ms: u32, req: CtrlRequest) -> Result<()> {
+         *self.shared.probe.lock().unwrap() = ProbeState {
+             active: true,
+             duration_ms,
++            target_kbps,
+             ..Default::default()
+         };
+         let sent = self
+@@ -1729,6 +1750,11 @@ impl NativeClient {
          }
      }
  
@@ -194,7 +1012,7 @@ index 8d978f8fd..8e705cc6f 100644
      /// Next FEC-recovered AU. [`PunktfunkError::NoFrame`] on timeout, `Closed` once ended.
      /// One thread per plane; `&self` is for sharing across planes, not two consumers of one.
      pub fn next_frame(&self, timeout: Duration) -> Result<Frame> {
-@@ -1813,15 +1818,23 @@ impl NativeClient {
+@@ -1813,15 +1839,23 @@ impl NativeClient {
              .map_err(|_| PunktfunkError::Closed)
      }
  
@@ -326,6 +1144,53 @@ index f759807f1..048d9e471 100644
      use std::sync::mpsc::RecvTimeoutError;
      use std::time::Duration;
  
+diff --git a/crates/core/punktfunk-core/src/client/probe.rs b/crates/core/punktfunk-core/src/client/probe.rs
+index 1851b0008..1b1b58fae 100644
+--- a/crates/core/punktfunk-core/src/client/probe.rs
++++ b/crates/core/punktfunk-core/src/client/probe.rs
+@@ -49,6 +49,8 @@ pub(crate) struct ProbeState {
+     /// `ProbeRequest` would latch `active` and suppress the whole report tick
+     /// (loss, ABR, standing-latency, clock re-sync) for the rest of the session.
+     pub(crate) duration_ms: u32,
++    /// Last requested target, retained after completion; zero before any request.
++    pub(crate) target_kbps: u32,
+     /// A bring-up ramp step. Its delivered figures keep moving after the host
+     /// report lands — see [`refresh_delivered`](Self::refresh_delivered).
+     pub(crate) ramp: bool,
+diff --git a/crates/core/punktfunk-core/src/client/pump/data/abr_feed.rs b/crates/core/punktfunk-core/src/client/pump/data/abr_feed.rs
+index a205a7d03..3ffec67e0 100644
+--- a/crates/core/punktfunk-core/src/client/pump/data/abr_feed.rs
++++ b/crates/core/punktfunk-core/src/client/pump/data/abr_feed.rs
+@@ -249,6 +249,7 @@ impl DataPump {
+                     *p = ProbeState {
+                         active: true,
+                         duration_ms,
++                        target_kbps,
+                         ramp,
+                         base_packets: Some(armed.probe_packets_received),
+                         base_bytes: Some(armed.probe_bytes_received),
+@@ -304,6 +305,12 @@ impl DataPump {
+                 });
+             }
+         }
++        let record = lp.feed.record(&window, request_kbps);
++        *self
++            .shared
++            .abr_diagnostic
++            .lock()
++            .unwrap_or_else(|e| e.into_inner()) = Some(abr.diagnostic_window(record));
+         {
+             let mut q = self
+                 .shared
+@@ -313,7 +320,7 @@ impl DataPump {
+             if q.len() == ABR_TRAJECTORY_WINDOWS {
+                 q.pop_front();
+             }
+-            q.push_back(lp.feed.record(&window, request_kbps));
++            q.push_back(record);
+         }
+         // No-op clock flush suspected a wall-clock step: re-sync
+         // once. The 60 s periodic covers everything else.
 diff --git a/crates/core/punktfunk-core/src/client/pump/input_task.rs b/crates/core/punktfunk-core/src/client/pump/input_task.rs
 index 3f2408838..77a400c5d 100644
 --- a/crates/core/punktfunk-core/src/client/pump/input_task.rs
@@ -484,8 +1349,215 @@ index 3f2408838..77a400c5d 100644
 +        task.abort();
 +    }
  }
+diff --git a/crates/core/punktfunk-core/src/client/recovery.rs b/crates/core/punktfunk-core/src/client/recovery.rs
+index 42f4ea1ef..bb987d0e2 100644
+--- a/crates/core/punktfunk-core/src/client/recovery.rs
++++ b/crates/core/punktfunk-core/src/client/recovery.rs
+@@ -241,8 +241,8 @@ pub struct Decoded {
+     pub evidence: AnchorEvidence,
+     /// The lane's recovery-point SEI view; [`LocalRecovery::NONE`] without a parser.
+     pub local: LocalRecovery,
+-    /// This picture's decode order, on a lane that numbers decodes. One at or below the
+-    /// latest arm's watermark was decoded before the loss, so its SEI cannot lift it.
++    /// This picture's decode order, on a lane that numbers submissions. One at or below
++    /// the latest arm's watermark predates the loss; none of its repair proofs can lift it.
+     pub decode_order: Option<u64>,
+ }
+ 
+@@ -509,13 +509,26 @@ impl RecoveryDriver {
+         (admit, lost, ask)
+     }
+ 
+-    /// One decoded picture: `(forgive_chain, want_keyframe)`. A recovery SEI on a picture
+-    /// decoded before the arm cannot lift; a damaged chain that reaches an open gate holds
+-    /// and asks now, not at the backstop. A lift opens the ask window.
++    /// One decoded picture: `(forgive_chain, want_keyframe)`. No proof on a picture
++    /// submitted before the arm can lift: asynchronous IDR/anchor callbacks are no newer
++    /// than their AUs. A damaged chain that reaches an open gate holds and asks now, not
++    /// at the backstop. A lift opens the ask window.
+     fn decoded(&mut self, d: Decoded, now: Instant) -> (bool, bool) {
+         let Some(g) = &mut self.gate else {
+             return (false, false);
+         };
++        if g.is_holding()
++            && d.decode_order.is_some_and(|order| {
++                // Lost/NoOutput/Tick may arm between arrival reports. Until Arrived
++                // supplies the real submission count, no numbered in-flight callback
++                // can prove it came after that loss. Do not guess count+1: an embedder
++                // can admit an AU without submitting it.
++                self.arms_seen != g.arms() || order <= self.arm_order
++            })
++        {
++            // Keep the existing backstop. Old wave marks must neither lift nor postpone it.
++            return (false, false);
++        }
+         let local = if d.decode_order.is_some_and(|o| o <= self.arm_order) {
+             LocalRecovery::NONE
+         } else {
+@@ -1599,6 +1612,140 @@ mod driver_tests {
+         d
+     }
+ 
++    #[test]
++    fn a_pre_loss_async_picture_cannot_heal_a_newer_gap() {
++        let now = Instant::now();
++        let arrive = |index, decode_order| E::Arrived {
++            index,
++            complete: true,
++            decode_order,
++        };
++        let plain = Decoded {
++            flags: 0,
++            keyframe: false,
++            evidence: AnchorEvidence::Unavailable,
++            local: LocalRecovery::NONE,
++            decode_order: Some(1),
++        };
++        for old in [
++            Decoded {
++                flags: u32::from(FLAG_SOF),
++                ..plain
++            },
++            Decoded {
++                keyframe: true,
++                ..plain
++            },
++            Decoded {
++                flags: USER_FLAG_RECOVERY_ANCHOR,
++                ..plain
++            },
++            Decoded {
++                flags: USER_FLAG_RECOVERY_POINT,
++                ..plain
++            },
++            Decoded {
++                flags: USER_FLAG_RECOVERY_POINT | crate::packet::USER_FLAG_RECOVERY_CLOSE,
++                ..plain
++            },
++            Decoded {
++                local: LocalRecovery {
++                    sei_here: true,
++                    is_recovery_point: true,
++                },
++                ..plain
++            },
++        ] {
++            let mut d = engaged();
++            d.step(arrive(0, 0), now); // first AU submitted as order 1, callback still pending
++            let gap = d.step(arrive(2, 1), now); // AU 1 lost; decoder already owns order 1
++            assert!(gap.hold && gap.gap == 1);
++            let stale = d.step(E::Decoded(old), now);
++            assert!(
++                stale.hold && !stale.forgive_chain,
++                "old proof lifted a newer loss: {old:?}"
++            );
++            assert_eq!(
++                stale.ask,
++                RecoveryAsk::None,
++                "a stale callback requested another repair"
++            );
++            // An old wave start must not count towards a later, incomplete wave either.
++            if old.flags & USER_FLAG_RECOVERY_POINT != 0 {
++                let first_new_mark = d.step(
++                    E::Decoded(Decoded {
++                        flags: USER_FLAG_RECOVERY_POINT,
++                        decode_order: Some(2),
++                        ..plain
++                    }),
++                    now,
++                );
++                assert!(
++                    first_new_mark.hold,
++                    "a pre-loss wave mark counted towards healing"
++                );
++            }
++            let fresh = d.step(
++                E::Decoded(Decoded {
++                    flags: u32::from(FLAG_SOF),
++                    decode_order: Some(3),
++                    ..plain
++                }),
++                now,
++            );
++            assert!(!fresh.hold, "a genuinely newer IDR did not lift");
++            assert!(d.step(arrive(4, 3), now).hold);
++            let anchor = d.step(
++                E::Decoded(Decoded {
++                    flags: USER_FLAG_RECOVERY_ANCHOR,
++                    decode_order: Some(4),
++                    ..plain
++                }),
++                now,
++            );
++            assert!(!anchor.hold, "a genuinely newer anchor did not lift");
++        }
++    }
++
++    #[test]
++    fn a_numbered_callback_waits_for_a_watermark_after_an_asynchronous_loss() {
++        let now = Instant::now();
++        let arrive = |index, decode_order| E::Arrived {
++            index,
++            complete: true,
++            decode_order,
++        };
++        let key = |order| {
++            E::Decoded(Decoded {
++                flags: u32::from(FLAG_SOF),
++                keyframe: false,
++                evidence: AnchorEvidence::Unavailable,
++                local: LocalRecovery::NONE,
++                decode_order: Some(order),
++            })
++        };
++        for loss in [E::Lost, E::NoOutput, E::Tick { frames_dropped: 1 }] {
++            let mut d = engaged();
++            d.step(arrive(0, 0), now);
++            d.step(arrive(1, 1), now); // order 2 was submitted after its arrival report
++            if loss == E::NoOutput {
++                d.step(loss, now);
++                d.step(loss, now);
++            }
++            assert!(d.step(loss, now).hold);
++            assert!(
++                d.step(key(2), now).hold,
++                "an unstamped arm accepted an in-flight keyframe"
++            );
++            d.step(arrive(2, 2), now); // establishes the actual supplied watermark, no guessed +1
++            assert!(d.step(key(2), now).hold, "the watermark was not preserved");
++            assert!(
++                !d.step(key(3), now).hold,
++                "the post-arm keyframe did not lift"
++            );
++        }
++    }
++
+     /// A loss after the anchor lifted the last one asks at once, not when the window that
+     /// ask opened ends: one ask per answered ask.
+     #[test]
+diff --git a/crates/core/punktfunk-core/src/client/worker.rs b/crates/core/punktfunk-core/src/client/worker.rs
+index d6f406d81..2d748fad6 100644
+--- a/crates/core/punktfunk-core/src/client/worker.rs
++++ b/crates/core/punktfunk-core/src/client/worker.rs
+@@ -52,6 +52,8 @@ pub(crate) struct ClientShared {
+     pub(crate) decoder_spare: AtomicBool,
+     /// Closed ABR windows, newest last ([`NativeClient::take_abr_windows`]).
+     pub(crate) abr_windows: Mutex<std::collections::VecDeque<crate::abr::WindowRecord>>,
++    /// Latest complete controller publication. Diagnostics never drain `abr_windows`.
++    pub(crate) abr_diagnostic: Mutex<Option<crate::abr::DiagnosticWindow>>,
+     /// What the bring-up ramp measured, once it stopped.
+     pub(crate) abr_ramp: Mutex<Option<crate::abr::RampRecord>>,
+     /// What the host said about its end of the path in its latest `StreamConfig`.
+@@ -171,6 +173,7 @@ impl ClientShared {
+             decode_lat: Mutex::default(),
+             decoder_spare: AtomicBool::new(false),
+             abr_windows: Mutex::default(),
++            abr_diagnostic: Mutex::default(),
+             abr_ramp: Mutex::default(),
+             host_link: Mutex::default(),
+             feedback: Mutex::default(),
 diff --git a/crates/core/punktfunk-core/src/lib.rs b/crates/core/punktfunk-core/src/lib.rs
-index 59b9958d3..f0182574e 100644
+index 59b9958d3..8cac565ae 100644
 --- a/crates/core/punktfunk-core/src/lib.rs
 +++ b/crates/core/punktfunk-core/src/lib.rs
 @@ -117,11 +117,11 @@ fn env_value_on(value: &str) -> bool {
@@ -493,12 +1565,12 @@ index 59b9958d3..f0182574e 100644
  /// The wire is versioned by ALPN, not by this. Pin the integer in `punktfunk-ffi`
  /// (`abi_version_is_pinned`). Per-bump notes live in `CHANGELOG.md`.
 -pub const ABI_VERSION: u32 = 83;
-+pub const ABI_VERSION: u32 = 86;
++pub const ABI_VERSION: u32 = 87;
  /// FNV-1a of the generated `include/punktfunk_core.h` without comments or the version define.
  /// `gen-headers`'s `abi_header_hash` test fails on a change; update this beside `ABI_VERSION`.
  /// cbindgen:ignore
 -pub const ABI_HEADER_HASH: u64 = 0x287a_eedb_c75a_fe44;
-+pub const ABI_HEADER_HASH: u64 = 0xa442_38a4_e6c9_9470;
++pub const ABI_HEADER_HASH: u64 = 0x2f3993c7a6123e0e;
  
  #[cfg(test)]
  mod env_tests {
@@ -2423,19 +3495,38 @@ index 6ec78ecfb..31a926a75 100644
  pub(crate) mod entry;
  // The IDD-push manager's session touch points; every other OS gets the no-op twin in `main.rs`.
 diff --git a/include/punktfunk_core.h b/include/punktfunk_core.h
-index 28f3777a3..39aea2807 100644
+index 28f3777a3..221b8cd4b 100644
 --- a/include/punktfunk_core.h
 +++ b/include/punktfunk_core.h
-@@ -492,7 +492,7 @@
+@@ -471,6 +471,18 @@
+ // Most findings one report carries; the rules can produce seven.
+ #define PUNKTFUNK_HEALTH_FINDINGS_MAX 8
+ 
++#define PUNKTFUNK_VIDEO_DIAG_WINDOW 1
++
++#define PUNKTFUNK_VIDEO_DIAG_DECODE 2
++
++#define PUNKTFUNK_VIDEO_DIAG_ENCODE 4
++
++#define PUNKTFUNK_VIDEO_DIAG_OWD 8
++
++#define PUNKTFUNK_VIDEO_DIAG_REQUEST 16
++
++#define PUNKTFUNK_VIDEO_DIAG_OPERATOR_CAP 32
++
+ // [`punktfunk_au_admission_note`]'s `concealed`: the lane has no concealer.
+ #define PUNKTFUNK_CONCEALED_NONE 0
+ 
+@@ -492,7 +504,7 @@
  //
  // The wire is versioned by ALPN, not by this. Pin the integer in `punktfunk-ffi`
  // (`abi_version_is_pinned`). Per-bump notes live in `CHANGELOG.md`.
 -#define PUNKTFUNK_ABI_VERSION 83
-+#define PUNKTFUNK_ABI_VERSION 86
++#define PUNKTFUNK_ABI_VERSION 87
  
  // This client silenced its own speakers (`client::NativeClient::set_audio_muted`). The host
  // keeps sending, so a session joined to the same sink still hears the game.
-@@ -2025,6 +2025,8 @@ typedef struct {
+@@ -2025,6 +2037,8 @@ typedef struct {
      uint32_t seq;
      // Capture presentation timestamp (ns).
      uint64_t pts_ns;
@@ -2444,7 +3535,83 @@ index 28f3777a3..39aea2807 100644
  } PunktfunkAudioPcm;
  #endif
  
-@@ -2982,6 +2984,13 @@ PunktfunkConnection *punktfunk_connect_opts(const PunktfunkConnectOpts *opts,
+@@ -2396,6 +2410,75 @@ typedef struct {
+     PunktfunkHealthFinding findings[PUNKTFUNK_HEALTH_FINDINGS_MAX];
+ } PunktfunkHealthReport;
+ 
++#if defined(PUNKTFUNK_FEATURE_QUIC)
++// Numeric observation, version 1. Window fields belong to ONE native ABR publication;
++// `window_age_ms` names its age even while no video arrives or a probe suppresses reports.
++// Live rate, probe, queue and recovery states are sampled separately, not atomically with
++// that older window. No function consumes windows or resets counters.
++//
++// Fields whose `valid` bit is clear are unavailable: the embedder must report null, not
++// invent a measured zero. `current_kbps == 0` means the host never reported a rate.
++typedef struct {
++    uint32_t version;
++    uint32_t struct_size;
++    // `PUNKTFUNK_VIDEO_DIAG_*` availability bits.
++    uint32_t valid;
++    // Local monotonic milliseconds since native-handle creation, not the PC clock.
++    uint64_t sampled_elapsed_ms;
++    // Immutable Welcome rate, then latest `BitrateChanged` ack. Neither is measured traffic.
++    uint32_t start_kbps;
++    uint32_t current_kbps;
++    // Valid with WINDOW; ceiling the controller may climb to at that window.
++    uint32_t ceiling_kbps;
++    // Valid with OPERATOR_CAP; ceiling configured for this session, not a global re-read.
++    uint32_t operator_cap_kbps;
++    // Window-end milliseconds since native ABR feed start (its own epoch), age and duration.
++    uint64_t window_t_ms;
++    uint64_t window_age_ms;
++    uint64_t window_duration_ms;
++    // WINDOW. Discarded windows were not judged; their reason is unavailable (zero).
++    uint32_t window_discarded;
++    // WINDOW: 0 unavailable/discarded, 1 clean, 2 quiet, 3 blip, 4 lost frame, 5 flush,
++    // 6 shard loss, 7 delay, 8 decode, 9 encode, 10 recovery keyframe requests.
++    uint32_t reason;
++    // WINDOW. Standing last cut until a climb: 0 none, 1 loss, 2 repairs, 3 decoder,
++    // 4 encoder, 5 delay. This is distinct from the latest window's reason.
++    uint32_t last_cut;
++    uint32_t window_rate_kbps;
++    // Valid with REQUEST, not an ack. Can differ from `current_kbps`.
++    uint32_t request_kbps;
++    // WINDOW. Delivered wire rate net of probes plus the native audio reservation.
++    uint32_t actual_kbps;
++    uint32_t loss_ppm;
++    uint64_t window_dropped;
++    uint32_t socket_drops;
++    // Recovery asks the controller judged (probe-aftermath asks are removed upstream).
++    uint32_t recovery_kf;
++    // Decoder-starvation asks, logged by core but never judged as link congestion.
++    uint32_t starved_kf;
++    // WINDOW. Native flush/backlog evidence, not inferred from low display FPS.
++    uint32_t flushed;
++    uint32_t backlog;
++    // DECODE / ENCODE / OWD respectively. Delay can legitimately be negative.
++    int64_t decode_us;
++    int64_t encode_us;
++    int64_t owd_us;
++    // Host pacing link rate. Source: 1 Ethernet ports, 2 measured, 3 fallback floor.
++    // Only source 2 is a measured capacity estimate.
++    uint32_t link_kbps;
++    uint32_t link_source;
++    // Latest requested probe; target/duration stay after completion. Zero before any probe.
++    uint32_t probe_active;
++    uint32_t probe_done;
++    uint32_t probe_ramp;
++    uint32_t probe_target_kbps;
++    uint32_t probe_duration_ms;
++    uint32_t recovery_hold;
++    uint32_t decode_reporting;
++    uint32_t pending_video;
++} PunktfunkVideoDiagnosticV1;
++#endif
++
+ // One buffer the embedder lent for an AU, filled in by [`PunktfunkAuMemory::take`].
+ typedef struct {
+     // Writable for `len` bytes until `release`; 4-byte aligned.
+@@ -2982,6 +3065,13 @@ PunktfunkConnection *punktfunk_connect_opts(const PunktfunkConnectOpts *opts,
                                              int32_t *status_out);
  #endif
  
@@ -2458,7 +3625,7 @@ index 28f3777a3..39aea2807 100644
  #if defined(PUNKTFUNK_FEATURE_QUIC)
  // The rate, kbps, a PyroWave quality of `bpp_x100` hundredths of a bit per pixel needs at a
  // mode: what the quality row shows. `0` prices the client default
-@@ -4154,6 +4163,33 @@ PunktfunkStatus punktfunk_connection_next_clipboard(PunktfunkConnection *c,
+@@ -4154,6 +4244,33 @@ PunktfunkStatus punktfunk_connection_next_clipboard(PunktfunkConnection *c,
                                                      uint32_t timeout_ms);
  #endif
  
@@ -2492,6 +3659,23 @@ index 28f3777a3..39aea2807 100644
  #if defined(PUNKTFUNK_FEATURE_QUIC)
  // Compositor the host resolved (`PUNKTFUNK_COMPOSITOR_*`; Welcome echo of
  // [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
+@@ -4527,6 +4644,16 @@ void punktfunk_connection_disconnect_quit(PunktfunkConnection *c);
+ void punktfunk_connection_close(PunktfunkConnection *c);
+ #endif
+ 
++#if defined(PUNKTFUNK_FEATURE_QUIC)
++// Read-only, versioned video diagnostic. Does not drain ABR history, tick the controller,
++// request recovery, or read pixel contents. All internal locks are short and taken separately.
++//
++// # Safety
++// `c` is a valid connection or NULL; `out` is NULL or writable for one whole V1 struct.
++PunktfunkStatus punktfunk_connection_video_diagnostic_v1(const PunktfunkConnection *c,
++                                                         PunktfunkVideoDiagnosticV1 *out);
++#endif
++
+ #if defined(PUNKTFUNK_FEATURE_QUIC)
+ // Assemble video AUs in memory the embedder lends, from the next frame on; a null
+ // `memory`, or one without `take`, goes back to the heap. The lender outlives every buffer
 diff --git a/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs b/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs
 index 3504f2a5c..5f132665f 100644
 --- a/packaging/windows/drivers/pf-vdisplay/src/encode/mod.rs

@@ -2,6 +2,9 @@ name: IPA Accio PC
 
 # Compile une IPA non signée pour iPhone (à signer ensuite par sideload : SideStore, AltStore, Sideloadly…).
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
@@ -10,7 +13,7 @@ on:
       macos_runner:
         description: Runner macOS standard pour cette compilation
         type: choice
-        default: macos-latest
+        default: macos-26-intel
         options:
           - macos-latest
           - macos-26-intel
@@ -25,8 +28,9 @@ permissions:
 jobs:
   ipa:
     name: IPA iOS
-    # Choix explicite si le pool ARM manque de capacité, sans runner payant.
-    runs-on: ${{ inputs.macos_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-latest' }}
+    # Runner standard Intel lorsque le pool ARM attend ; la cible iPhone reste arm64.
+    # Le lancement manuel conserve le choix explicite de macos-latest.
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
     permissions:
       contents: read
     timeout-minutes: 60
@@ -108,6 +112,14 @@ jobs:
 
       - name: Proportions vidéo et coordonnées de la souris
         run: python3 BuildScripts/test-video-geometry.py
+
+      - name: Mesures vidéo et préparation des images
+        run: python3 BuildScripts/test-video-pipeline.py
+
+      - name: Stockage et précision du diagnostic
+        run: |
+          python3 BuildScripts/test-diagnostic.py
+          python3 docs/enquete-fluidite/analyser-diagnostics.py --self-test
 
       - name: En-tête de séquence AV1 et boîte av1C
         run: python3 BuildScripts/test-av1.py
@@ -270,7 +282,7 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     needs: ipa
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     permissions:
       contents: write
     steps:

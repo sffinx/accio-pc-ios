@@ -2019,8 +2019,6 @@ static const CGFloat BureauGridGap = 12;
                 @"o": @[@[@"Automatique (recommandé)", @(AccioCodecAuto)], @[@"HEVC", @(AccioCodecHEVC)], @[@"H.264", @(AccioCodecH264)]],
                 @"v": @((int)s.preferredCodec),
                 @"set": BureauCopy(^(NSNumber *v) { s.preferredCodec = [v intValue]; })},
-              @{@"t": @"Image régulière", @"k": @"switch", @"v": @(s.useFramePacing),
-                @"set": BureauCopy(^(NSNumber *v) { s.useFramePacing = [v boolValue]; })},
           ]},
         @{@"h": @"Données mobiles",
           @"f": @"60 i/s et 6 Mb/s au plus, débit adapté au réseau.",
@@ -7275,7 +7273,6 @@ static int AccioFormatsVideo(AccioSettings *reglages, int largeur, int hauteur, 
                                               forKey:AccioKeySessionSize];
     BureauDiagEvent(@"prepare", @{@"app": app.name ?: @"", @"w": @(_streamConfig.largeur), @"h": @(_streamConfig.hauteur),
                                   @"fps": @(_streamConfig.imagesParSeconde), @"kbps": @(_streamConfig.debit), @"data": @(BureauSessionDataMode)});
-    _streamConfig.imageReguliere = streamSettings.useFramePacing;
     _streamConfig.inverserABXY = streamSettings.swapABXYButtons;
     _streamConfig.plusieursManettes = streamSettings.multiController;
     _streamConfig.audio = AccioConfigurationSon(streamSettings.audioConfig.intValue);
@@ -11185,7 +11182,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     AccioSettings *settings = [AccioStore.shared settings];
     int fps = [settings.framerate intValue];
     report[@"set"] = @{@"w": settings.width ?: @0, @"h": settings.height ?: @0, @"fps": settings.framerate ?: @0,
-                       @"kbps": settings.bitrate ?: @0, @"codec": @(settings.preferredCodec), @"pacing": @(settings.useFramePacing),
+                       @"kbps": settings.bitrate ?: @0, @"codec": @(settings.preferredCodec),
+                       @"display_sync": @"automatique", @"legacy_pacing": @(settings.useFramePacing),
                        @"abs_touch": @(settings.absoluteTouchMode), @"data_choice": @([self bureauDataModeChoice]),
                        @"data_wanted": @([self bureauDataModeWanted])};
     CGSize safeSize = [AccioStore bureauSafeAreaSize];

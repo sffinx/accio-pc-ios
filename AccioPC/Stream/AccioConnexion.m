@@ -4,6 +4,7 @@
 #import "StreamInput.h"
 #import "AccioOutils.h"
 #import "AccioSon.h"
+#import "AccioPresentationVideo.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauCanal.h"
 #import "TailscaleBridge.h"
@@ -167,16 +168,34 @@ static BOOL imagesCommencees;
 static uint64_t pertesReseauVues;
 static BOOL pertesReseauConnues;
 
+// Ferme des secondes entières même sans nouvelle AU. Une longue inactivité produit
+// une fenêtre vide, jamais la dernière cadence active répétée dans le diagnostic.
+static void AccioCloreFenetre(CFTimeInterval maintenant) {
+    if (!imagesCommencees) {
+        fenetreEnCours.debut = maintenant;
+        imagesCommencees = YES;
+        return;
+    }
+    double secondes = floor(maintenant - fenetreEnCours.debut);
+    if (secondes < 1) return;
+    CFTimeInterval fin = fenetreEnCours.debut + secondes;
+    fenetreFinie = secondes == 1 ? fenetreEnCours : (AccioFenetreVideo){.debut = fin - 1};
+    fenetreFinie.fin = fin;
+    fenetreEnCours = (AccioFenetreVideo){.debut = fin};
+}
+
 static void AccioRepartirImages(void) {
     os_unfair_lock_lock(&verrouImages);
     imagesCommencees = NO;
     pertesReseauConnues = NO;
     fenetreEnCours = fenetreFinie = (AccioFenetreVideo){0};
+    AccioCloreFenetre(CACurrentMediaTime());
     os_unfair_lock_unlock(&verrouImages);
 }
 
 void AccioCompterPertesReseau(uint64_t total) {
     os_unfair_lock_lock(&verrouImages);
+    AccioCloreFenetre(CACurrentMediaTime());
     if (pertesReseauConnues && total > pertesReseauVues) {
         int nouvelles = (int)MIN(total - pertesReseauVues, (uint64_t)INT_MAX / 2);
         fenetreEnCours.perdues += nouvelles;
@@ -187,19 +206,13 @@ void AccioCompterPertesReseau(uint64_t total) {
     os_unfair_lock_unlock(&verrouImages);
 }
 
-static void AccioCompterImage(uint16_t traitementPC) {
+void AccioCompterReception(const PunktfunkFrame *frame, uint32_t hostUs) {
+    if (!frame) return;
+    atomic_fetch_add(&bureauReceivedBytes, (unsigned long long)frame->len);
+    uint16_t traitementPC = (uint16_t)MIN(UINT16_MAX, hostUs / 100);
     CFTimeInterval maintenant = CACurrentMediaTime();
     os_unfair_lock_lock(&verrouImages);
-    if (imagesCommencees) {
-        if (maintenant - fenetreEnCours.debut >= 1) {
-            fenetreEnCours.fin = maintenant;
-            fenetreFinie = fenetreEnCours;
-            fenetreEnCours = (AccioFenetreVideo){.debut = maintenant};
-        }
-    } else {
-        fenetreEnCours.debut = maintenant;
-        imagesCommencees = YES;
-    }
+    AccioCloreFenetre(maintenant);
     if (traitementPC) {
         fenetreEnCours.mesurees++;
         fenetreEnCours.traitementPC += traitementPC;
@@ -230,8 +243,6 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     unit.receiveTimeUs = frame->received_ns / 1000;
     unit.enqueueTimeUs = unit.receiveTimeUs;
     unit.frameHostProcessingLatency = (uint16_t)MIN(UINT16_MAX, hostUs / 100);
-    atomic_fetch_add(&bureauReceivedBytes, (unsigned long long)frame->len);
-    AccioCompterImage(unit.frameHostProcessingLatency);
     cursor = 0;
     size_t written = 0;
     while (AccioPunktfunkNextVideoPart(frame, codec, &cursor, &part, &length, &type) == PUNKTFUNK_STATUS_OK) {
@@ -290,6 +301,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
 
 - (BOOL)fenetreVideo:(AccioFenetreVideo *)fenetre {
     os_unfair_lock_lock(&verrouImages);
+    AccioCloreFenetre(CACurrentMediaTime());
     BOOL complete = fenetreFinie.fin != 0;
     if (complete) *fenetre = fenetreFinie;
     os_unfair_lock_unlock(&verrouImages);
@@ -411,9 +423,8 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     options.width = config.largeur;
     options.height = config.hauteur;
     options.refresh_hz = config.imagesParSeconde;
-    // Débit automatique du moteur : il suit le réseau sous le plafond de la session (réglage, ou
-    // mode données) au lieu de saturer un réseau qui faiblit. Simulé avec ce régulateur : mêmes
-    // données sur un bon réseau, 3 à 60 fois moins d'images perdues quand il faiblit.
+    // Le plafond borne le régulateur automatique et ses sondes, sans figer le débit
+    // lorsque le réseau ou le décodeur ne peuvent plus soutenir la qualité demandée.
     options.bitrate_kbps = 0;
     punktfunk_set_bitrate_ceiling_kbps((uint32_t)config.debit);
     options.timeout_ms = 15000;
@@ -433,8 +444,15 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     BOOL av1 = (options.video_codecs & PUNKTFUNK_CODEC_AV1) && !(formats & ACCIO_FORMAT_HEVC_444);
     options.preferred_codec = av1 ? PUNKTFUNK_CODEC_AV1 :
         ((options.video_codecs & PUNKTFUNK_CODEC_HEVC) ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_H264);
-    if (formats & ACCIO_FORMATS_10_BITS) options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT | PUNKTFUNK_VIDEO_CAP_HDR;
+    if (formats & ACCIO_FORMATS_10_BITS) {
+        options.video_caps |= PUNKTFUNK_VIDEO_CAP_10BIT;
+        if ([AccioPresentationVideo hdrDisponible]) options.video_caps |= PUNKTFUNK_VIDEO_CAP_HDR;
+    }
     if (formats & ACCIO_FORMAT_HEVC_444) options.video_caps |= PUNKTFUNK_VIDEO_CAP_444;
+    BureauDiagEvent(@"video_offer", @{@"w": @(options.width), @"h": @(options.height),
+        @"fps": @(options.refresh_hz), @"codecs": @(options.video_codecs),
+        @"caps": @(options.video_caps), @"ceiling_kbps": @(config.debit),
+        @"hdr_tonemap": @([AccioPresentationVideo hdrDisponible])});
     if (atomic_load(&_nativeStop)) return;
     [_delegue etapeCommencee:@"connexion"];
     uint8_t observedHostPin[32] = {0};
@@ -514,6 +532,14 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         status = PUNKTFUNK_STATUS_UNSUPPORTED;
         goto cleanup;
     }
+    {
+        uint32_t initialKbps = 0;
+        PunktfunkStatus bitrateStatus = punktfunk_connection_bitrate(connection, &initialKbps);
+        BureauDiagEvent(@"video_negotiated", @{@"codec": @(codec), @"depth": @(depth),
+            @"chroma": @(chroma), @"w": @(width), @"h": @(height), @"fps": @(rate),
+            @"initial_kbps": bitrateStatus == PUNKTFUNK_STATUS_OK ? @(initialKbps) : NSNull.null,
+            @"ceiling_kbps": @(config.debit), @"presentation": @"metal"});
+    }
     [_delegue etape:etape finie:PUNKTFUNK_STATUS_OK];
     etape = @"son";
     [_delegue etapeCommencee:etape];
@@ -580,10 +606,11 @@ cleanup:
         [_delegue vibrationManette:pad basse:0 haute:0];
         [_delegue vibrationGachettes:pad gauche:0 droite:0];
     }
-    if (videoStarted) dispatch_sync(dispatch_get_main_queue(), ^{
+    if (videoStarted) {
+        // Arrêt et attente des callbacks VT hors main, avant libération du transport.
         [rendu arreter];
-        [rendu setNativeConnection:NULL];
-    });
+        dispatch_sync(dispatch_get_main_queue(), ^{ [rendu setNativeConnection:NULL]; });
+    }
     [son fermer];
     // Transport loss keeps the PC session available, as with the existing engine.
     // An explicit disconnect uses the companion's authenticated quit command.

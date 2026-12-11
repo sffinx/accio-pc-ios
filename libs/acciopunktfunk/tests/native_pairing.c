@@ -30,7 +30,7 @@ int main(void) {
         CHECK(sscanf(hex + i * 2, "%2x", &value) == 1);
         expected[i] = (uint8_t)value;
     }
-    CHECK(punktfunk_abi_version() == 86);
+    CHECK(punktfunk_abi_version() == 87);
     CHECK(punktfunk_probe("127.0.0.1", (uint16_t)port, 3000, observed) == PUNKTFUNK_STATUS_OK);
     CHECK(memcmp(expected, observed, 32) == 0);
     PunktfunkStatus status = punktfunk_request_access("127.0.0.1", (uint16_t)port,

@@ -26,8 +26,10 @@ void AccioInputTouchSeen(void);
 
 // Total of pictures the network did not deliver, as the core counts it.
 void AccioCompterPertesReseau(uint64_t total);
+// Toute AU retirée du transport, même si son décodage échoue ensuite.
+void AccioCompterReception(const PunktfunkFrame *frame, uint32_t hostUs);
 
-// Splits one access unit into its parameter sets and picture for the renderer, and counts it.
+// Splits one access unit into its parameter sets and picture for the renderer.
 int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uint8_t codec,
                         uint64_t presentationUs, uint32_t hostUs);
 

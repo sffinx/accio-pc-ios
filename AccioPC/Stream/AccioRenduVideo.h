@@ -1,4 +1,4 @@
-// Accio PC: decodes and shows the PC's pictures in a sample buffer layer of the stream view.
+// Accio PC : décodage matériel hors main puis présentation Metal synchronisée à l'écran.
 @import AVFoundation;
 @import UIKit;
 
@@ -22,10 +22,11 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
 
 // proportions: width / height requested from the PC, until the bitstream gives its own.
 - (instancetype)initAvecVue:(AccioVueFlux *)vue delegue:(id<AccioSessionDelegue>)delegue
-                 proportions:(float)proportions imageReguliere:(BOOL)imageReguliere;
+                 proportions:(float)proportions;
 // Main thread, before demarrer: ACCIO_FORMAT_* chosen by the PC and its picture rate.
 - (void)preparerFormat:(int)format imagesParSeconde:(int)imagesParSeconde;
 - (void)demarrer;
+// Propriétaire de la connexion, hors main : attend les callbacks avant fermeture du transport.
 - (void)arreter;
 // Main thread only. The session owner detaches after stop, before closing the transport.
 - (void)setNativeConnection:(PunktfunkConnection *)connection;

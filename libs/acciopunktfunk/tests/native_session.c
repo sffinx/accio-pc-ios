@@ -130,7 +130,7 @@ int main(void) {
     CHECK(memcmp(mastering, expectedMastering, sizeof(mastering)) == 0);
     CHECK(memcmp(light, expectedLight, sizeof(light)) == 0);
     check_video_parts();
-    CHECK(punktfunk_abi_version() == 86);
+    CHECK(punktfunk_abi_version() == 87);
     PunktfunkDemoHost *host = punktfunk_demo_host_start(PUNKTFUNK_CODEC_H264);
     CHECK(host != NULL);
     uint8_t pin[32];

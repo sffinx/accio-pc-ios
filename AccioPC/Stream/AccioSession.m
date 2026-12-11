@@ -58,8 +58,7 @@
         if (self.cancelled) return;
         AccioParametresSession *parametres = self->_config;
         AccioRenduVideo *rendu = [[AccioRenduVideo alloc] initAvecVue:self->_vue delegue:self->_delegue
-            proportions:(float)parametres.largeur / (float)parametres.hauteur
-            imageReguliere:parametres.imageReguliere];
+            proportions:(float)parametres.largeur / (float)parametres.hauteur];
         self->_connexion = [[AccioConnexion alloc] initAvecParametres:parametres rendu:rendu
                                                               delegue:self->_delegue];
         [[NSOperationQueue new] addOperation:self->_connexion];

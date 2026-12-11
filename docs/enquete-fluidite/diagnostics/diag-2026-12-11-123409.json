@@ -1,0 +1,2202 @@
+{
+ "appli": {
+  "app": {
+   "b": "215",
+   "c": "6a6b948",
+   "v": "0.17.2-alpha"
+  },
+  "why": "auto:picture_stuck",
+  "dev": {
+   "batt": 100,
+   "heat": 0,
+   "hz": 120,
+   "ios": "27.2.1",
+   "lowpow": false,
+   "m": "iPhone16,2",
+   "mem_mb": 3326,
+   "px": [
+    2796,
+    1290
+   ],
+   "safe": [
+    59,
+    0,
+    34,
+    0
+   ],
+   "sc": 3,
+   "win": [
+    430,
+    932
+   ]
+  },
+  "set": {
+   "abs_touch": false,
+   "codec": 0,
+   "data_choice": 0,
+   "data_wanted": false,
+   "fps": 120,
+   "h": 1230,
+   "kbps": 30000,
+   "pacing": true,
+   "w": 2442
+  },
+  "live": {
+   "area": [
+    0,
+    59,
+    430,
+    839
+   ],
+   "codec": "HEVC (<ip6>)",
+   "data": false,
+   "drop_pct": 0,
+   "fab": [
+    374,
+    842,
+    44,
+    44,
+    0.4
+   ],
+   "follow_ms": 25,
+   "fps": 125.7,
+   "h": 1230,
+   "host_ms": 3,
+   "in_err": 0,
+   "in_fail": 0,
+   "in_sent": 2072,
+   "kb": false,
+   "kbps": 30000,
+   "req_fps": 120,
+   "rtt": 8.299,
+   "rx_fps": 125.7,
+   "since_ms": 854622,
+   "touches": 49,
+   "video_h": 1230,
+   "video_w": 2442,
+   "w": 2442,
+   "zoom": 4.02
+  },
+  "net": {
+   "cell": false,
+   "con": false,
+   "exp": false,
+   "mob": false,
+   "wifi": true
+  },
+  "diag": {
+   "an": {
+    "heat": {
+     "d": "Téléphone très chaud : iOS peut réduire les performances (images perdues, saccades).",
+     "n": 1,
+     "t": 528163
+    },
+    "key_soft": {
+     "d": "Image complète très compressée : 46 Ko pour 2442 × 1230, elle arrive floue.",
+     "n": 6,
+     "t": 842593
+    },
+    "picture_stuck": {
+     "d": "Image figée 2.0 s alors que 265 images sont parties au décodeur : couche sans nouvelle image (état 1, prête 1, reprise 0). Réparée sans déconnexion.",
+     "n": 3,
+     "t": 848429
+    }
+   },
+   "ev": [
+    [
+     3,
+     "launch"
+    ],
+    [
+     92,
+     "orient",
+     {
+      "o": 1
+     }
+    ],
+    [
+     146,
+     "ts_path",
+     {
+      "direct": false,
+      "relay": ""
+     }
+    ],
+    [
+     146,
+     "ts",
+     {
+      "f": false,
+      "pause": false,
+      "pc": "",
+      "s": "NoState"
+     }
+    ],
+    [
+     216,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     221,
+     "active"
+    ],
+    [
+     556,
+     "row",
+     {
+      "from": 1,
+      "pc": "<nom>",
+      "quiet": true,
+      "to": 3
+     }
+    ],
+    [
+     1771,
+     "open",
+     {
+      "app": "Bureau",
+      "known": 1,
+      "pc": "<nom>"
+     }
+    ],
+    [
+     1775,
+     "prepare",
+     {
+      "app": "Bureau",
+      "data": false,
+      "fps": 120,
+      "h": 1230,
+      "kbps": 30000,
+      "w": 2442
+     }
+    ],
+    [
+     1813,
+     "probeAV1",
+     {
+      "ok": true,
+      "vt": 1
+     }
+    ],
+    [
+     1816,
+     "probe444",
+     {
+      "ok": true
+     }
+    ],
+    [
+     1840,
+     "screen_confirmed",
+     {
+      "mode": "eteint"
+     }
+    ],
+    [
+     1869,
+     "tr_open",
+     {
+      "c": [
+       430,
+       932
+      ],
+      "row": 1
+     }
+    ],
+    [
+     1891,
+     "stage",
+     {
+      "ms": 72,
+      "n": "connexion"
+     }
+    ],
+    [
+     2147,
+     "ts",
+     {
+      "f": true,
+      "pause": false,
+      "pc": "<nom>",
+      "s": "Running"
+     }
+    ],
+    [
+     2161,
+     "stage_ok",
+     {
+      "ms": 341,
+      "n": "connexion"
+     }
+    ],
+    [
+     2161,
+     "stage",
+     {
+      "ms": 341,
+      "n": "identité"
+     }
+    ],
+    [
+     2161,
+     "pq_session",
+     {
+      "s": 2
+     }
+    ],
+    [
+     2161,
+     "stage_ok",
+     {
+      "ms": 341,
+      "n": "identité"
+     }
+    ],
+    [
+     2161,
+     "stage",
+     {
+      "ms": 341,
+      "n": "format"
+     }
+    ],
+    [
+     2161,
+     "stage_ok",
+     {
+      "ms": 341,
+      "n": "format"
+     }
+    ],
+    [
+     2161,
+     "stage",
+     {
+      "ms": 341,
+      "n": "son"
+     }
+    ],
+    [
+     2199,
+     "stage_ok",
+     {
+      "ms": 380,
+      "n": "son"
+     }
+    ],
+    [
+     2200,
+     "connected",
+     {
+      "ms": 380
+     }
+    ],
+    [
+     2439,
+     "tr_open_end"
+    ],
+    [
+     2510,
+     "pointer_native",
+     {
+      "height": 649,
+      "status": 0,
+      "width": 1290
+     }
+    ],
+    [
+     2900,
+     "row",
+     {
+      "from": 3,
+      "pc": "<nom>",
+      "quiet": false,
+      "to": 4
+     }
+    ],
+    [
+     3247,
+     "stream",
+     {
+      "area": [
+       430,
+       217
+      ],
+      "data": false,
+      "fps": 120,
+      "h": 1230,
+      "kbps": 30000,
+      "video_h": 1230,
+      "video_w": 2442,
+      "view": [
+       430,
+       839
+      ],
+      "w": 2442
+     }
+    ],
+    [
+     3599,
+     "cursor_client"
+    ],
+    [
+     3605,
+     "!",
+     {
+      "c": "key_soft"
+     }
+    ],
+    [
+     3609,
+     "first_frame",
+     {
+      "ms": 1790
+     }
+    ],
+    [
+     3960,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     12149,
+     "row",
+     {
+      "from": 1,
+      "pc": "<nom>",
+      "quiet": true,
+      "to": 0
+     }
+    ],
+    [
+     12261,
+     "report",
+     {
+      "issues": 1,
+      "sent": true,
+      "why": "auto:key_soft"
+     }
+    ],
+    [
+     13961,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     14147,
+     "ts_path",
+     {
+      "direct": true,
+      "relay": "par"
+     }
+    ],
+    [
+     14147,
+     "ts_wg",
+     {
+      "p": "wg-v1-ts-pqh-v1"
+     }
+    ],
+    [
+     17607,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     21222,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     22376,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     25770,
+     "!",
+     {
+      "c": "picture_stuck"
+     }
+    ],
+    [
+     25777,
+     "key_ask",
+     {
+      "r": "figee"
+     }
+    ],
+    [
+     27220,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     33220,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     35662,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     39249,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     46352,
+     "shake",
+     {
+      "shot": 1
+     }
+    ],
+    [
+     46465,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     49084,
+     "kb_show"
+    ],
+    [
+     50106,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     52527,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     59232,
+     "kb_hide"
+    ],
+    [
+     61667,
+     "report",
+     {
+      "issues": 2,
+      "sent": true,
+      "why": "secousse"
+     }
+    ],
+    [
+     62176,
+     "inactive"
+    ],
+    [
+     64248,
+     "bg"
+    ],
+    [
+     75356,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     77794,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     93065,
+     "fg"
+    ],
+    [
+     93359,
+     "active"
+    ],
+    [
+     93380,
+     "vreset",
+     {
+      "bg": true,
+      "flush": true,
+      "key": true
+     }
+    ],
+    [
+     93384,
+     "!",
+     {
+      "c": "key_soft"
+     }
+    ],
+    [
+     97625,
+     "!",
+     {
+      "c": "picture_stuck"
+     }
+    ],
+    [
+     97629,
+     "key_ask",
+     {
+      "r": "figee"
+     }
+    ],
+    [
+     97656,
+     "!",
+     {
+      "c": "key_soft"
+     }
+    ],
+    [
+     102054,
+     "inactive"
+    ],
+    [
+     102644,
+     "bg"
+    ],
+    [
+     103962,
+     "fg"
+    ],
+    [
+     104252,
+     "active"
+    ],
+    [
+     104266,
+     "vreset",
+     {
+      "bg": true,
+      "flush": false,
+      "key": true
+     }
+    ],
+    [
+     104269,
+     "!",
+     {
+      "c": "key_soft"
+     }
+    ],
+    [
+     108782,
+     "inactive"
+    ],
+    [
+     109093,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     109370,
+     "bg"
+    ],
+    [
+     111480,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     122147,
+     "ts_path",
+     {
+      "direct": false,
+      "relay": "par"
+     }
+    ],
+    [
+     127158,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     128146,
+     "vreset",
+     {
+      "bg": false,
+      "flush": true,
+      "key": false
+     }
+    ],
+    [
+     128154,
+     "key_ask",
+     {
+      "r": "reprise"
+     }
+    ],
+    [
+     128180,
+     "!",
+     {
+      "c": "key_soft"
+     }
+    ],
+    [
+     131973,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     135598,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     146246,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     146420,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     168100,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     173171,
+     "heat",
+     {
+      "s": 1
+     }
+    ],
+    [
+     174148,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     186205,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     188599,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     190981,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     198234,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     200657,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     201854,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     210244,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     221112,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     241573,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     244000,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     246366,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     249982,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     252394,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     258404,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     260854,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     263237,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     265665,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     269274,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     271647,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     275271,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     277707,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     280116,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     281307,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     423166,
+     "heat",
+     {
+      "s": 0
+     }
+    ],
+    [
+     467929,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     478753,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     488168,
+     "heat",
+     {
+      "s": 1
+     }
+    ],
+    [
+     504068,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     508892,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     528163,
+     "heat",
+     {
+      "s": 2
+     }
+    ],
+    [
+     528163,
+     "!",
+     {
+      "c": "heat"
+     }
+    ],
+    [
+     536700,
+     "report",
+     {
+      "issues": 4,
+      "sent": true,
+      "why": "auto:heat"
+     }
+    ],
+    [
+     540149,
+     "ts_path",
+     {
+      "direct": true,
+      "relay": "par"
+     }
+    ],
+    [
+     540149,
+     "ts_wg",
+     {
+      "p": "wg-v1-ts-pqh-v1"
+     }
+    ],
+    [
+     581116,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     583496,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     585903,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     600151,
+     "ts_path",
+     {
+      "direct": false,
+      "relay": "par"
+     }
+    ],
+    [
+     602769,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     605211,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     613599,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     625649,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     631695,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     636484,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     638915,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     642501,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     644934,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     688254,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     690676,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     709974,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     752107,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     755741,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     758106,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     761730,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     768986,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     825566,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     826780,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     828165,
+     "heat",
+     {
+      "s": 1
+     }
+    ],
+    [
+     831597,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     832806,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     833160,
+     "heat",
+     {
+      "s": 0
+     }
+    ],
+    [
+     835175,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     837590,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ],
+    [
+     842338,
+     "fg"
+    ],
+    [
+     842519,
+     "active"
+    ],
+    [
+     842577,
+     "vreset",
+     {
+      "bg": true,
+      "flush": false,
+      "key": true
+     }
+    ],
+    [
+     842593,
+     "!",
+     {
+      "c": "key_soft"
+     }
+    ],
+    [
+     848429,
+     "!",
+     {
+      "c": "picture_stuck"
+     }
+    ],
+    [
+     848433,
+     "key_ask",
+     {
+      "r": "figee"
+     }
+    ],
+    [
+     852042,
+     "net",
+     {
+      "cell": false,
+      "con": false,
+      "exp": false,
+      "ok": 1,
+      "wifi": true
+     }
+    ]
+   ],
+   "st": {
+    "back_ms": [
+     3,
+     20.5,
+     79.7,
+     42.8,
+     79.7
+    ],
+    "cur_echo_ms": [
+     982,
+     0.5,
+     352,
+     21.5,
+     15.5
+    ],
+    "disp_fps": [
+     61,
+     20,
+     97,
+     79.5,
+     83
+    ],
+    "disp_gap_ms": [
+     61,
+     25,
+     841.9,
+     119.8,
+     83.4
+    ],
+    "disp_hitch": [
+     61,
+     4,
+     31,
+     19,
+     20
+    ],
+    "drop_pct": [
+     17,
+     0,
+     1.7,
+     0.3,
+     0
+    ],
+    "find_ms": [
+     1,
+     556.9,
+     556.9,
+     556.9,
+     556.9
+    ],
+    "first_frame_ms": [
+     1,
+     1790,
+     1790,
+     1790,
+     1790
+    ],
+    "fps": [
+     17,
+     75.5,
+     134.9,
+     121,
+     125.7
+    ],
+    "host_ms": [
+     17,
+     0.1,
+     5.3,
+     2.9,
+     2.9
+    ],
+    "key_kb": [
+     8,
+     26.3,
+     91.8,
+     53,
+     76.5
+    ],
+    "pts_fix_us": [
+     311,
+     0,
+     1,
+     0,
+     0
+    ],
+    "rtt": [
+     17,
+     6.7,
+     25.7,
+     11.5,
+     8.8
+    ],
+    "rx_fps": [
+     17,
+     75.5,
+     134.9,
+     120.8,
+     125.7
+    ]
+   }
+  },
+  "issues": [
+   {
+    "c": "an_key_soft",
+    "d": "Image complète très compressée : 46 Ko pour 2442 × 1230, elle arrive floue. (6 fois)",
+    "s": "w"
+   },
+   {
+    "c": "an_picture_stuck",
+    "d": "Image figée 2.0 s alors que 265 images sont parties au décodeur : couche sans nouvelle image (état 1, prête 1, reprise 0). Réparée sans déconnexion. (3 fois)",
+    "s": "w"
+   },
+   {
+    "c": "an_heat",
+    "d": "Téléphone très chaud : iOS peut réduire les performances (images perdues, saccades). (1 fois)",
+    "s": "w"
+   }
+  ],
+  "host": {
+   "addr": [
+    "<ip>:52989",
+    "<ip>:58486"
+   ],
+   "apps": 1,
+   "lan": [
+    "<ip>"
+   ],
+   "name": "<nom>",
+   "paired": 1,
+   "state": 0,
+   "tailnet": "<ip>"
+  },
+  "tests": {
+   "helper": {
+    "ms": 129,
+    "ok": 1
+   },
+   "paths": {
+    "local": {
+     "a": "<ip>:52989",
+     "helper": true,
+     "hms": 44,
+     "r": "ok",
+     "si": true
+    },
+    "partout": {
+     "a": "<ip>:58486",
+     "helper": true,
+     "hms": 49,
+     "r": "ok",
+     "si": true
+    }
+   },
+   "si": [
+    {
+     "a": "<ip>:52989",
+     "game": "0",
+     "ms": [
+      30,
+      21,
+      20
+     ],
+     "ok": true,
+     "st": 200
+    },
+    {
+     "a": "<ip>:58486",
+     "game": "0",
+     "ms": [
+      42,
+      18,
+      22
+     ],
+     "ok": true,
+     "st": 200
+    }
+   ]
+  },
+  "ui": {
+   "apps": 1,
+   "cv": [
+    0,
+    -59,
+    430,
+    932
+   ],
+   "full": false,
+   "ins": [
+    59,
+    0,
+    34,
+    0
+   ],
+   "loading": false,
+   "mode": "liste",
+   "tiles": [
+    [
+     20,
+     686,
+     390,
+     64
+    ],
+    [
+     20,
+     0,
+     390,
+     49
+    ],
+    [
+     20,
+     49,
+     390,
+     593
+    ]
+   ],
+   "top": "AccioNavigation"
+  }
+ },
+ "pc": [
+  "Accio PC, rapport de diagnostic",
+  "Compagnon 0.1.0 (4ca12eb)",
+  "",
+  "== Matériel et écrans",
+  "Windows 11 (build 26300)",
+  "Carte graphique : NVIDIA GeForce RTX 3070, 8 Go, NVENC",
+  "Écran 1 (principal) : 2442 × 1230, 240 Hz, 100 %",
+  "Carte de l'encodeur et de l'écran virtuel : NVIDIA GeForce RTX 3070",
+  "Allumé : \\\\.\\DISPLAY152 2442 × 1230 à 240 Hz en (0, 0)",
+  "",
+  "== État",
+  "Moteur : en_session",
+  "Session : en cours, écran demandé en 2442 × 1230 à 240 Hz",
+  "Accès partout : actif, relais actif",
+  "Fin de la connexion au compte dans 177 jours",
+  "Ports : base 52989",
+  "Appareils associés : 1",
+  "Association : aucune",
+  "Écran du PC : 2560 × 1440 ; modes : eteint possible, cote possible, meme possible, telquel possible",
+  "Réglages : démarrage avec Windows true, mises à jour automatiques true",
+  "Encodage, dernière minute de session : 3.2 ms par image, 0 % des images en retard",
+  "",
+  "== Pare-feu",
+  "Accio PC - collage (52986/TCP) : autorise TCP 52986 depuis LocalSubnet (accio-pc.exe, profils 0x7fffffff, active)",
+  "Hors du groupe (invite du pare-feu ?) « Accio PC - essai iPhone - canal » : autorise TCP 52986 depuis LocalSubnet (accio-pc.exe, profils 0x7fffffff, active)",
+  "",
+  "== Service (dernières lignes)",
+  "2026-12-10 <ip6>.769 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.787 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.080 Collage : rapport de l'appli reçu de iPhone (40323 octets)",
+  "2026-12-10 <ip6>.391 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.410 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.428 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.547 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.574 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.595 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.950 Collage : rapport de l'appli reçu de iPhone (247614 octets)",
+  "2026-12-10 <ip6>.250 Arrêt du service demandé : arrêt du moteur",
+  "2026-12-10 <ip6>.386 pont réseau : 2026-12-10 <ip6> arrêté (entrée fermée)",
+  "2026-12-10 <ip6>.400 Pont réseau arrêté",
+  "2026-12-10 <ip6>.401 Service arrêté",
+  "2026-12-10 <ip6>.058 Service démarré",
+  "2026-12-10 <ip6>.060 Canal de l'interface ouvert (utilisateur de la console admis)",
+  "2026-12-10 <ip6>.065 Moteur configuré : profil natif de laboratoire",
+  "2026-12-10 <ip6>.071 Pont réseau lancé",
+  "2026-12-10 <ip6>.463 Moteur lancé (processus 1652, session 2)",
+  "2026-12-10 <ip6>.026 Moteur prêt (interface jointe, certificat épinglé)",
+  "2026-12-10 <ip6>.118 Collage : à l'écoute sur le port 52986",
+  "2026-12-10 <ip6>.207 pont réseau : 2026-12-10 <ip6> réseau démarré",
+  "2026-12-10 <ip6>.210 pont réseau : 2026-12-10 <ip6> état : demarrage",
+  "2026-12-10 <ip6>.210 Accès partout : demarrage",
+  "2026-12-10 <ip6>.423 Accès partout : demarrage",
+  "2026-12-10 <ip6>.707 Accès partout : actif, relais actif",
+  "2026-12-10 <ip6>.707 pont réseau : 2026-12-10 <ip6> état : actif",
+  "2026-12-10 <ip6>.287 Collage : iPhone synchronisé (appli 0.16.3-alpha)",
+  "2026-12-10 <ip6>.907 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.050 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.156 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.185 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.336 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.356 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.378 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.799 Collage : rapport de l'appli reçu de iPhone (16495 octets)",
+  "2026-12-10 <ip6>.397 Collage : iPhone synchronisé (appli 0.16.3-alpha)",
+  "2026-12-10 <ip6>.358 Collage : iPhone synchronisé (appli 0.16.3-alpha)",
+  "2026-12-10 <ip6>.993 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.478 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.500 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.525 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.768 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.787 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.805 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.215 Collage : rapport de l'appli reçu de iPhone (7621 octets)",
+  "2026-12-10 <ip6>.908 Collage : iPhone synchronisé (appli 0.16.3-alpha)",
+  "2026-12-10 <ip6>.748 Collage : iPhone synchronisé (appli 0.16.3-alpha)",
+  "2026-12-10 <ip6>.769 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.572 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.598 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.620 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.639 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.657 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.677 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.999 Collage : rapport de l'appli reçu de iPhone (10282 octets)",
+  "2026-12-10 <ip6>.409 Arrêt du service demandé : arrêt du moteur",
+  "2026-12-10 <ip6>.547 pont réseau : 2026-12-10 <ip6> arrêté (entrée fermée)",
+  "2026-12-10 <ip6>.560 Pont réseau arrêté",
+  "2026-12-10 <ip6>.560 Service arrêté",
+  "2026-12-10 <ip6>.526 Service démarré",
+  "2026-12-10 <ip6>.529 Canal de l'interface ouvert (utilisateur de la console admis)",
+  "2026-12-10 <ip6>.533 Moteur configuré : profil natif de laboratoire",
+  "2026-12-10 <ip6>.538 Pont réseau lancé",
+  "2026-12-10 <ip6>.929 Moteur lancé (processus 23092, session 2)",
+  "2026-12-10 <ip6>.509 Moteur prêt (interface jointe, certificat épinglé)",
+  "2026-12-10 <ip6>.605 Collage : à l'écoute sur le port 52986",
+  "2026-12-10 <ip6>.671 pont réseau : 2026-12-10 <ip6> réseau démarré",
+  "2026-12-10 <ip6>.672 pont réseau : 2026-12-10 <ip6> état : demarrage",
+  "2026-12-10 <ip6>.672 Accès partout : demarrage",
+  "2026-12-10 <ip6>.900 Accès partout : demarrage",
+  "2026-12-10 <ip6>.193 pont réseau : 2026-12-10 <ip6> état : actif",
+  "2026-12-10 <ip6>.193 Accès partout : actif, relais actif",
+  "2026-12-10 <ip6>.404 Arrêt du service demandé : arrêt du moteur",
+  "2026-12-10 <ip6>.503 pont réseau : 2026-12-10 <ip6> arrêté (entrée fermée)",
+  "2026-12-10 <ip6>.555 Pont réseau arrêté",
+  "2026-12-10 <ip6>.555 Service arrêté",
+  "2026-12-10 <ip6>.200 Service démarré",
+  "2026-12-10 <ip6>.203 Canal de l'interface ouvert (utilisateur de la console admis)",
+  "2026-12-10 <ip6>.207 Moteur configuré : profil natif de laboratoire",
+  "2026-12-10 <ip6>.211 Pont réseau lancé",
+  "2026-12-10 <ip6>.323 pont réseau : 2026-12-10 <ip6> réseau démarré",
+  "2026-12-10 <ip6>.325 Accès partout : demarrage",
+  "2026-12-10 <ip6>.325 pont réseau : 2026-12-10 <ip6> état : demarrage",
+  "2026-12-10 <ip6>.621 Moteur lancé (processus 21828, session 2)",
+  "2026-12-10 <ip6>.198 Moteur prêt (interface jointe, certificat épinglé)",
+  "2026-12-10 <ip6>.277 Collage : à l'écoute sur le port 52986",
+  "2026-12-10 <ip6>.544 Accès partout : demarrage",
+  "2026-12-10 <ip6>.827 pont réseau : 2026-12-10 <ip6> état : actif",
+  "2026-12-10 <ip6>.827 Accès partout : actif, relais actif",
+  "2026-12-10 <ip6>.452 Collage : iPhone synchronisé (appli 0.16.3-alpha)",
+  "2026-12-10 <ip6>.413 Collage : iPhone synchronisé (appli 0.16.3-alpha)",
+  "2026-12-10 <ip6>.033 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.189 Clé de propriétaire enregistrée par iPhone",
+  "2026-12-10 <ip6>.050 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.185 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.209 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.310 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.522 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.548 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.568 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.935 Collage : rapport de l'appli reçu de iPhone (5342 octets)",
+  "2026-12-10 <ip6>.945 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.967 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.985 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.003 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.021 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.037 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.379 Collage : rapport de l'appli reçu de iPhone (6777 octets)",
+  "2026-12-10 <ip6>.459 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.480 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.500 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.524 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.541 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.558 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.891 Collage : rapport de l'appli reçu de iPhone (247171 octets)",
+  "2026-12-10 <ip6>.583 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.600 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.619 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.640 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.657 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.672 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.004 Collage : rapport de l'appli reçu de iPhone (8206 octets)",
+  "2026-12-10 <ip6>.238 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.261 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.284 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.312 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.359 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.383 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.651 Collage : rapport de l'appli reçu de iPhone (8827 octets)",
+  "2026-12-10 <ip6>.009 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.563 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.643 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.490 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.780 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.595 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.786 Collage : connexion refusée (poignée de main TLS : unexpected end of file)",
+  "2026-12-10 <ip6>.471 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.190 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.219 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.241 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.261 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.280 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.296 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.624 Collage : rapport de l'appli reçu de iPhone (13261 octets)",
+  "2026-12-10 <ip6>.329 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.375 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.141 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.632 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.660 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.421 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.239 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.008 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.037 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.078 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.093 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.121 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.142 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.508 Collage : rapport de l'appli reçu de iPhone (6016 octets)",
+  "2026-12-10 <ip6>.153 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.816 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.138 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.903 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.936 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.334 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.537 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.556 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.579 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.599 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.613 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.629 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.753 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.859 Collage : rapport de l'appli reçu de iPhone (7041 octets)",
+  "2026-12-10 <ip6>.580 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.341 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.994 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.274 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.323 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-10 <ip6>.354 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.369 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.381 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.393 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-10 <ip6>.393 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.415 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.425 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-10 <ip6>.719 Collage : rapport de l'appli reçu de iPhone (10095 octets)",
+  "2026-12-10 <ip6>.542 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-11 <ip6>.336 Collage : iPhone synchronisé (appli 0.17.0-alpha)",
+  "2026-12-11 <ip6>.843 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.223 Collage : iPhone synchronisé (appli 0.17.1-alpha)",
+  "2026-12-11 <ip6>.370 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.100 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.120 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.126 Collage : iPhone synchronisé (appli 0.17.1-alpha)",
+  "2026-12-11 <ip6>.147 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.170 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.189 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.213 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.614 Collage : rapport de l'appli reçu de iPhone (10108 octets)",
+  "2026-12-11 <ip6>.165 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.951 Arrêt du service demandé : arrêt du moteur",
+  "2026-12-11 <ip6>.066 pont réseau : 2026-12-11 <ip6> arrêté (entrée fermée)",
+  "2026-12-11 <ip6>.102 Pont réseau arrêté",
+  "2026-12-11 <ip6>.103 Service arrêté",
+  "2026-12-11 <ip6>.718 Service démarré",
+  "2026-12-11 <ip6>.721 Canal de l'interface ouvert (utilisateur de la console admis)",
+  "2026-12-11 <ip6>.727 Moteur configuré : profil natif de laboratoire",
+  "2026-12-11 <ip6>.730 Pont réseau lancé",
+  "2026-12-11 <ip6>.757 Moteur lancé (processus 34324, session 2)",
+  "2026-12-11 <ip6>.354 Moteur prêt (interface jointe, certificat épinglé)",
+  "2026-12-11 <ip6>.519 Collage : à l'écoute sur le port 52986",
+  "2026-12-11 <ip6>.890 pont réseau : 2026-12-11 <ip6> réseau démarré",
+  "2026-12-11 <ip6>.893 Accès partout : demarrage",
+  "2026-12-11 <ip6>.893 pont réseau : 2026-12-11 <ip6> état : demarrage",
+  "2026-12-11 <ip6>.120 Accès partout : demarrage",
+  "2026-12-11 <ip6>.403 Accès partout : actif, relais actif",
+  "2026-12-11 <ip6>.403 pont réseau : 2026-12-11 <ip6> état : actif",
+  "2026-12-11 <ip6>.215 Collage : iPhone synchronisé (appli 0.17.1-alpha)",
+  "2026-12-11 <ip6>.674 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.965 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.993 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.012 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.119 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.142 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.161 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.448 Collage : rapport de l'appli reçu de iPhone (14676 octets)",
+  "2026-12-11 <ip6>.719 Collage : iPhone synchronisé (appli 0.17.1-alpha)",
+  "2026-12-11 <ip6>.310 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.329 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.353 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.371 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.393 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.410 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.657 Collage : rapport de l'appli reçu de iPhone (15222 octets)",
+  "2026-12-11 <ip6>.018 Collage : iPhone synchronisé (appli 0.17.1-alpha)",
+  "2026-12-11 <ip6>.178 Collage : iPhone synchronisé (appli 0.17.1-alpha)",
+  "2026-12-11 <ip6>.596 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.766 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.786 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.816 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.837 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.938 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.966 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.238 Collage : rapport de l'appli reçu de iPhone (17865 octets)",
+  "2026-12-11 <ip6>.381 Collage : iPhone synchronisé (appli 0.17.1-alpha)",
+  "2026-12-11 <ip6>.163 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.803 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.827 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.847 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.870 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.886 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.901 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.248 Collage : rapport de l'appli reçu de iPhone (13520 octets)",
+  "2026-12-11 <ip6>.297 Collage : iPhone synchronisé (appli 0.17.1-alpha)",
+  "2026-12-11 <ip6>.315 Fermeture de session incomplète : processus d'aide (session-ecran natif-fin \"C:/ProgramData/Accio PC/MigrationIPhone/Punktfunk\") : code 1",
+  "2026-12-11 <ip6>.690 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.487 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.506 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.528 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.548 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.565 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.583 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.818 Collage : rapport de l'appli reçu de iPhone (17385 octets)",
+  "2026-12-11 <ip6>.633 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.655 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.678 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.692 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.710 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.727 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.031 Collage : rapport de l'appli reçu de iPhone (196187 octets)",
+  "2026-12-11 <ip6>.485 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.713 Collage : iPhone synchronisé (appli 0.17.2-alpha)",
+  "2026-12-11 <ip6>.085 Collage : écran « eteint » choisi par iPhone",
+  "2026-12-11 <ip6>.903 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.929 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.952 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.180 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.207 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.231 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.593 Collage : rapport de l'appli reçu de iPhone (14333 octets)",
+  "2026-12-11 <ip6>.518 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.622 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.655 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.681 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.706 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.725 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.982 Collage : rapport de l'appli reçu de iPhone (99354 octets)",
+  "2026-12-11 <ip6>.484 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.511 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.618 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.664 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.697 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.725 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.014 Collage : rapport de l'appli reçu de iPhone (19893 octets)",
+  "2026-12-11 <ip6>.718 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.739 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.763 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.801 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.821 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "2026-12-11 <ip6>.847 Collage : échange avec iPhone interrompu (connexion fermée)",
+  "",
+  "== Moteur, sessions (dernières lignes)",
+  "2026-12-10T23:57:37.099878Z  WARN session{id=1}: punktfunk_host::native::stream::recovery: client keyframe recoveries are METRONOMIC — a periodic host/display disturbance (display-topology churn, display-poller software, virtual-display timing) is the likely cause, not random network loss; correlate with 'slow display-descriptor poll' / 'display descriptor changed' / 'IDD-push capture stall' lines period_s=\"3.6\"",
+  "2026-12-10T23:57:38.694917Z  WARN punktfunk_host::telemetry::link_health: link health session=1 peer=<ip> secs=16 windows=20 loss_windows=4 loss_max_pct=0.84 loss_mean_pct=0.11 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=24 idr=4 fec_pct=5..10 abr_kbps=2000..30000 abr_backoffs=7 retargets=9 gaps=0 egress_mbps=7.0 link_mbps=88 shape=Auto resend_pkts=0 loss_head=0 loss_mid=14 loss_tail=6 sock_drops=0",
+  "2026-12-11T02:10:48.758113Z  INFO punktfunk_host::native: handshake complete — streaming peer=<ip>:49215 mode=Mode { width: 2442, height: 1230, refresh_hz: 120, refresh_mhz: 0 } compositor=\"windows\" gamepad=\"xbox360\" client=\"-\"",
+  "2026-12-11T02:10:49.575808Z  INFO pf_vdisplay::mirror: mirroring an existing monitor (no virtual display created) connector=\\\\.\\DISPLAY149 mode=2442x1230@240 at=+0+0 target_id=256",
+  "2026-12-11T02:10:50.146460Z  INFO pf_capture::windows::wgc: capture worker:  INFO pf_encode_win::nvenc: NVENC D3D11 session: 2442x1230@120 8-bit 16 Mbps _GUID { Data1: 2030886024, Data2: 17698, Data3: 19835, Data4: [148, 37, 189, 169, 151, 95, 118, 3] } split_mode=15 engines=1 slices=1 subframe=false preset=P4 pid=28456",
+  "2026-12-11T02:10:50.146858Z  INFO pf_capture::windows::wgc: capture worker:  INFO punktfunk_capture_worker::session: encoder open backend=1 width=2442 height=1230 kind=Bgra fps=120 pid=28456",
+  "2026-12-11T02:10:50.164657Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=154040 source=Client hard_kbps=0 wall_kbps=0 refuted=false rate_kbps=138636",
+  "2026-12-11T02:11:01.743811Z  WARN session{id=2}: punktfunk_host::native::stream::recovery: client keyframe recoveries are METRONOMIC — a periodic host/display disturbance (display-topology churn, display-poller software, virtual-display timing) is the likely cause, not random network loss; correlate with 'slow display-descriptor poll' / 'display descriptor changed' / 'IDD-push capture stall' lines period_s=\"3.0\"",
+  "2026-12-11T02:11:02.528793Z  WARN punktfunk_host::telemetry::link_health: link health session=2 peer=<ip> secs=14 windows=16 loss_windows=11 loss_max_pct=2.30 loss_mean_pct=0.60 unrecovered=1 rfi=1 rfi_declined=0 anchor_p=1 intra_refresh=0 acked_p=0 keyframe_req=20 idr=5 fec_pct=5..10 abr_kbps=7203..30000 abr_backoffs=4 retargets=6 gaps=0 egress_mbps=11.6 link_mbps=154 shape=Auto resend_pkts=0 loss_head=0 loss_mid=73 loss_tail=42 sock_drops=0",
+  "2026-12-11T02:16:50.342833Z  INFO punktfunk_host::native: handshake complete — streaming peer=<ip>:56513 mode=Mode { width: 2442, height: 1230, refresh_hz: 120, refresh_mhz: 0 } compositor=\"windows\" gamepad=\"xbox360\" client=\"-\"",
+  "2026-12-11T02:16:51.061562Z  INFO pf_vdisplay::mirror: mirroring an existing monitor (no virtual display created) connector=\\\\.\\DISPLAY150 mode=2442x1230@240 at=+0+0 target_id=256",
+  "2026-12-11T02:16:51.645531Z  INFO pf_capture::windows::wgc: capture worker:  INFO pf_encode_win::nvenc: NVENC D3D11 session: 2442x1230@120 8-bit 16 Mbps _GUID { Data1: 2030886024, Data2: 17698, Data3: 19835, Data4: [148, 37, 189, 169, 151, 95, 118, 3] } split_mode=15 engines=1 slices=1 subframe=false preset=P4 pid=8828",
+  "2026-12-11T02:16:51.645843Z  INFO pf_capture::windows::wgc: capture worker:  INFO punktfunk_capture_worker::session: encoder open backend=1 width=2442 height=1230 kind=Bgra fps=120 pid=8828",
+  "2026-12-11T02:16:51.665793Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=208017 source=Client hard_kbps=1000000 wall_kbps=0 refuted=false rate_kbps=187215",
+  "2026-12-11T02:17:33.879466Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=13151 source=Client hard_kbps=1000000 wall_kbps=0 refuted=false rate_kbps=16767",
+  "2026-12-11T02:17:50.348189Z  WARN punktfunk_host::telemetry::link_health: link health session=3 peer=<ip> secs=60 windows=77 loss_windows=2 loss_max_pct=0.72 loss_mean_pct=0.01 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=23 idr=4 fec_pct=5..10 abr_kbps=7824..30000 abr_backoffs=4 retargets=10 gaps=0 egress_mbps=7.1 link_mbps=13 shape=Auto resend_pkts=0 loss_head=0 loss_mid=7 loss_tail=8 sock_drops=0",
+  "2026-12-11T02:18:50.347542Z  INFO punktfunk_host::telemetry::link_health: link health session=3 peer=<ip> secs=60 windows=80 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=7824..10598 abr_backoffs=0 retargets=5 gaps=0 egress_mbps=4.1 link_mbps=13 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T02:19:05.106784Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=13315 source=Client hard_kbps=1000000 wall_kbps=0 refuted=false rate_kbps=18864",
+  "2026-12-11T02:19:17.167617Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=208017 source=Client hard_kbps=1000000 wall_kbps=0 refuted=false rate_kbps=187215",
+  "2026-12-11T02:19:50.347322Z  WARN punktfunk_host::telemetry::link_health: link health session=3 peer=<ip> secs=60 windows=80 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=5 idr=1 fec_pct=5..5 abr_kbps=10598..30000 abr_backoffs=1 retargets=10 gaps=0 egress_mbps=5.6 link_mbps=208 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T02:20:50.347584Z  INFO punktfunk_host::telemetry::link_health: link health session=3 peer=<ip> secs=60 windows=79 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=25190..30000 abr_backoffs=0 retargets=3 gaps=0 egress_mbps=7.2 link_mbps=208 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T02:21:12.235894Z  WARN punktfunk_host::telemetry::link_health: link health session=3 peer=<ip> secs=22 windows=29 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=27 idr=2 fec_pct=5..5 abr_kbps=21000..30000 abr_backoffs=1 retargets=3 gaps=0 egress_mbps=6.7 link_mbps=208 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T02:21:13.897258Z  WARN punktfunk_host::vdisplay: screen is off or missing; this device gets its own screen connector=\\\\.\\DISPLAY1 reason=Missing device=0c83fce2fe16",
+  "2026-12-11T02:21:17.004825Z  INFO pf_vdisplay::mirror: mirroring an existing monitor (no virtual display created) connector=\\\\.\\DISPLAY150 mode=2442x1230@240 at=+0+0 target_id=256",
+  "2026-12-11T02:21:17.005115Z  INFO pf_vdisplay::mirror: mirroring an existing monitor (no virtual display created) connector=\\\\.\\DISPLAY150 mode=2442x1230@240 at=+0+0 target_id=256",
+  "2026-12-11T02:21:17.049934Z  INFO punktfunk_host::native: handshake complete — streaming peer=<ip>:49892 mode=Mode { width: 2442, height: 1230, refresh_hz: 120, refresh_mhz: 0 } compositor=\"windows\" gamepad=\"xbox360\" client=\"-\"",
+  "2026-12-11T02:21:17.329467Z  INFO pf_capture::windows::wgc: capture worker:  INFO pf_encode_win::nvenc: NVENC D3D11 session: 2442x1230@120 8-bit 16 Mbps _GUID { Data1: 2030886024, Data2: 17698, Data3: 19835, Data4: [148, 37, 189, 169, 151, 95, 118, 3] } split_mode=15 engines=1 slices=1 subframe=false preset=P4 pid=23360",
+  "2026-12-11T02:21:17.329820Z  INFO pf_capture::windows::wgc: capture worker:  INFO punktfunk_capture_worker::session: encoder open backend=1 width=2442 height=1230 kind=Bgra fps=120 pid=23360",
+  "2026-12-11T02:21:17.348378Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=800000 source=Client hard_kbps=0 wall_kbps=0 refuted=false rate_kbps=720000",
+  "2026-12-11T02:21:21.862374Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=114020 source=Client hard_kbps=0 wall_kbps=0 refuted=false rate_kbps=102618",
+  "2026-12-11T02:21:28.472873Z  WARN session{id=4}: punktfunk_host::native::stream::rebuild: capture lost — rebuilding in place error=capture of \\\\.\\DISPLAY150 reopened after the secure desktop rebuild=1 plane=\"native\"",
+  "2026-12-11T02:21:28.473257Z  INFO session{id=4}: pf_vdisplay::mirror: mirroring an existing monitor (no virtual display created) connector=\\\\.\\DISPLAY150 mode=2442x1230@240 at=+0+0 target_id=256",
+  "2026-12-11T02:21:28.747758Z  INFO pf_capture::windows::wgc: capture worker:  INFO pf_encode_win::nvenc: NVENC D3D11 session: 2442x1230@120 8-bit 11 Mbps _GUID { Data1: 2030886024, Data2: 17698, Data3: 19835, Data4: [148, 37, 189, 169, 151, 95, 118, 3] } split_mode=15 engines=1 slices=1 subframe=false preset=P4 pid=17996",
+  "2026-12-11T02:21:28.748115Z  INFO pf_capture::windows::wgc: capture worker:  INFO punktfunk_capture_worker::session: encoder open backend=1 width=2442 height=1230 kind=Bgra fps=120 pid=17996",
+  "2026-12-11T02:22:09.381609Z  WARN punktfunk_host::telemetry::link_health: link health session=4 peer=<ip> secs=52 windows=64 loss_windows=7 loss_max_pct=0.47 loss_mean_pct=0.03 unrecovered=0 rfi=2 rfi_declined=0 anchor_p=1 intra_refresh=1 acked_p=0 keyframe_req=195 idr=10 fec_pct=5..10 abr_kbps=3543..26683 abr_backoffs=7 retargets=17 gaps=1 egress_mbps=20.9 link_mbps=114 shape=Auto resend_pkts=0 loss_head=0 loss_mid=12 loss_tail=16 sock_drops=0",
+  "2026-12-11T02:22:11.617417Z  INFO punktfunk_host::native: handshake complete — streaming peer=<ip>:61114 mode=Mode { width: 2442, height: 1230, refresh_hz: 120, refresh_mhz: 0 } compositor=\"windows\" gamepad=\"xbox360\" client=\"-\"",
+  "2026-12-11T02:22:12.333675Z  INFO pf_vdisplay::mirror: mirroring an existing monitor (no virtual display created) connector=\\\\.\\DISPLAY151 mode=2442x1230@240 at=+0+0 target_id=256",
+  "2026-12-11T02:22:12.826615Z  INFO pf_capture::windows::wgc: capture worker:  INFO pf_encode_win::nvenc: NVENC D3D11 session: 2442x1230@120 8-bit 16 Mbps _GUID { Data1: 2030886024, Data2: 17698, Data3: 19835, Data4: [148, 37, 189, 169, 151, 95, 118, 3] } split_mode=15 engines=1 slices=1 subframe=false preset=P4 pid=12496",
+  "2026-12-11T02:22:12.827094Z  INFO pf_capture::windows::wgc: capture worker:  INFO punktfunk_capture_worker::session: encoder open backend=1 width=2442 height=1230 kind=Bgra fps=120 pid=12496",
+  "2026-12-11T02:22:12.839894Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=270352 source=Client hard_kbps=0 wall_kbps=0 refuted=false rate_kbps=243316",
+  "2026-12-11T02:22:47.653648Z  WARN punktfunk_host::telemetry::link_health: link health session=5 peer=<ip> secs=36 windows=45 loss_windows=10 loss_max_pct=1.59 loss_mean_pct=0.12 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=42 idr=8 fec_pct=5..10 abr_kbps=2000..30000 abr_backoffs=8 retargets=12 gaps=0 egress_mbps=6.1 link_mbps=270 shape=Auto resend_pkts=0 loss_head=0 loss_mid=30 loss_tail=21 sock_drops=0",
+  "2026-12-11T11:19:54.272042Z  INFO punktfunk_host::native: handshake complete — streaming peer=<ip>:53640 mode=Mode { width: 2442, height: 1230, refresh_hz: 120, refresh_mhz: 0 } compositor=\"windows\" gamepad=\"xbox360\" client=\"-\"",
+  "2026-12-11T11:19:55.186790Z  INFO pf_vdisplay::mirror: mirroring an existing monitor (no virtual display created) connector=\\\\.\\DISPLAY152 mode=2442x1230@240 at=+0+0 target_id=256",
+  "2026-12-11T11:19:55.833788Z  INFO pf_capture::windows::wgc: capture worker:  INFO pf_encode_win::nvenc: NVENC D3D11 session: 2442x1230@120 8-bit 16 Mbps _GUID { Data1: 2030886024, Data2: 17698, Data3: 19835, Data4: [148, 37, 189, 169, 151, 95, 118, 3] } split_mode=15 engines=1 slices=1 subframe=false preset=P4 pid=26016",
+  "2026-12-11T11:19:55.834053Z  INFO pf_capture::windows::wgc: capture worker:  INFO punktfunk_capture_worker::session: encoder open backend=1 width=2442 height=1230 kind=Bgra fps=120 pid=26016",
+  "2026-12-11T11:19:55.848145Z  INFO punktfunk_host::native::stream::send: pacing at the link rate link_kbps=269724 source=Client hard_kbps=1000000 wall_kbps=0 refuted=false rate_kbps=242751",
+  "2026-12-11T11:20:54.276382Z  WARN punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=77 loss_windows=2 loss_max_pct=0.28 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=4 idr=1 fec_pct=5..10 abr_kbps=21000..30000 abr_backoffs=1 retargets=6 gaps=0 egress_mbps=4.9 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=4 loss_tail=4 sock_drops=0",
+  "2026-12-11T11:21:54.276506Z  WARN punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=80 loss_windows=3 loss_max_pct=0.96 loss_mean_pct=0.03 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=6 idr=3 fec_pct=5..5 abr_kbps=18735..26765 abr_backoffs=1 retargets=2 gaps=0 egress_mbps=1.7 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=29 loss_tail=10 sock_drops=0",
+  "2026-12-11T11:22:54.275964Z  WARN punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=79 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=3 idr=1 fec_pct=5..5 abr_kbps=18735..18735 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.2 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:23:54.275733Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=80 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=18735..18735 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:24:54.276118Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=79 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=18735..18735 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:25:54.276210Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=80 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=18735..18735 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:26:54.275809Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=79 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=18735..18735 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:27:54.276210Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=79 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=18735..18735 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:28:54.276872Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=80 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=18735..19906 abr_backoffs=0 retargets=1 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:29:54.275966Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=80 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=19906..19906 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:30:54.277621Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=79 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=19906..19906 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:31:54.276064Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=80 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=19906..21151 abr_backoffs=0 retargets=1 gaps=0 egress_mbps=0.2 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:32:54.276186Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=79 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=21151..21151 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "2026-12-11T11:33:54.275711Z  INFO punktfunk_host::telemetry::link_health: link health session=6 peer=<ip> secs=60 windows=79 loss_windows=0 loss_max_pct=0.00 loss_mean_pct=0.00 unrecovered=0 rfi=0 rfi_declined=0 anchor_p=0 intra_refresh=0 acked_p=0 keyframe_req=0 idr=0 fec_pct=5..5 abr_kbps=21151..21151 abr_backoffs=0 retargets=0 gaps=0 egress_mbps=0.1 link_mbps=269 shape=Auto resend_pkts=0 loss_head=0 loss_mid=0 loss_tail=0 sock_drops=0",
+  "",
+  "== Sessions (dernières lignes)",
+  "2026-12-10 <ip6>.452 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.773 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY135, 2442 × 1230 à 120 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.671 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.468 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY136, 2442 × 1230 à 120 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.515 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.754 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.994 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY137, 2442 × 1230 à 120 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.045 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.957 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY138, 2442 × 1230 à 120 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.908 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.268 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY139, 2442 × 1230 à 120 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.252 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.194 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY140, 2442 × 1230 à 120 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.940 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.480 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY141, 2442 × 1230 à 120 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.384 Début de session impossible : mode 2442 × 1230 à 240 Hz refusé par Windows (code -5)",
+  "2026-12-10 <ip6>.504 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.585 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.433 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY143, 2442 × 1230 à 240 Hz, seul écran allumé (0 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.536 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.630 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.194 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY144, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.902 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.303 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.913 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY145, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.462 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.562 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.743 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY146, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.592 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.935 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.305 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY147, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-10 <ip6>.547 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.641 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.850 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.198 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.038 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.346 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.879 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.251 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.264 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.918 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.381 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.710 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.081 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.693 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-10 <ip6>.036 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.581 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.752 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.484 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.066 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY148, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-11 <ip6>.293 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.503 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY149, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-11 <ip6>.127 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.223 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.998 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY150, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-11 <ip6>.922 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.271 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY151, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))",
+  "2026-12-11 <ip6>.154 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.035 Fin de session : écran virtuel retiré (1 périphérique) ; 1 écran(s) du PC allumé(s)",
+  "2026-12-11 <ip6>.116 Début de session : iPhone : mode eteint ; \\\\.\\DISPLAY152, 2442 × 1230 à 240 Hz, seul écran allumé (1 écran(s) du PC éteint(s))"
+ ],
+ "versions": {
+  "appli": "0.17.2-alpha (build 215, 6a6b948)",
+  "compagnon": "0.1.0 (4ca12eb)"
+ }
+}
