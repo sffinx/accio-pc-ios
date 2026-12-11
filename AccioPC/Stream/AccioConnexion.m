@@ -15,7 +15,6 @@
 #include <stdatomic.h>
 #include <limits.h>
 #include <math.h>
-#include <unistd.h>
 
 static atomic_bool bureauAudioMuted;
 static _Atomic unsigned long long bureauReceivedBytes;
@@ -557,7 +556,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
     SelectInput(connection);
     punktfunk_connection_set_cursor_render(connection, true);
     [_delegue sessionOuverte];
-    uint64_t frameBytes = MAX(1, (uint64_t)sampleRate * frameUs / 1000000) * channels * sizeof(float);
+    BOOL sonOuvert = NO;
     while (!atomic_load(&_nativeStop)) {
         @autoreleasepool {
             status = [rendu nativeStatus];
@@ -586,14 +585,20 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
             punktfunk_connection_pending_audio_ms(connection, &pendingMs);
             // No sound before the picture: what plays while the PC prepares its screen (its
             // device sounds) would come first and be cut when the picture arrives.
-            if (atomic_load(&bureauAudioMuted) || pendingMs > 30 || ![rendu nativePictureShown]) continue;
+            if (atomic_load(&bureauAudioMuted) || ![rendu nativePictureShown]) {
+                if (sonOuvert) [son vider];
+                sonOuvert = NO;
+                continue;
+            }
+            sonOuvert = YES;
             uint64_t bytes = (uint64_t)pcm.frame_count * pcm.channels * sizeof(float);
             if (!pcm.samples || pcm.channels != channels || !bytes || bytes > UINT32_MAX) {
                 status = PUNKTFUNK_STATUS_BAD_PACKET;
                 break;
             }
-            while (!atomic_load(&_nativeStop) && [son octetsEnAttente] / frameBytes > 10) usleep(1000);
-            if (!atomic_load(&_nativeStop) && ![son ajouter:(const float *)pcm.samples octets:(uint32_t)bytes]) {
+            // Le retard du transport ne mesure pas celui de la sortie audio. Garder les
+            // blocs contigus et libérer aussitôt cette boucle partagée avec le curseur.
+            if (!atomic_load(&_nativeStop) && ![son ajouter:pcm.samples images:pcm.frame_count attenteMs:pendingMs]) {
                 status = PUNKTFUNK_STATUS_IO;
                 break;
             }

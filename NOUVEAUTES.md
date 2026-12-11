@@ -4,6 +4,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 
 ## 0.17.6-alpha
 
+- Le son conserve les blocs reçus en rafale et adoucit les coupures.
 - Au retour dans l’appli, le bureau peut réapparaître sans attendre un mouvement de souris.
 - Le diagnostic distingue les pauses de réception de l’attente avant décodage.
 

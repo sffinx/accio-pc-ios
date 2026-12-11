@@ -1,6 +1,6 @@
-// Accio PC: the received samples wait in a ring; each system buffer takes what is there and
-// completes with silence, so a late packet never stops the queue.
 #import "AccioSon.h"
+#import "AccioFluxSon.h"
+#import "../Utility/BureauDiag.h"
 
 @import AudioToolbox;
 @import AVFoundation;
@@ -9,27 +9,23 @@
 
 typedef struct {
     os_unfair_lock verrou;
-    uint8_t *octets;
-    size_t capacite;
-    size_t lecture;
-    size_t remplis;
+    AccioFluxSon flux;
+    OSStatus erreur;
 } AccioAnneau;
 
 static void AccioRemplirTampon(void *contexte, AudioQueueRef file, AudioQueueBufferRef tampon) {
     AccioAnneau *a = contexte;
-    uint8_t *sortie = tampon->mAudioData;
-    size_t voulu = tampon->mAudioDataBytesCapacity;
     os_unfair_lock_lock(&a->verrou);
-    size_t pris = MIN(voulu, a->remplis);
-    size_t avantBord = MIN(pris, a->capacite - a->lecture);
-    memcpy(sortie, a->octets + a->lecture, avantBord);
-    memcpy(sortie + avantBord, a->octets, pris - avantBord);
-    a->lecture = (a->lecture + pris) % a->capacite;
-    a->remplis -= pris;
+    uint32_t images = tampon->mAudioDataBytesCapacity / (a->flux.canaux * sizeof(float));
+    AccioLireSon(&a->flux, tampon->mAudioData, images);
     os_unfair_lock_unlock(&a->verrou);
-    memset(sortie + pris, 0, voulu - pris);   // 0.0f is all zero bits
-    tampon->mAudioDataByteSize = (UInt32)voulu;
-    AudioQueueEnqueueBuffer(file, tampon, 0, NULL);
+    tampon->mAudioDataByteSize = tampon->mAudioDataBytesCapacity;
+    OSStatus etat = AudioQueueEnqueueBuffer(file, tampon, 0, NULL);
+    if (etat != noErr) {
+        os_unfair_lock_lock(&a->verrou);
+        a->erreur = etat;
+        os_unfair_lock_unlock(&a->verrou);
+    }
 }
 
 // Same channel order as the PC sends: L R C LFE, then the surrounds.
@@ -48,13 +44,16 @@ static AudioChannelLayoutTag AccioDisposition(uint8_t canaux) {
     AccioAnneau *_anneau;
     BOOL _sessionActive;
     BOOL _interrompue;
+    double _dernierBloc, _dernierRapport, _intervalleMax;
+    uint32_t _attenteMax;
     NSArray<id<NSObject>> *_observateurs;
 }
 
 - (instancetype)initAvecFrequence:(uint32_t)frequence canaux:(uint8_t)canaux
                   imagesParTampon:(uint32_t)imagesParTampon {
     self = [super init];
-    if (!self || !frequence || !canaux || !imagesParTampon) return nil;
+    if (!self || !frequence || !AccioDisposition(canaux) || !imagesParTampon ||
+        imagesParTampon > UINT16_MAX) return nil;
     AVAudioSession *session = AVAudioSession.sharedInstance;
     NSError *erreur = nil;
     if (![session setCategory:AVAudioSessionCategoryPlayback
@@ -71,10 +70,15 @@ static AudioChannelLayoutTag AccioDisposition(uint8_t canaux) {
     _anneau = calloc(1, sizeof *_anneau);
     if (_anneau) {
         _anneau->verrou = OS_UNFAIR_LOCK_INIT;
-        _anneau->capacite = MAX((size_t)frequence, 4 * (size_t)imagesParTampon) * octetsParImage;
-        _anneau->octets = malloc(_anneau->capacite);
+        AccioFluxSon *flux = &_anneau->flux;
+        flux->capacite = AccioCapaciteSon(frequence, imagesParTampon);
+        flux->canaux = canaux;
+        flux->frequence = frequence;
+        flux->bloc = imagesParTampon;
+        flux->pcm = calloc(flux->capacite, octetsParImage);
+        AccioViderSon(flux);
     }
-    if (!_anneau || !_anneau->octets) {
+    if (!_anneau || !_anneau->flux.pcm) {
         [self fermer];
         return nil;
     }
@@ -110,6 +114,9 @@ static AudioChannelLayoutTag AccioDisposition(uint8_t canaux) {
         [self fermer];
         return nil;
     }
+    BureauDiagEvent(@"audio_output", @{@"hz":@(frequence), @"channels":@(canaux),
+        @"frames":@(imagesParTampon), @"buffers":@(tampons), @"device_hz":@(session.sampleRate),
+        @"io_ms":@(session.IOBufferDuration * 1000), @"output_ms":@(session.outputLatency * 1000)});
     [self suivreInterruptions];
     return self;
 }
@@ -138,36 +145,52 @@ static AudioChannelLayoutTag AccioDisposition(uint8_t canaux) {
         if (debut) {
             _interrompue = YES;
             AudioQueuePause(_file);
+            [self vider];
         } else if (_interrompue && AudioQueueStart(_file, NULL) == noErr) {
             _interrompue = NO;
         }
     }
 }
 
-- (BOOL)ajouter:(const float *)echantillons octets:(uint32_t)octets {
+- (void)vider {
     AccioAnneau *a = _anneau;
-    if (!a || !echantillons) return NO;
-    const uint8_t *source = (const uint8_t *)echantillons;
+    if (!a) return;
     os_unfair_lock_lock(&a->verrou);
-    BOOL place = octets <= a->capacite - a->remplis;
-    if (place) {
-        size_t ecriture = (a->lecture + a->remplis) % a->capacite;
-        size_t avantBord = MIN((size_t)octets, a->capacite - ecriture);
-        memcpy(a->octets + ecriture, source, avantBord);
-        memcpy(a->octets, source + avantBord, octets - avantBord);
-        a->remplis += octets;
-    }
+    AccioViderSon(&a->flux);
     os_unfair_lock_unlock(&a->verrou);
-    return place;
 }
 
-- (size_t)octetsEnAttente {
+- (BOOL)ajouter:(const float *)echantillons images:(uint32_t)images attenteMs:(uint32_t)attente {
     AccioAnneau *a = _anneau;
-    if (!a) return 0;
+    if (!a || !echantillons || !images) return NO;
+    double maintenant = BureauDiagUptime();
+    if (_dernierBloc > 0) _intervalleMax = MAX(_intervalleMax, maintenant - _dernierBloc);
+    _dernierBloc = maintenant;
+    _attenteMax = MAX(_attenteMax, attente);
+    BOOL publier = maintenant - _dernierRapport >= 1;
     os_unfair_lock_lock(&a->verrou);
-    size_t remplis = a->remplis;
+    AccioFluxSon *flux = &a->flux;
+    AccioEcrireSon(flux, echantillons, images);
+    OSStatus erreur = a->erreur;
+    AccioMesuresSon mesures = flux->mesures;
+    if (publier) flux->mesures = (AccioMesuresSon){0};
     os_unfair_lock_unlock(&a->verrou);
-    return remplis;
+    if (erreur != noErr) {
+        BureauDiagEvent(@"audio_queue_error", @{@"status":@(erreur)});
+        return NO;
+    }
+    // Aucune allocation ni écriture de journal dans le callback AudioQueue.
+    if (publier) {
+        double ms = 1000.0 / flux->frequence;
+        BureauDiagEvent(@"audio_window", @{@"gap_ms":@(_intervalleMax * 1000),
+            @"native_ms_max":@(_attenteMax), @"ring_ms_max":@(mesures.pic * ms),
+            @"pcm_ms":@(mesures.lues * ms), @"empty_ms":@(mesures.muettes * ms),
+            @"trim_ms":@(mesures.ecourtees * ms), @"drains":@(mesures.ruptures)});
+        _intervalleMax = 0;
+        _attenteMax = 0;
+        _dernierRapport = maintenant;
+    }
+    return YES;
 }
 
 - (void)fermer {
@@ -182,7 +205,7 @@ static AudioChannelLayoutTag AccioDisposition(uint8_t canaux) {
         }
     }
     if (_anneau) {
-        free(_anneau->octets);
+        free(_anneau->flux.pcm);
         free(_anneau);
         _anneau = NULL;
     }

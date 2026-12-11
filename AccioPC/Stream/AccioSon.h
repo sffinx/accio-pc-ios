@@ -8,10 +8,9 @@ NS_ASSUME_NONNULL_BEGIN
 // samples per channel. Nil when the audio session or the queue refuses the format.
 - (nullable instancetype)initAvecFrequence:(uint32_t)frequence canaux:(uint8_t)canaux
                            imagesParTampon:(uint32_t)imagesParTampon;
-// Played after what is already waiting; silence fills any gap. NO if it cannot be kept.
-- (BOOL)ajouter:(const float *)echantillons octets:(uint32_t)octets;
-// Bytes received and not yet handed to the system.
-- (size_t)octetsEnAttente;
+// Consomme immédiatement les blocs décodés, y compris les rafales tardives.
+- (BOOL)ajouter:(const float *)echantillons images:(uint32_t)images attenteMs:(uint32_t)attente;
+- (void)vider;
 // Stops at once and releases the audio session. Required before the last reference goes.
 - (void)fermer;
 @end
