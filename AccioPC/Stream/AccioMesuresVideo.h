@@ -14,6 +14,20 @@ static inline double AccioCadenceAffichage(double source, double maximum, int mo
     return mouvementLocal ? maximum : fmin(source, maximum);
 }
 
+// Après une reprise, le PC peut n’envoyer qu’une image si le bureau est immobile.
+// Une présentation refusée ne doit pas faire perdre cette unique image.
+static inline int AccioReprendrePremiereImage(uint64_t numero, uint64_t dernier,
+                                              int premiereConfirmee, int enAttente) {
+    return !premiereConfirmee && !enAttente && numero == dernier;
+}
+
+// Deux horodatages du réassemblage, sur le même appareil. Une mesure absente
+// ou un recul d’horloge ne doit pas produire un faux silence de plusieurs heures.
+static inline double AccioIntervalleReassemblageMs(uint64_t avant, uint64_t apres) {
+    if (!avant || apres < avant) return NAN;
+    return (double)(apres - avant) / 1000000.0;
+}
+
 enum { AccioClassesDuree = 22 };
 static const double AccioBornesDuree[AccioClassesDuree - 1] = {
     0.25, 0.5, 1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256,

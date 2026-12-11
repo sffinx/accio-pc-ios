@@ -65,6 +65,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     CFTimeInterval _derniereAdmission, _admissibleDepuisAffichage;
     CFTimeInterval _derniereCible, _periodeEcran, _periodeFenetre, _origineReception, _derniereReception, _ecartReception;
     uint64_t _octets, _soumissionsTardives, _erreursVT, _referencesManquantes;
+    uint64_t _dernierReassemblageNs, _reprisesPresentation;
+    double _ecartReassemblageMs, _finEcartMs, _ageApresEcartMs;
     uint64_t _recues, _decodees, _entrees, _presentees;
     uint64_t _abandonFile, _abandonVT, _abandonAffichage, _retenues, _rappelsEcran, _accrocs;
     uint64_t _ciblesValides, _ciblesManquees, _creneauxManques, _ptsEgaux, _ptsRecule;
@@ -162,6 +164,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     if (_active) { [_verrou unlock]; return; }
     _active = YES;
     _suspendue = NO;
+    [self reinitialiserMesures];
     _debutSession = _debutFenetre = _origineReception = CACurrentMediaTime();
     _debutSessionJournalMs = BureauDiagUptime() * 1000;
     [_verrou unlock];
@@ -206,6 +209,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _suspendue = suspendre;
     if (suspendre) _generation = UINT64_MAX; // Les callbacks GPU précédents ne peuvent lever le masque.
     _derniereReception = 0;
+    _dernierReassemblageNs = 0;
     _premiereConfirmee = NO;
     _attente = nil;
     _dernierAffichage = _dernierDecodage = _decodageContinuDepuis = 0;
@@ -232,12 +236,21 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 }
 
 - (void)noterReception:(CFTimeInterval)maintenant octets:(size_t)octets attenteMs:(double)age
+       reassemblageNs:(uint64_t)reassemblage
                attente:(uint32_t)pending ptsEgaux:(BOOL)egal ptsRecule:(BOOL)recule {
     [_verrou lock];
     if (_active && !_suspendue) {
         ++_recues;
         _octets += octets;
-        if (_derniereReception > 0) _ecartReception = MAX(_ecartReception, maintenant - _derniereReception);
+        double ecart = AccioIntervalleReassemblageMs(_dernierReassemblageNs, reassemblage);
+        _dernierReassemblageNs = reassemblage;
+        if (isfinite(ecart) && (!isfinite(_ecartReassemblageMs) || ecart > _ecartReassemblageMs))
+            _ecartReassemblageMs = ecart;
+        if (_derniereReception > 0 && maintenant - _derniereReception > _ecartReception) {
+            _ecartReception = maintenant - _derniereReception;
+            _finEcartMs = (maintenant - _debutSession) * 1000;
+            _ageApresEcartMs = age;
+        }
         _derniereReception = maintenant;
         AccioMesurerDuree(&_ageAU, age);
         _attenteAUMax = MAX(_attenteAUMax, pending);
@@ -422,6 +435,13 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     // L’échéance est celle de la soumission. Ne pas retenir le drawable dans un
     // bloc main différé, que le prochain rappel pourrait annuler avant son exécution.
     double periode = MAX(1.0 / _imagesParSeconde, _periodeEcran);
+    // Garder les pixels dans la même place tant que la vue n’est pas à l’écran.
+    // Une alerte système ne doit pas entretenir des soumissions GPU invisibles.
+    if (!_premiereConfirmee && _attente && (!_vue.window ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive)) {
+        [_verrou unlock];
+        return;
+    }
     AccioPixelsVideo *image = _attente;
     _attente = nil;
     [_verrou unlock];
@@ -502,7 +522,18 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
                         marge:(double)marge periode:(double)periode {
     [_verrou lock];
     if (!_active || _suspendue || image->generation != _generation) { [_verrou unlock]; return; }
-    if (!isfinite(instant) || instant <= 0) { ++_abandonAffichage; [_verrou unlock]; return; }
+    if (!isfinite(instant) || instant <= 0) {
+        ++_abandonAffichage;
+        // Metal peut écarter le premier drawable pendant le retour au premier plan.
+        // Le prochain rappel reprend ces pixels seulement tant qu’ils sont les plus
+        // récents. Aucun décodage, aucune demande de clé ni file supplémentaire.
+        if (AccioReprendrePremiereImage(image->numero, _dernierNumero, _premiereConfirmee, _attente != nil)) {
+            _attente = image;
+            ++_reprisesPresentation;
+        }
+        [_verrou unlock];
+        return;
+    }
     ++_presentees;
     BOOL premiere = !_premiereConfirmee;
     AccioMesurePresentation mesure = AccioEvaluerPresentation(instant, _dernierAffichage,
@@ -586,6 +617,10 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         @"submit_late":@(_soumissionsTardives), @"vt_error":@(_erreursVT),
         @"missing_ref_hold":@(_referencesManquantes), @"rx_video_kbps":@(_octets * .008 / dt),
         @"rx_gap_ms_max":_ecartReception > 0 ? @(_ecartReception * 1000) : (id)NSNull.null,
+        @"rx_gap_end_ms":AccioValeurMesuree(_finEcartMs),
+        @"rx_gap_age_ms":AccioValeurMesuree(_ageApresEcartMs),
+        @"reassembly_gap_ms_max":AccioValeurMesuree(_ecartReassemblageMs),
+        @"first_present_requeued":@(_reprisesPresentation),
         @"rx_silence_ms":@((maintenant - (_derniereReception > 0 ? _derniereReception : _origineReception)) * 1000),
         @"dt":@(dt), @"rx":@(_recues), @"dec":@(_decodees), @"pres_in":@(_entrees),
         @"disp":@(_presentees), @"queue_drop":@(_abandonFile), @"vt_drop":@(_abandonVT),
@@ -634,6 +669,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _attenteAUMax = 0;
     _octets = _soumissionsTardives = _erreursVT = _referencesManquantes = 0;
     _ecartReception = 0;
+    _ecartReassemblageMs = _finEcartMs = _ageApresEcartMs = NAN;
+    _reprisesPresentation = 0;
     _ecartMaximum = _retardMaximum = 0;
     _periodeFenetre = 0;
     _dureeDecodage = _dureeAffichage = _dureeTotale = _dureeGPU = (AccioDistributionVideo){0};

@@ -23,6 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)changerGeneration:(uint64_t)generation;
 // Compte une AU retirée du transport. Horloge locale monotone CACurrentMediaTime().
 - (void)noterReception:(CFTimeInterval)maintenant octets:(size_t)octets attenteMs:(double)age
+       reassemblageNs:(uint64_t)reassemblage
                attente:(uint32_t)pending ptsEgaux:(BOOL)egal ptsRecule:(BOOL)recule;
 // Dernier état numérique du moteur ; clés native_*, recopiées dans la même fenêtre.
 - (void)noterDiagnosticNatif:(NSDictionary *)mesures;

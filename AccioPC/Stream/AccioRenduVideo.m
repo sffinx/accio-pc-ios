@@ -285,7 +285,8 @@ static __weak AccioRenduVideo *AccioRenduActif;
         // Deux horloges civiles du CLIENT. Un ajustement négatif reste inconnu.
         if (now >= frame->received_ns) age = (now - frame->received_ns) / 1000000.0;
     }
-    [_presentation noterReception:maintenant octets:frame->len attenteMs:age attente:pending
+    [_presentation noterReception:maintenant octets:frame->len attenteMs:age
+        reassemblageNs:frame->received_ns attente:pending
         ptsEgaux:_numeroRecu && frame->pts_ns == _dernierPtsNs
         ptsRecule:_numeroRecu && frame->pts_ns < _dernierPtsNs];
     _dernierPtsNs = frame->pts_ns;

@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.6-alpha
+
+- Au retour dans l’appli, le bureau peut réapparaître sans attendre un mouvement de souris.
+- Le diagnostic distingue les pauses de réception de l’attente avant décodage.
+
 ## 0.17.5-alpha
 
 - Le zoom garde les détails du bureau, y compris en portrait.

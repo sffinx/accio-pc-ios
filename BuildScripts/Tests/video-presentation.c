@@ -33,6 +33,18 @@ static void cadence_sans_accroc(double source_hz, double ecran_hz, int variable)
 }
 
 int main(void) {
+    // Bureau immobile à la reprise : une seule image arrive, son drawable est abandonné.
+    assert(AccioReprendrePremiereImage(42, 42, 0, 0));
+    assert(!AccioReprendrePremiereImage(42, 42, 1, 0));
+    assert(!AccioReprendrePremiereImage(42, 43, 0, 0));
+    assert(!AccioReprendrePremiereImage(42, 42, 0, 1));
+    assert(isnan(AccioIntervalleReassemblageMs(0, 123)));
+    assert(isnan(AccioIntervalleReassemblageMs(123, 0)));
+    assert(isnan(AccioIntervalleReassemblageMs(123, 122)));
+    assert(AccioIntervalleReassemblageMs(123, 123) == 0);
+    uint64_t t = UINT64_C(1700000000000000000);
+    assert(AccioIntervalleReassemblageMs(t, t + 92500000) == 92.5);
+    ++scenarios;
     assert(AccioDimensionTexture(2442, 430, 3) == 2442);
     assert(AccioDimensionTexture(2442, 932, 3) == 2442);
     assert(AccioDimensionTexture(2160, 1024, 2) == 2160);
