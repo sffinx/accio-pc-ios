@@ -408,7 +408,9 @@ static __weak AccioRenduVideo *AccioRenduActif;
             return;
         }
         NSUInteger donnees = _enfilees - _enfileesAuChangement;
-        if (maintenant - _surfaceDepuis < 2 || donnees < 60) return;
+        // Un flux continu (20 images/s au moins) qui ne s'affiche plus. Un bureau immobile envoie
+        // peu d'images : rien à réparer.
+        if (maintenant - _surfaceDepuis < 2 || donnees < 60 || donnees < 20 * (maintenant - _surfaceDepuis)) return;
         NSError *erreur = _couche.error;
         BureauDiagAnomaly(@"picture_stuck", [NSString stringWithFormat:
             @"Image figée %.1f s alors que %lu images sont parties au décodeur : couche %@ (état %ld, prête %d, reprise %d%@). Réparée sans déconnexion.",

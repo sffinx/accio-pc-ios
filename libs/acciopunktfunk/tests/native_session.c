@@ -158,8 +158,10 @@ int main(void) {
     CHECK(AccioPunktfunkOpen(&options, &status) == NULL);
     CHECK(status != PUNKTFUNK_STATUS_OK);
     options.pin_sha256 = pin;
-    PunktfunkConnection *connection = AccioPunktfunkOpen(&options, &status);
+    uint8_t observed[32] = {0};
+    PunktfunkConnection *connection = AccioPunktfunkOpenObserved(&options, observed, &status);
     CHECK(connection != NULL && status == PUNKTFUNK_STATUS_OK);
+    CHECK(memcmp(observed, pin, sizeof(pin)) == 0);
 
     CHECK(AccioPunktfunkMousePosition(connection, 1919, 1079, 1920, 1080) == 0);
     expect_input(host, PUNKTFUNK_INPUT_KIND_MOUSE_MOVE_ABS, 0, 1919, 1079, (1919u << 16) | 1079u);

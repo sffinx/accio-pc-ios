@@ -101,6 +101,11 @@ jobs:
       - name: Session exclusivement native (lancement et arrêt concurrent)
         run: python3 BuildScripts/test-session-route.py
 
+      - name: Reconnexion avec identité post-quantique déjà confirmée
+        run: |
+          clang -std=c17 -Wall -Wextra -Werror BuildScripts/Tests/pq-reconnexion.c -o "$RUNNER_TEMP/accio-pq-reconnexion"
+          "$RUNNER_TEMP/accio-pq-reconnexion"
+
       - name: Proportions vidéo et coordonnées de la souris
         run: python3 BuildScripts/test-video-geometry.py
 

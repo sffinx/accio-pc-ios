@@ -12,6 +12,10 @@ extern "C" {
  * Fermer après arrêt des consommateurs vidéo, audio et entrées. */
 PunktfunkConnection *AccioPunktfunkOpen(const PunktfunkConnectOpts *options,
                                       PunktfunkStatus *status);
+/* Empreinte du certificat vérifié pendant le handshake, pas un changement d'épingle. */
+PunktfunkConnection *AccioPunktfunkOpenObserved(const PunktfunkConnectOpts *options,
+                                              uint8_t observed[32],
+                                              PunktfunkStatus *status);
 void AccioPunktfunkClose(PunktfunkConnection *connection, bool quit);
 
 /* Valeurs produites par les gestionnaires Accio, sans nouveau calcul de geste. */

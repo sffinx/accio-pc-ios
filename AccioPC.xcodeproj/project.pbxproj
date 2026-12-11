@@ -433,6 +433,13 @@
 			path = AccioSonde.h;
 			sourceTree = "<group>";
 		};
+		5E2C5C0F604BB4604E329905 /* AccioIdentiteSession.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioIdentiteSession.h;
+			sourceTree = "<group>";
+		};
 		5F148680291C52EEC160661D /* AccioManettes.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -1060,6 +1067,7 @@
 				58D73B5E43679866BA4E870A /* AccioAV1.h */,
 				17CD0C60BF6EC4177B426AD6 /* AccioConnexion.h */,
 				6D224CF54C264D94F3B22B27 /* AccioConnexion.m */,
+				5E2C5C0F604BB4604E329905 /* AccioIdentiteSession.h */,
 				1ABE3E9177453164FB3FD820 /* AccioParametresSession.h */,
 				4B2CA60A9ADBFCF7D1343B3C /* AccioParametresSession.m */,
 				C1A70B29488C744B57649096 /* AccioRenduVideo.h */,

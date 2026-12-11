@@ -4,7 +4,11 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 
 ## 0.17.1-alpha
 
+## 0.17.2-alpha
+
 - Corrige l’image qui se figeait ou clignotait par moments, surtout sur un bureau immobile.
+
+- Corrige le code -3 lors de la reconnexion après vérification de l’identité du PC. L’appairage est conservé.
 
 ## 0.17.0-alpha
 

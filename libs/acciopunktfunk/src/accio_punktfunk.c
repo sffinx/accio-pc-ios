@@ -4,6 +4,13 @@
 
 PunktfunkConnection *AccioPunktfunkOpen(const PunktfunkConnectOpts *o,
                                       PunktfunkStatus *status) {
+    return AccioPunktfunkOpenObserved(o, NULL, status);
+}
+
+PunktfunkConnection *AccioPunktfunkOpenObserved(const PunktfunkConnectOpts *o,
+                                              uint8_t observed[32],
+                                              PunktfunkStatus *status) {
+    if (observed) memset(observed, 0, 32);
     if (status) *status = PUNKTFUNK_STATUS_INVALID_ARG;
     if (!status || !o || o->struct_size != sizeof(*o) ||
         punktfunk_abi_version() != 86 || !o->host || !o->host[0] || !o->port ||
@@ -13,7 +20,7 @@ PunktfunkConnection *AccioPunktfunkOpen(const PunktfunkConnectOpts *o,
         !o->timeout_ms || !o->video_codecs) {
         return NULL;
     }
-    return punktfunk_connect_opts(o, NULL, status);
+    return punktfunk_connect_opts(o, observed, status);
 }
 
 void AccioPunktfunkClose(PunktfunkConnection *c, bool quit) {
