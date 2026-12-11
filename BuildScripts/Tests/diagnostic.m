@@ -1,0 +1,111 @@
+#import <Foundation/Foundation.h>
+#import <dispatch/dispatch.h>
+#include <float.h>
+#include <math.h>
+#include <stdio.h>
+
+// Fonctions et stockage extraits du fichier de production par test-diagnostic.py.
+#include "diagnostic-under-test.inc"
+
+static void checkJSON(NSDictionary *snapshot) {
+    NSError *error = nil;
+    NSData *encoded = [NSJSONSerialization dataWithJSONObject:snapshot options:0 error:&error];
+    NSCAssert(encoded && !error, @"Diagnostic impossible à sérialiser : %@", error);
+}
+
+int main(void) {
+    @autoreleasepool {
+        bureauDiagStart = NSProcessInfo.processInfo.systemUptime;
+        BureauDiagReset();
+        for (unsigned i = 0; i < 2000; i++) BureauDiagStat(@"serie", i < 1000 ? 0 : 10);
+        BureauDiagStat(@"serie", NAN);
+        BureauDiagStat(@"serie", INFINITY);
+        BureauDiagStat(@"serie", -INFINITY);
+        BureauDiagStat(@"inconnue", NAN);
+        BureauDiagStat(@"extreme", DBL_MAX);
+        BureauDiagStat(@"extreme", -DBL_MAX);
+        BureauDiagStat(@"precision", 0.144);
+        NSDictionary *first = BureauDiagSnapshot();
+        NSCAssert(([first[@"st"][@"serie"] isEqual:@[@2000, @0, @10, @5, @10]]),
+                  @"Moyenne arrondie réinjectée, ou valeur non finie comptée");
+        NSCAssert(!first[@"st"][@"inconnue"], @"NaN enregistré comme une mesure");
+        NSCAssert([first[@"st"][@"precision"][3] doubleValue] == 0.1,
+                  @"Arrondi de rapport absent");
+        NSCAssert([bureauDiagStats[@"precision"][3] doubleValue] == 0.144,
+                  @"Le rapport a modifié la précision conservée");
+        NSCAssert([first[@"st"][@"extreme"][3] doubleValue] == 0,
+                  @"Moyenne de valeurs finies devenue infinie");
+        checkJSON(first);
+
+        for (unsigned i = 0; i < 601; i++) BureauDiagEvent(@"essai", @{@"n": @(i)});
+        for (unsigned i = 0; i < 365; i++) BureauDiagVideoWindow(@{@"rx": @(i), @"dt": @1.0});
+        for (unsigned i = 0; i < 70; i++) BureauDiagVideoFrame(@{@"n": @(i)});
+        NSDictionary *bounded = BureauDiagSnapshot();
+        NSArray *events = bounded[@"ev"], *windows = bounded[@"video"], *frames = bounded[@"video_frames"];
+        NSCAssert(events.count == 600 && [events[0][2][@"n"] unsignedIntValue] == 1,
+                  @"La conservation des événements a changé");
+        NSCAssert([bounded[@"video_schema"] isEqual:@2] && windows.count == 360 && frames.count == 64,
+                  @"Fenêtres ou exemples non bornés");
+        NSCAssert([windows.firstObject[@"seq"] unsignedIntValue] == 6 &&
+                  [windows.lastObject[@"seq"] unsignedIntValue] == 365,
+                  @"Séquence des fenêtres perdue pendant la rotation");
+        NSCAssert([frames.firstObject[@"seq"] unsignedIntValue] == 7 &&
+                  [frames.lastObject[@"seq"] unsignedIntValue] == 70,
+                  @"Séquence des exemples perdue pendant la rotation");
+        NSCAssert([windows.lastObject[@"t_ms"] doubleValue] >= 0,
+                  @"Horloge de lancement absente");
+        NSCAssert([first[@"video"] count] == 0 && [first[@"ev"] count] == 0,
+                  @"Un instantané a changé après sa remise à l'appelant");
+
+        NSMutableDictionary *mutable = [@{@"rx": @7, @"t_ms": @(-99), @"seq": @(-99)} mutableCopy];
+        BureauDiagVideoWindow(mutable);
+        mutable[@"rx"] = @999;
+        NSDictionary *copied = [BureauDiagSnapshot()[@"video"] lastObject];
+        NSCAssert([copied[@"rx"] isEqual:@7] && [copied[@"seq"] isEqual:@366] &&
+                  [copied[@"t_ms"] longLongValue] >= 0,
+                  @"Dictionnaire de l'appelant conservé, ou champs réservés écrasés");
+
+        BureauDiagVideoFrame(@{@"pts_ns": @(18446744073709551615ULL), @"absente": NSNull.null,
+            @"nan": @(NAN), @"inf": @(INFINITY), @"texte": @"contenu à ne pas conserver",
+            @"tableau": @[@1, @2], @"cle incorrecte": @1});
+        NSDictionary *invalid = BureauDiagSnapshot();
+        NSDictionary *sample = [invalid[@"video_frames"] lastObject];
+        NSCAssert([sample[@"pts_ns"] unsignedLongLongValue] == 18446744073709551615ULL,
+                  @"Horodatage 64 bits arrondi en double");
+        NSCAssert(sample[@"absente"] == NSNull.null && sample[@"nan"] == NSNull.null &&
+                  sample[@"inf"] == NSNull.null && sample[@"texte"] == NSNull.null &&
+                  sample[@"tableau"] == NSNull.null && !sample[@"cle incorrecte"] &&
+                  [sample[@"invalid_fields"] unsignedIntValue] == 5,
+                  @"Valeur refusée rendue plausible, ou contenu libre conservé");
+        checkJSON(invalid);
+
+        NSMutableDictionary *wide = [NSMutableDictionary dictionary];
+        for (unsigned i = 0; i < 200; i++) wide[[NSString stringWithFormat:@"m%u", i]] = @(i);
+        BureauDiagVideoWindow(wide);
+        NSDictionary *limited = [BureauDiagSnapshot()[@"video"] lastObject];
+        NSCAssert(limited.count == 131 && [limited[@"invalid_fields"] unsignedIntValue] == 72,
+                  @"Nombre de champs non borné (128 mesures plus t_ms, seq, invalid_fields)");
+
+        BureauDiagReset();
+        dispatch_apply(1000, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(size_t i) {
+            BureauDiagStat(@"concurrence", 1);
+            BureauDiagVideoWindow(@{@"n": @(i)});
+        });
+        NSDictionary *parallel = BureauDiagSnapshot();
+        NSCAssert([parallel[@"st"][@"concurrence"][0] unsignedIntValue] == 1000 &&
+                  [parallel[@"st"][@"concurrence"][3] doubleValue] == 1 &&
+                  [parallel[@"video"] count] == 360 &&
+                  [[parallel[@"video"] lastObject][@"seq"] unsignedIntValue] == 1000,
+                  @"Écritures concurrentes perdues");
+        checkJSON(parallel);
+        BureauDiagReset();
+        BureauDiagVideoWindow(@{@"rx": @0});
+        NSDictionary *reset = BureauDiagSnapshot();
+        NSCAssert([reset[@"ev"] count] == 0 && [reset[@"st"] count] == 0 &&
+                  [reset[@"video_frames"] count] == 0 && [reset[@"video"] count] == 1 &&
+                  [[reset[@"video"] firstObject][@"seq"] unsignedIntValue] == 1,
+                  @"Réinitialisation incomplète");
+        puts("Diagnostic : précision, JSON, conservation, horloge et concurrence vérifiés.");
+    }
+    return 0;
+}

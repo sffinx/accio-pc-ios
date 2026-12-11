@@ -13,7 +13,7 @@ def method(source, signature):
     return source[start:source.index("\n}", start) + 2] + "\n"
 
 
-assert "if (complete) [self bureauApplyNativeVideoGeometry];" in renderer
+assert "[self bureauApplyNativeVideoGeometry];" in renderer
 with tempfile.TemporaryDirectory(prefix="accio-video-geometry-") as temporary:
     work = Path(temporary)
     (work / "view-under-test.inc").write_text("".join(method(view, signature) for signature in [

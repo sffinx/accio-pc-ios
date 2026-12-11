@@ -1,0 +1,83 @@
+"""Teste les calculs et le stockage de production du diagnostic, sans réimplémentation.
+
+Les calculs C s'exécutent aussi sous Linux. Les tests de concurrence, de JSON et
+de conservation Objective-C demandent Foundation sur macOS ; leur absence est
+annoncée explicitement, elle ne vaut pas validation de ces comportements.
+"""
+
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import tempfile
+
+
+root = Path(__file__).resolve().parent.parent
+source = (root / "AccioPC/Utility/BureauServices.m").read_text(encoding="utf-8")
+
+
+def function(signature):
+    start = source.index(signature)
+    return source[start:source.index("\n}", start) + 2] + "\n"
+
+
+math_functions = "\n".join(function(s) for s in (
+    "static double BureauDiagAverage(", "static double BureauDiagRound(",
+))
+
+with tempfile.TemporaryDirectory(prefix="accio-diagnostic-") as temporary:
+    work = Path(temporary)
+    numerical = work / "diagnostic-maths.c"
+    numerical.write_text("""
+#include <assert.h>
+#include <float.h>
+#include <math.h>
+#include <stdio.h>
+""" + math_functions + """
+int main(void) {
+    double mean = 0;
+    for (unsigned i = 0; i < 2000; i++) {
+        mean = BureauDiagAverage(mean, i < 1000 ? 0 : 10, i);
+    }
+    assert(fabs(mean - 5) < 1e-10);
+    assert(BureauDiagRound(mean) == 5);
+    assert(BureauDiagRound(0.144) == 0.1);
+    assert(BureauDiagRound(0.156) == 0.2);
+    assert(BureauDiagRound(-0.156) == -0.2);
+    assert(BureauDiagRound(DBL_MAX) == DBL_MAX);
+    assert(BureauDiagRound(-DBL_MAX) == -DBL_MAX);
+    assert(BureauDiagAverage(DBL_MAX, -DBL_MAX, 1) == 0);
+    assert(BureauDiagAverage(-DBL_MAX, DBL_MAX, 1) == 0);
+    assert(BureauDiagAverage(DBL_MAX, DBL_MAX, 1000) == DBL_MAX);
+    assert(BureauDiagAverage(-DBL_MAX, -DBL_MAX, 1000) == -DBL_MAX);
+    puts("Diagnostic : calculs de production vérifiés.");
+}
+""", encoding="utf-8")
+    compiler = shutil.which("clang") or shutil.which("cc")
+    if not compiler:
+        raise SystemExit("Calculs non testés : compilateur C introuvable.")
+    executable = work / "diagnostic-maths"
+    subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    str(numerical), "-lm", "-o", str(executable)], check=True)
+    subprocess.run([str(executable)], check=True, timeout=15)
+
+    if platform.system() != "Darwin":
+        print("Diagnostic : tests Objective-C NON exécutés (Foundation/macOS requis).")
+    else:
+        declarations = source[source.index("static const NSUInteger BUREAU_DIAG_MAX_EVENTS"):
+                              source.index("static NSDate *bureauDiagLaunchDate;")]
+        functions = "\n".join(function(s) for s in (
+            "static dispatch_queue_t BureauDiagQueue(", "static long long BureauDiagNow(",
+            "void BureauDiagReset(", "void BureauDiagEvent(",
+            "static double BureauDiagAverage(", "static double BureauDiagRound(",
+            "void BureauDiagStat(", "static NSDictionary *BureauDiagVideoEntry(",
+            "static void BureauDiagAppendVideo(", "void BureauDiagVideoWindow(",
+            "void BureauDiagVideoFrame(", "NSDictionary *BureauDiagSnapshot(",
+        ))
+        (work / "diagnostic-under-test.inc").write_text(declarations + functions, encoding="utf-8")
+        objc_executable = work / "diagnostic-storage"
+        subprocess.run(["clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+                        "-framework", "Foundation", "-I", str(work),
+                        str(root / "BuildScripts/Tests/diagnostic.m"), "-o", str(objc_executable)],
+                       check=True)
+        subprocess.run([str(objc_executable)], check=True, timeout=15)

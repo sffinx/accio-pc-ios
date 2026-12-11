@@ -252,7 +252,7 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     for (CALayer *layer in self.layer.sublayers) {
-        if ([layer isKindOfClass:[AVSampleBufferDisplayLayer class]]) {
+        if ([layer.name isEqualToString:@"AccioVideo"]) {
             layer.position = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
             layer.bounds = CGRectMake(0, 0, videoSize.width, videoSize.height);
         }

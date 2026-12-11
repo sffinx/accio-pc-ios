@@ -1,103 +1,99 @@
 #include "../Compatibility/InstallationIdentity.h"
 #import "../Stream/StreamInput.h"
 #import "AccioRenduVideo.h"
-#import <IOSurface/IOSurfaceRef.h>
+#import "AccioPresentationVideo.h"
+#import "AccioMesuresVideo.h"
 #import "AccioConnexion.h"
 #import "AccioAV1.h"
 #import "../Utility/BureauDiag.h"
 #import "AccioVueFlux.h"
 
 #include <stdatomic.h>
+#include <time.h>
+@import VideoToolbox;
 @import UIKit;
-@import CoreImage;
 
-// H.264 and HEVC arrive in Annex B (00 00 01 before each unit); the decoder wants each unit
-// preceded by its length on 4 bytes instead.
+// Les unités H.264/HEVC arrivent en Annex B ; CoreMedia attend des longueurs sur quatre octets.
 enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
 
 @implementation AccioRenduVideo {
     AccioVueFlux *_vue;
     id<AccioSessionDelegue> _delegue;
     float _proportions;
-    BOOL _imageReguliere;
-    AVSampleBufferDisplayLayer *_couche;
-    CADisplayLink *_horloge;
+    AccioPresentationVideo *_presentation;
+    dispatch_queue_t _fileVideo;
     int _format;
     int _imagesParSeconde;
-    NSMutableArray<NSData *> *_parametres;   // SPS, PPS and VPS of the coming full picture
+    NSMutableArray<NSData *> *_parametres;
     CMVideoFormatDescriptionRef _description;
-    NSData *_maitrise;                        // HDR mastering display colour volume
-    NSData *_lumiere;                         // HDR content light level
-    // Accio PC: back from the background, the picture restarts from a fresh layer
-    BOOL bureauResetPending;
-    // In the background iOS pauses the decoder on purpose: no anomaly to report then
+    VTDecompressionSessionRef _decodeur;
+    NSData *_maitrise;
+    NSData *_lumiere;
     atomic_bool _enArrierePlan;
+    atomic_bool _reprise;
+    atomic_bool _arret;
+    atomic_int _erreurDecodeur;
+    atomic_uint _decodagesEnVol;
+    atomic_bool _sortieObservee;
+    atomic_ullong _generation;
     PunktfunkConnection *_nativeConnection;
-    uint64_t _nativePtsOrigin;
-    uint64_t _dernierePts;
-    BOOL _nativeHasShownPts;
-    BOOL _nativeHasPts;
     atomic_int _nativeStatus;
     atomic_bool _nativeHdr;
     atomic_bool _nativeShown;
     PunktfunkHostTiming _nativeTiming[64];
     unsigned _nativeTimingCount;
     unsigned _nativeTimingNext;
-    // Accio PC: watch over the picture on screen (main thread)
-    NSUInteger _enfilees;            // pictures handed to the decoder
-    NSUInteger _enfileesAuChangement;
-    uint32_t _surfaceVue;            // picture on screen (its IOSurface)
-    CFTimeInterval _surfaceDepuis;
-    CFTimeInterval _surfaceVerifieeA;
-    BOOL _cleAttendue;               // a full picture was asked for; its cause is noted once
-    NSString *_causeCle;             // why the last picture asked for one
-    // Rhythm of the pictures actually shown (main thread)
-    uint32_t _rythmeSurface;
-    CFTimeInterval _rythmeChangement;
-    CFTimeInterval _rythmeDebut;
-    NSUInteger _rythmeEnfilees;
-    unsigned _rythmeAffichees;
-    unsigned _rythmeAccrocs;
-    double _rythmeEcartMax;
+    BOOL _attendreCle;
+    BOOL _cleAttendue;
+    bool _mesurerDecode;
+    NSString *_causeCle;
+    CFTimeInterval _derniereDemandeCle;
+    CFTimeInterval _reception;
+    uint64_t _ptsNs;
+    uint64_t _dernierPtsNs;
+    uint64_t _numeroRecu;
+    uint64_t _ordreDecode;
+    uint32_t _flagsRecus;
+    CFTimeInterval _mesuresNativesDepuis;
+    uint64_t _derniereFenetreNative;
+    uint32_t _dernierDebitNatif, _derniereCauseNative;
 }
 
-// The renderer on screen, for the capture of a report (secousse)
 static __weak AccioRenduVideo *AccioRenduActif;
 
 + (UIImage *)imageAffichee {
     AccioRenduVideo *rendu = AccioRenduActif;
-    if (rendu == nil) return nil;
-    AVSampleBufferDisplayLayer *couche = rendu->_couche;
-    if (couche == nil || couche.hidden) return nil;
-    CVPixelBufferRef pixels = NULL;
-    if (@available(iOS 17.4, *)) {
-        pixels = [couche.sampleBufferRenderer copyDisplayedPixelBuffer];
-    }
-    if (pixels == NULL) return nil;
-    CIImage *image = [CIImage imageWithCVPixelBuffer:pixels];
-    CVPixelBufferRelease(pixels);
-    CGImageRef cg = [[CIContext contextWithOptions:nil] createCGImage:image fromRect:image.extent];
-    if (cg == NULL) return nil;
-    UIImage *resultat = [UIImage imageWithCGImage:cg];
-    CGImageRelease(cg);
-    return resultat;
+    return rendu ? [rendu->_presentation imageAffichee] : nil;
 }
 
 - (instancetype)initAvecVue:(AccioVueFlux *)vue delegue:(id<AccioSessionDelegue>)delegue
-                 proportions:(float)proportions imageReguliere:(BOOL)imageReguliere {
+                 proportions:(float)proportions {
     self = [super init];
     if (self) {
         _vue = vue;
         _delegue = delegue;
         _proportions = proportions;
-        _imageReguliere = imageReguliere;
         _parametres = [NSMutableArray array];
-        [self nouvelleCouche];
+        _fileVideo = dispatch_queue_create("fr.accio.video", dispatch_queue_attr_make_with_qos_class(
+            DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+        // La synchronisation écran est automatique. Seuls des pixels déjà décodés
+        // peuvent être remplacés ; aucune référence comprimée n'est gardée en réserve.
+        atomic_init(&_arret, true);
+        atomic_init(&_enArrierePlan, false);
+        atomic_init(&_reprise, false);
+        atomic_init(&_erreurDecodeur, noErr);
+        atomic_init(&_decodagesEnVol, 0);
+        atomic_init(&_sortieObservee, false);
+        atomic_init(&_generation, 0);
+        atomic_init(&_nativeStatus, PUNKTFUNK_STATUS_OK);
+        atomic_init(&_nativeHdr, false);
+        atomic_init(&_nativeShown, false);
     }
     return self;
 }
 
 - (void)dealloc {
+    NSAssert(_decodeur == NULL, @"Décodeur encore actif à la destruction");
     [self oublierDescription];
 }
 
@@ -106,50 +102,37 @@ static __weak AccioRenduVideo *AccioRenduActif;
     _description = NULL;
 }
 
-// A fresh layer, hidden until the next full picture so the loading screen stays visible.
-// Its size keeps the PC's proportions itself: the aspect gravity would follow the pixel aspect
-// written in the bitstream, and the touch positions computed by AccioVueFlux would drift.
-- (void)nouvelleCouche {
-    AVSampleBufferDisplayLayer *couche = [AVSampleBufferDisplayLayer new];
-    couche.backgroundColor = UIColor.blackColor.CGColor;
-    CGRect cadre = _vue.bounds;
-    CGSize taille = cadre.size;
-    if (taille.width > taille.height * _proportions) {
-        taille.width = taille.height * _proportions;
-    } else {
-        taille.height = taille.width / _proportions;
-    }
-    couche.bounds = (CGRect){CGPointZero, taille};
-    couche.position = CGPointMake(CGRectGetMidX(cadre), CGRectGetMidY(cadre));
-    couche.videoGravity = AVLayerVideoGravityResize;
-    couche.hidden = YES;
-    if (_couche) {
-        [_vue.layer replaceSublayer:_couche with:couche];
-    } else {
-        [_vue.layer addSublayer:couche];
-    }
-    _couche = couche;
-    [self oublierDescription];
-    // The view fits its layers to the picture area (edges, zoom): a layer made again on the way
-    // back from the background kept the plain fit above and spilled over the bottom of the screen.
-    if (NSThread.isMainThread) {
-        [_vue setNeedsLayout];
-        [_vue layoutIfNeeded];
+// File vidéo seulement. La connexion reste vivante jusqu'à la fin des callbacks VT.
+// Aucun callback ne synchronise vers main : le propriétaire peut attendre ici hors main.
+- (void)fermerDecodeur {
+    uint64_t generation = atomic_fetch_add(&_generation, 1) + 1;
+    [_presentation changerGeneration:generation];
+    if (_decodeur) {
+        VTDecompressionSessionWaitForAsynchronousFrames(_decodeur);
+        VTDecompressionSessionInvalidate(_decodeur);
+        CFRelease(_decodeur);
+        _decodeur = NULL;
     }
 }
 
-// A full picture under 0.2 bit per pixel shows blurred until the next ones refine it (12/2026:
-// 52 Ko for 2442 × 1230, the encoder kept it to the size of one ordinary picture)
+- (void)reinitialiserDecodeur {
+    [self fermerDecodeur];
+    [self oublierDescription];
+    [_parametres removeAllObjects];
+    _attendreCle = YES;
+    _cleAttendue = NO;
+    _derniereDemandeCle = 0;
+    punktfunk_connection_recovery_reset(_nativeConnection);
+}
+
 - (void)bureauVerifierImageComplete:(int)octets {
     if (!_description) return;
     CMVideoDimensions d = CMVideoFormatDescriptionGetDimensions(_description);
     double pixels = (double)d.width * d.height;
     if (pixels < 1) return;
-    double bpp = octets * 8.0 / pixels;
-    // Une image complète légère est voulue : le PC la garde petite pour ne pas saccader, puis
-    // l'affine en moins d'une seconde. Mesurée seulement, ce n'est pas une erreur.
     BureauDiagStat(@"key_kb", octets / 1024.0);
-    BureauDiagStat(@"key_bpp", bpp);
+    BureauDiagStat(@"key_bpp", octets * 8.0 / pixels);
+    // La taille seule ne démontre ni netteté ni erreur de l'encodeur.
 }
 
 - (void)preparerFormat:(int)format imagesParSeconde:(int)imagesParSeconde {
@@ -158,67 +141,108 @@ static __weak AccioRenduVideo *AccioRenduActif;
 }
 
 - (void)demarrer {
+    NSAssert(NSThread.isMainThread, @"Démarrage vidéo hors du fil principal");
     AccioRenduActif = self;
-    float rythme = _imagesParSeconde;
-    _horloge = [CADisplayLink displayLinkWithTarget:self selector:@selector(afficher:)];
-    _horloge.preferredFrameRateRange = CAFrameRateRangeMake(rythme, rythme, rythme);
-    [_horloge addToRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
+    NSError *erreur = nil;
+    _presentation = [[AccioPresentationVideo alloc] initAvecVue:_vue proportions:_proportions
+        imagesParSeconde:_imagesParSeconde erreur:&erreur];
+    if (!_presentation) {
+        BureauDiagAnomaly(@"presenter_failed", erreur.localizedDescription ?: @"Affichage indisponible.");
+        atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_UNSUPPORTED);
+        return;
+    }
+    __weak AccioRenduVideo *faible = self;
+    _presentation.premiereImage = ^{
+        AccioRenduVideo *rendu = faible;
+        if (rendu && !atomic_load(&rendu->_arret) && !atomic_exchange(&rendu->_nativeShown, true)) {
+            [rendu->_delegue premiereImage];
+        }
+    };
+    _presentation.echec = ^(NSError *echec) {
+        AccioRenduVideo *rendu = faible;
+        if (rendu && !atomic_load(&rendu->_arret)) {
+            BureauDiagAnomaly(@"presenter_failed", echec.localizedDescription);
+            atomic_store(&rendu->_nativeStatus, PUNKTFUNK_STATUS_IO);
+        }
+    };
+    atomic_store(&_arret, false);
+    BOOL enFond = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
+    atomic_store(&_enArrierePlan, enFond);
+    [_presentation changerGeneration:atomic_load(&_generation)];
+    [_presentation demarrer];
+    // La négociation peut finir après la notification d'entrée en arrière-plan.
+    // Lire l'état courant évite de lancer le décodage et Metal dans ce cas.
+    if (enFond) [_presentation suspendre:YES];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauRequestVideoReset)
                                                name:AccioKeyVideoReset object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauEntreArrierePlan)
                                                name:UIApplicationDidEnterBackgroundNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauRevientPremierPlan)
                                                name:UIApplicationWillEnterForegroundNotification object:nil];
+    dispatch_async(_fileVideo, ^{ [self pomperVideo]; });
 }
 
 - (void)bureauEntreArrierePlan {
     atomic_store(&_enArrierePlan, true);
+    atomic_store(&_reprise, true);
+    [_presentation suspendre:YES];
 }
 
 - (void)bureauRevientPremierPlan {
     atomic_store(&_enArrierePlan, false);
+    // Publier le premier plan avant sa demande : la file vidéo ne doit pas
+    // consommer la reprise alors qu'elle voit encore l'application suspendue.
+    atomic_store(&_reprise, true);
+    [_presentation suspendre:NO];
 }
 
+- (void)bureauRequestVideoReset {
+    atomic_store(&_reprise, true);
+}
+
+// Appelé par le propriétaire de la connexion HORS main, avant fermeture du transport.
 - (void)arreter {
-    [_horloge invalidate];
-    _horloge = nil;
-    [NSNotificationCenter.defaultCenter removeObserver:self name:AccioKeyVideoReset object:nil];
-    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationDidEnterBackgroundNotification object:nil];
-    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationWillEnterForegroundNotification object:nil];
+    NSAssert(!NSThread.isMainThread, @"Attente vidéo sur le fil principal");
+    atomic_store(&_arret, true);
+    dispatch_sync(_fileVideo, ^{ [self fermerDecodeur]; });
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [self->_presentation arreter];
+        [NSNotificationCenter.defaultCenter removeObserver:self];
+        if (AccioRenduActif == self) AccioRenduActif = nil;
+    });
 }
 
 - (void)bureauApplyNativeVideoGeometry {
     if (!_nativeConnection || !_description) return;
-    // A mirrored desktop may keep its own mode instead of the requested phone mode.
-    // Use the bitstream's presentation size, including clean aperture and pixel aspect.
     CGSize size = CMVideoFormatDescriptionGetPresentationDimensions(_description, YES, YES);
     if (!isfinite(size.width) || !isfinite(size.height) || size.width <= 0 || size.height <= 0) return;
     _proportions = (float)(size.width / size.height);
-    if (!CGSizeEqualToSize(size, _vue.bureauVideoSize)) {
-        BureauDiagEvent(@"native_video_size", @{@"w": @(size.width), @"h": @(size.height)});
-        [_vue bureauSetVideoSize:size];
-    }
-}
-
-- (void)bureauRequestVideoReset {
-    bureauResetPending = YES;
+    // Une mise à jour par changement de description ; ni attente de main ni bloc par image.
+    void (^appliquer)(void) = ^{
+        if (atomic_load(&self->_arret)) return;
+        if (!CGSizeEqualToSize(size, self->_vue.bureauVideoSize)) {
+            BureauDiagEvent(@"native_video_size", @{@"w": @(size.width), @"h": @(size.height)});
+            [self->_vue bureauSetVideoSize:size];
+        }
+    };
+    if (NSThread.isMainThread) appliquer();
+    else dispatch_async(dispatch_get_main_queue(), appliquer);
 }
 
 - (void)setNativeConnection:(PunktfunkConnection *)connection {
-    NSAssert([NSThread isMainThread], @"Raccordement vidéo hors du fil principal");
+    NSAssert(NSThread.isMainThread && atomic_load(&_arret), @"Raccordement vidéo pendant son activité");
     _nativeConnection = connection;
-    _nativeHasPts = NO;
-    _nativeHasShownPts = NO;
-    atomic_store(&_nativeShown, NO);
+    atomic_store(&_nativeShown, false);
     atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_OK);
     atomic_store(&_nativeHdr, false);
     _nativeTimingCount = _nativeTimingNext = 0;
+    _attendreCle = YES;
 }
 
 - (PunktfunkStatus)nativeStatus { return (PunktfunkStatus)atomic_load(&_nativeStatus); }
 - (BOOL)nativeHdr { return atomic_load(&_nativeHdr); }
+- (BOOL)nativePictureShown { return atomic_load(&_nativeShown); }
 
-// Match the capture stamp exactly; an absent timing never becomes a made-up latency.
 - (uint32_t)nativeHostTime:(uint64_t)pts {
     PunktfunkHostTiming timing;
     for (unsigned i = 0; i < 64; ++i) {
@@ -233,201 +257,191 @@ static __weak AccioRenduVideo *AccioRenduActif;
     return 0;
 }
 
-- (BOOL)nativePictureShown {
-    return atomic_load(&_nativeShown);
-}
-
 - (void)updateNativeHdr {
     uint8_t transfer = 0;
     punktfunk_connection_color_info(_nativeConnection, NULL, &transfer, NULL, NULL, NULL);
     BOOL hdr = transfer == 16 || transfer == 18;
-    if (hdr != atomic_load(&_nativeHdr)) {
-        atomic_store(&_nativeHdr, hdr);
-        if (!hdr) {
-            _maitrise = nil;
-            _lumiere = nil;
-        }
-        AccioTrace(AccioInfo, @"HDR %@", hdr ? @"actif" : @"inactif");
+    if (hdr != atomic_exchange(&_nativeHdr, hdr)) {
+        if (!hdr) { _maitrise = nil; _lumiere = nil; }
+        BureauDiagEvent(@"video_hdr", @{@"actif": @(hdr), @"transfert": @(transfer)});
     }
     PunktfunkHdrMeta metadata;
     while (punktfunk_connection_next_hdr_meta(_nativeConnection, &metadata, 0) == PUNKTFUNK_STATUS_OK) {
         if (!hdr) continue;
         uint8_t mastering[24], light[4];
         AccioPunktfunkHdrBytes(&metadata, mastering, light);
-        NSData *mdcv = metadata.display_primaries_x[0] && metadata.max_display_mastering_luminance
+        _maitrise = metadata.display_primaries_x[0] && metadata.max_display_mastering_luminance
             ? [NSData dataWithBytes:mastering length:sizeof(mastering)] : nil;
-        NSData *cll = metadata.max_cll && metadata.max_fall
-            ? [NSData dataWithBytes:light length:sizeof(light)] : nil;
-        BOOL changed = !((mdcv == _maitrise || [mdcv isEqualToData:_maitrise]) &&
-                         (cll == _lumiere || [cll isEqualToData:_lumiere]));
-        _maitrise = mdcv;
-        _lumiere = cll;
-        if (changed) punktfunk_connection_request_keyframe(_nativeConnection);
+        _lumiere = metadata.max_cll && metadata.max_fall ? [NSData dataWithBytes:light length:sizeof(light)] : nil;
+        // Métadonnées de présentation : elles n'invalident pas les références, aucun IDR nécessaire.
     }
 }
 
-- (BOOL)submitNextVideoFrame {
-    if (_nativeConnection) {
-        if ([self nativeStatus] != PUNKTFUNK_STATUS_OK) return NO;
-        PunktfunkFrame frame = {0};
-        PunktfunkStatus status = punktfunk_connection_next_au(_nativeConnection, &frame, 0);
-        if (status == PUNKTFUNK_STATUS_NO_FRAME) return NO;
-        if (status != PUNKTFUNK_STATUS_OK) {
-            atomic_store(&_nativeStatus, status);
-            return NO;
-        }
-        uint8_t codec = 0;
-        if (punktfunk_connection_codec(_nativeConnection, &codec) != PUNKTFUNK_STATUS_OK) {
-            atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_BAD_PACKET);
-            return NO;
-        }
-        if (!_nativeHasPts) {
-            _nativePtsOrigin = frame.pts_ns;
-            _nativeHasPts = YES;
-        }
-        uint64_t pts = frame.pts_ns >= _nativePtsOrigin ? (frame.pts_ns - _nativePtsOrigin) / 1000 : 0;
-        // Toujours croissant : la couche n'affiche pas une image horodatée comme la précédente, ou
-        // avant. Un PC peut en envoyer (affinage d'une image immobile calé sur un écran plus lent
-        // que le flux, horloge qui recule) : l'image restait figée tant que le temps ne repassait
-        // pas devant.
-        if (_nativeHasShownPts && pts <= _dernierePts) {
-            BureauDiagStat(@"pts_fix_us", (double)(_dernierePts - pts));
-            pts = _dernierePts + 1;
-        }
-        _dernierePts = pts;
-        _nativeHasShownPts = YES;
-        [self updateNativeHdr];
-        uint64_t pertes = 0;
-        if (punktfunk_connection_frames_dropped(_nativeConnection, &pertes) == PUNKTFUNK_STATUS_OK) {
-            AccioCompterPertesReseau(pertes);
-        }
-        if (AccioSoumettreImage(self, &frame, codec, pts, [self nativeHostTime:frame.pts_ns]) == ACCIO_IMAGE_CLE_DEMANDEE) {
-            [self demanderCle:_causeCle ?: @"unite"];
-        }
-        _causeCle = nil;
-        return YES;
+- (void)noterRetrait:(const PunktfunkFrame *)frame {
+    CFTimeInterval maintenant = CACurrentMediaTime();
+    _reception = maintenant;
+    uint32_t pending = 0;
+    punktfunk_connection_pending_video_frames(_nativeConnection, &pending);
+    double age = NAN;
+    struct timespec reel;
+    if (frame->received_ns && clock_gettime(CLOCK_REALTIME, &reel) == 0) {
+        uint64_t now = (uint64_t)reel.tv_sec * 1000000000 + (uint64_t)reel.tv_nsec;
+        // Deux horloges civiles du CLIENT. Un ajustement négatif reste inconnu.
+        if (now >= frame->received_ns) age = (now - frame->received_ns) / 1000000.0;
     }
-    return NO;
+    [_presentation noterReception:maintenant attenteMs:age attente:pending
+        ptsEgaux:_numeroRecu && frame->pts_ns == _dernierPtsNs
+        ptsRecule:_numeroRecu && frame->pts_ns < _dernierPtsNs];
+    _dernierPtsNs = frame->pts_ns;
 }
 
-- (uint32_t)pendingVideoFrames {
-    if (_nativeConnection) {
-        uint32_t count = 0;
-        punktfunk_connection_pending_video_frames(_nativeConnection, &count);
-        return count;
-    }
-    return 0;
-}
-
-// Every waiting picture goes to the decoder at each refresh. With regular pictures, one stays
-// in reserve against network jitter, at the cost of one picture of delay; not when the screen
-// refreshes slower than the PC sends (low power mode, accessibility, heat).
-- (void)afficher:(CADisplayLink *)horloge {
-    while ([self submitNextVideoFrame]) {
-        if (!_imageReguliere) continue;
-        double rafraichissement = 1 / (horloge.targetTimestamp - horloge.timestamp);
-        if (rafraichissement >= _imagesParSeconde * 0.9f && [self pendingVideoFrames] == 1) break;
-    }
-    [self surveillerAffichage];
-    [self mesurerRythme:horloge];
-}
-
-// Accio PC: what the eye sees. Each refresh reads which picture is on screen; a new one ends a
-// gap. A gap over 1.5 refresh periods while pictures kept going to the decoder is a hitch the
-// pointer shows. Each second with moving pictures gives the pictures shown, the hitches and the
-// longest gap (disp_fps, disp_hitch, disp_gap_ms).
-- (void)mesurerRythme:(CADisplayLink *)horloge {
-    if (@available(iOS 17.4, *)) {
-        if (atomic_load(&_enArrierePlan) || _couche.hidden) {
-            _rythmeDebut = 0;
-            return;
-        }
-        CFTimeInterval maintenant = horloge.timestamp;
-        if (!_rythmeDebut) {
-            _rythmeDebut = maintenant;
-            _rythmeChangement = maintenant;
-            _rythmeEnfilees = _enfilees;
-            _rythmeAffichees = _rythmeAccrocs = 0;
-            _rythmeEcartMax = 0;
-        }
-        CVPixelBufferRef pixels = [_couche.sampleBufferRenderer copyDisplayedPixelBuffer];
-        IOSurfaceRef surface = pixels ? CVPixelBufferGetIOSurface(pixels) : NULL;
-        uint32_t vue = surface ? IOSurfaceGetID(surface) : 0;
-        if (pixels) CVPixelBufferRelease(pixels);
-        if (vue && vue != _rythmeSurface) {
-            double ecart = maintenant - _rythmeChangement;
-            double periode = horloge.targetTimestamp - horloge.timestamp;
-            if (_rythmeSurface && _enfilees != _rythmeEnfilees) {
-                _rythmeAffichees++;
-                if (ecart > periode * 1.5 && ecart < 1) {
-                    _rythmeAccrocs++;
-                    _rythmeEcartMax = MAX(_rythmeEcartMax, ecart);
-                }
-            }
-            _rythmeSurface = vue;
-            _rythmeChangement = maintenant;
-        }
-        if (maintenant - _rythmeDebut >= 1) {
-            if (_rythmeAffichees >= 10) {
-                BureauDiagStat(@"disp_fps", _rythmeAffichees / (maintenant - _rythmeDebut));
-                BureauDiagStat(@"disp_hitch", _rythmeAccrocs);
-                if (_rythmeAccrocs) BureauDiagStat(@"disp_gap_ms", _rythmeEcartMax * 1000);
-            }
-            _rythmeDebut = maintenant;
-            _rythmeEnfilees = _enfilees;
-            _rythmeAffichees = _rythmeAccrocs = 0;
-            _rythmeEcartMax = 0;
-        }
-    }
-}
-
-// Accio PC: the whole picture froze while the PC's pictures kept arriving, 60 a second with none
-// lost, until a new connection (12/2026, never seen before the native engine). The display
-// layer decodes itself; when its decoder stops showing what it is given, asking for a full
-// picture is not enough. Every 0.5 s the picture on screen is read back: unchanged for 2 s
-// while 60 pictures went to the decoder, the layer (and its decoder) is made again and a full
-// picture asked for, without leaving the session. The cause goes in the diagnostic.
-- (void)surveillerAffichage {
-    if (atomic_load(&_enArrierePlan) || _couche.hidden || !_nativeConnection) {
-        _surfaceDepuis = 0;
+// Une lecture non destructive, hors main, au plus quatre fois par seconde.
+// L'âge et l'identifiant de fenêtre restent explicites : un blocage de la file
+// peut sauter une fenêtre native, et plusieurs lectures peuvent lire la même.
+- (void)mettreAJourDiagnosticNatif {
+    CFTimeInterval maintenant = CACurrentMediaTime();
+    if (maintenant - _mesuresNativesDepuis < .25) return;
+    _mesuresNativesDepuis = maintenant;
+    PunktfunkVideoDiagnosticV1 d = {0};
+    PunktfunkStatus status = punktfunk_connection_video_diagnostic_v1(_nativeConnection, &d);
+    if (status != PUNKTFUNK_STATUS_OK || d.version != 1 || d.struct_size != sizeof(d)) {
+        [_presentation noterDiagnosticNatif:@{@"native_status": @(status), @"native_valid": @0}];
         return;
     }
-    CFTimeInterval maintenant = CACurrentMediaTime();
-    if (maintenant - _surfaceVerifieeA < 0.5) return;
-    _surfaceVerifieeA = maintenant;
-    if (@available(iOS 17.4, *)) {
-        CVPixelBufferRef pixels = [_couche.sampleBufferRenderer copyDisplayedPixelBuffer];
-        IOSurfaceRef surface = pixels ? CVPixelBufferGetIOSurface(pixels) : NULL;
-        uint32_t vue = surface ? IOSurfaceGetID(surface) : 0;
-        if (pixels) CVPixelBufferRelease(pixels);
-        if (vue != _surfaceVue || !_surfaceDepuis) {
-            _surfaceVue = vue;
-            _surfaceDepuis = maintenant;
-            _enfileesAuChangement = _enfilees;
-            return;
+    BOOL window = (d.valid & PUNKTFUNK_VIDEO_DIAG_WINDOW) != 0;
+    id inconnu = NSNull.null;
+    NSDictionary *m = @{
+        @"native_status": @(status), @"native_version": @(d.version), @"native_valid": @(d.valid),
+        @"native_sample_ms": @(d.sampled_elapsed_ms),
+        @"native_start_kbps": d.start_kbps ? @(d.start_kbps) : inconnu,
+        @"native_ack_kbps": d.current_kbps ? @(d.current_kbps) : inconnu,
+        @"native_ceiling_kbps": window ? @(d.ceiling_kbps) : inconnu,
+        @"native_operator_kbps": (d.valid & PUNKTFUNK_VIDEO_DIAG_OPERATOR_CAP) ? @(d.operator_cap_kbps) : inconnu,
+        @"native_window_ms": window ? @(d.window_t_ms) : inconnu,
+        @"native_window_age_ms": window ? @(d.window_age_ms) : inconnu,
+        @"native_window_dt_ms": window ? @(d.window_duration_ms) : inconnu,
+        @"native_discarded": window ? @(d.window_discarded) : inconnu,
+        @"native_reason": window && d.reason ? @(d.reason) : inconnu,
+        @"native_last_cut": window ? @(d.last_cut) : inconnu,
+        @"native_window_kbps": window ? @(d.window_rate_kbps) : inconnu,
+        @"native_request_kbps": (d.valid & PUNKTFUNK_VIDEO_DIAG_REQUEST) ? @(d.request_kbps) : inconnu,
+        @"native_actual_kbps": window ? @(d.actual_kbps) : inconnu,
+        @"native_loss_ppm": window ? @(d.loss_ppm) : inconnu,
+        @"native_dropped": window ? @(d.window_dropped) : inconnu,
+        @"native_socket_drops": window ? @(d.socket_drops) : inconnu,
+        @"native_recovery_kf": window ? @(d.recovery_kf) : inconnu,
+        @"native_starved_kf": window ? @(d.starved_kf) : inconnu,
+        @"native_flushed": window ? @(d.flushed) : inconnu,
+        @"native_backlog": window ? @(d.backlog) : inconnu,
+        @"native_decode_us": (d.valid & PUNKTFUNK_VIDEO_DIAG_DECODE) ? @(d.decode_us) : inconnu,
+        @"native_encode_us": (d.valid & PUNKTFUNK_VIDEO_DIAG_ENCODE) ? @(d.encode_us) : inconnu,
+        @"native_owd_us": (d.valid & PUNKTFUNK_VIDEO_DIAG_OWD) ? @(d.owd_us) : inconnu,
+        @"native_link_kbps": @(d.link_kbps), @"native_link_source": @(d.link_source),
+        @"native_probe_active": @(d.probe_active), @"native_probe_done": @(d.probe_done),
+        @"native_probe_ramp": @(d.probe_ramp), @"native_probe_kbps": @(d.probe_target_kbps),
+        @"native_probe_ms": @(d.probe_duration_ms), @"native_recovery_hold": @(d.recovery_hold),
+        @"native_decode_reporting": @(d.decode_reporting), @"native_pending": @(d.pending_video)
+    };
+    [_presentation noterDiagnosticNatif:m];
+    if (d.current_kbps != _dernierDebitNatif || (window &&
+        (d.reason != _derniereCauseNative ||
+         ((d.valid & PUNKTFUNK_VIDEO_DIAG_REQUEST) && d.window_t_ms != _derniereFenetreNative)))) {
+        BureauDiagEvent(@"video_rate", @{@"ack_kbps": m[@"native_ack_kbps"],
+            @"request_kbps": m[@"native_request_kbps"], @"reason": m[@"native_reason"],
+            @"last_cut": m[@"native_last_cut"], @"window_ms": m[@"native_window_ms"],
+            @"age_ms": m[@"native_window_age_ms"]});
+    }
+    _dernierDebitNatif = d.current_kbps;
+    if (window) { _derniereCauseNative = d.reason; _derniereFenetreNative = d.window_t_ms; }
+}
+
+- (void)pomperVideo {
+    punktfunk_connection_recovery_reset(_nativeConnection);
+    punktfunk_connection_wants_decode_latency(_nativeConnection, &_mesurerDecode);
+    while (!atomic_load(&_arret) && [self nativeStatus] == PUNKTFUNK_STATUS_OK) {
+        @autoreleasepool {
+            OSStatus erreur = atomic_exchange(&_erreurDecodeur, noErr);
+            BOOL reprise = atomic_exchange(&_reprise, false);
+            if (reprise || erreur != noErr) {
+                [self reinitialiserDecodeur];
+                BureauDiagEvent(@"vreset", @{@"reprise": @(reprise), @"status": @(erreur),
+                    @"bg": @(atomic_load(&_enArrierePlan))});
+                if (!atomic_load(&_enArrierePlan)) [self demanderCle:erreur ? @"decodeur" : @"retour"];
+            }
+            [self mettreAJourDiagnosticNatif];
+            PunktfunkFrame frame = {0};
+            PunktfunkStatus status = punktfunk_connection_next_au(_nativeConnection, &frame, 50);
+            if (status == PUNKTFUNK_STATUS_NO_FRAME) continue;
+            if (status != PUNKTFUNK_STATUS_OK) { atomic_store(&_nativeStatus, status); break; }
+            uint32_t hostUs = [self nativeHostTime:frame.pts_ns];
+            AccioCompterReception(&frame, hostUs);
+            if (atomic_load(&_arret)) break;
+            if (atomic_load(&_enArrierePlan)) continue;
+            [self noterRetrait:&frame];
+            ++_numeroRecu;
+            _ptsNs = frame.pts_ns;
+            _flagsRecus = frame.flags;
+            uint64_t pertes = 0;
+            if (punktfunk_connection_frames_dropped(_nativeConnection, &pertes) == PUNKTFUNK_STATUS_OK) {
+                AccioCompterPertesReseau(pertes);
+            }
+            bool admise = true;
+            uint32_t gap = 0;
+            status = punktfunk_connection_recovery_on_frame(_nativeConnection, frame.frame_index, true,
+                _ordreDecode, &admise, &gap);
+            if (status != PUNKTFUNK_STATUS_OK) { atomic_store(&_nativeStatus, status); break; }
+            if (gap) BureauDiagEvent(@"video_gap", @{@"n": @(gap), @"index": @(frame.frame_index)});
+            if (!admise) { BureauDiagStat(@"au_reordered", 1); continue; }
+            uint8_t codec = 0;
+            if (punktfunk_connection_codec(_nativeConnection, &codec) != PUNKTFUNK_STATUS_OK) {
+                atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_BAD_PACKET); break;
+            }
+            uint8_t attendu = (_format & ACCIO_FORMATS_H264) ? PUNKTFUNK_CODEC_H264 :
+                ((_format & ACCIO_FORMATS_HEVC) ? PUNKTFUNK_CODEC_HEVC : PUNKTFUNK_CODEC_AV1);
+            BOOL identique = codec == attendu;
+            if (frame.flags & PUNKTFUNK_FRAME_NEW_FORMAT) {
+                uint8_t profondeur = 0, chroma = 0;
+                if (punktfunk_connection_color_info(_nativeConnection, NULL, NULL, NULL, NULL,
+                        &profondeur) != PUNKTFUNK_STATUS_OK ||
+                    punktfunk_connection_chroma_format(_nativeConnection, &chroma) != PUNKTFUNK_STATUS_OK) {
+                    atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_BAD_PACKET); break;
+                }
+                BOOL complet = (_format & (ACCIO_FORMAT_H264_444 | ACCIO_FORMAT_HEVC_444 |
+                    ACCIO_FORMAT_HEVC_10_444 | ACCIO_FORMAT_AV1_444 | ACCIO_FORMAT_AV1_10_444)) != 0;
+                identique = identique && profondeur == ((_format & ACCIO_FORMATS_10_BITS) ? 10 : 8) &&
+                    chroma == (complet ? 3 : 1);
+                BureauDiagEvent(@"video_format", @{@"codec": @(codec), @"depth": @(profondeur),
+                    @"chroma": @(chroma), @"accepted": @(identique)});
+            }
+            if (!identique) {
+                // reformat n'est pas proposé par ce client. Un format différent doit
+                // être renégocié, jamais décodé avec l'ancienne profondeur ou chroma.
+                BureauDiagAnomaly(@"video_format_changed", @"Le format vidéo a changé pendant la session. Une nouvelle connexion est nécessaire.");
+                atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_UNSUPPORTED); break;
+            }
+            if (_attendreCle && !(frame.flags & PUNKTFUNK_FLAG_SOF)) {
+                [self demanderCle:@"sans_reference"];
+                continue;
+            }
+            [self updateNativeHdr];
+            if (AccioSoumettreImage(self, &frame, codec, frame.pts_ns / 1000, hostUs) == ACCIO_IMAGE_CLE_DEMANDEE) {
+                _attendreCle = YES;
+                punktfunk_connection_recovery_lost(_nativeConnection);
+                [self demanderCle:_causeCle ?: @"unite"];
+            }
+            _causeCle = nil;
         }
-        NSUInteger donnees = _enfilees - _enfileesAuChangement;
-        // Un flux continu (20 images/s au moins) qui ne s'affiche plus. Un bureau immobile envoie
-        // peu d'images : rien à réparer.
-        if (maintenant - _surfaceDepuis < 2 || donnees < 60 || donnees < 20 * (maintenant - _surfaceDepuis)) return;
-        NSError *erreur = _couche.error;
-        BureauDiagAnomaly(@"picture_stuck", [NSString stringWithFormat:
-            @"Image figée %.1f s alors que %lu images sont parties au décodeur : couche %@ (état %ld, prête %d, reprise %d%@). Réparée sans déconnexion.",
-            maintenant - _surfaceDepuis, (unsigned long)donnees, vue ? @"sans nouvelle image" : @"vide",
-            (long)_couche.status, _couche.readyForMoreMediaData, _couche.requiresFlushToResumeDecoding,
-            erreur ? [NSString stringWithFormat:@", %@ %ld", erreur.domain, (long)erreur.code] : @""]);
-        _surfaceDepuis = 0;
-        [self nouvelleCouche];
-        [self demanderCle:@"figee"];
     }
 }
 
-// A full picture, its cause noted once until it arrives.
+// Le cœur natif borne les demandes après recovery_on_frame ; avant son premier rapport,
+// cette borne locale protège aussi le démarrage et le retour d'arrière-plan.
 - (void)demanderCle:(NSString *)cause {
-    if (!_cleAttendue) {
-        _cleAttendue = YES;
-        BureauDiagEvent(@"key_ask", @{@"r": cause});
-    }
+    CFTimeInterval maintenant = CACurrentMediaTime();
+    if (_cleAttendue && maintenant - _derniereDemandeCle < 0.5) return;
+    BureauDiagEvent(_cleAttendue ? @"key_retry" : @"key_ask", @{@"r": cause});
+    _cleAttendue = YES;
+    _derniereDemandeCle = maintenant;
     if (_nativeConnection) punktfunk_connection_request_keyframe(_nativeConnection);
 }
 
@@ -479,7 +493,7 @@ static const CFStringRef *const AccioTransferts[] = {
     [14] = &kCMFormatDescriptionTransferFunction_ITU_R_2020,
     [15] = &kCMFormatDescriptionTransferFunction_ITU_R_2020,
     [16] = &kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ,
-    [17] = &kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG,
+    [18] = &kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG,
 };
 static const CFStringRef *const AccioMatrices[] = {
     [1] = &kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
@@ -543,7 +557,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
 
 // The whole picture, ready for the decoder. Takes ownership of donnees in every case.
 - (CMSampleBufferRef)echantillon:(unsigned char *)donnees longueur:(size_t)longueur
-                    presentation:(uint64_t)presentationUs {
+                    presentation:(CMTime)presentation {
     CMBlockBufferRef bloc = NULL, image = NULL;
     CMSampleBufferRef echantillon = NULL;
     if (_format & ACCIO_FORMATS_AV1) {
@@ -569,31 +583,22 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     if (_format & (ACCIO_FORMATS_H264 | ACCIO_FORMATS_HEVC)) {
         etat = CMBlockBufferCreateEmpty(kCFAllocatorDefault, 0, 0, &image);
         size_t debut = SIZE_MAX;
-        for (size_t i = 0; etat == noErr && i + AccioCodeDebut < longueur; i++) {
+        for (size_t i = 0; etat == noErr && i + AccioCodeDebut <= longueur; i++) {
             if (donnees[i] || donnees[i + 1] || donnees[i + 2] != 1) continue;
-            if (debut != SIZE_MAX) [self ajouterUnite:image bloc:bloc debut:debut + AccioCodeDebut fin:i];
+            if (debut != SIZE_MAX) etat = [self ajouterUnite:image bloc:bloc debut:debut + AccioCodeDebut fin:i];
             debut = i;
         }
         if (etat == noErr && debut != SIZE_MAX) {
-            [self ajouterUnite:image bloc:bloc debut:debut + AccioCodeDebut fin:longueur];
+            etat = [self ajouterUnite:image bloc:bloc debut:debut + AccioCodeDebut fin:longueur];
         }
+        if (etat == noErr && debut == SIZE_MAX) etat = kCMBlockBufferBadLengthParameterErr;
     } else {
         image = (CMBlockBufferRef)CFRetain(bloc);
     }
     if (etat == noErr) {
-        CMSampleTimingInfo temps = {kCMTimeInvalid, CMTimeMake((int64_t)presentationUs, 1000000), kCMTimeInvalid};
+        CMSampleTimingInfo temps = {kCMTimeInvalid, presentation, kCMTimeInvalid};
         etat = CMSampleBufferCreateReady(kCFAllocatorDefault, image, _description, 1, 1, &temps, 0, NULL,
                                          &echantillon);
-    }
-    if (etat == noErr) {
-        // Affichée dès qu'elle est décodée, sans attendre son heure : la couche ne garde qu'une image
-        // par heure d'affichage. Deux images du PC rapprochées (ou à la même heure) étaient donc
-        // jetées sauf la dernière, et l'œil voyait des accrocs ou une image figée.
-        CFArrayRef attaches = CMSampleBufferGetSampleAttachmentsArray(echantillon, YES);
-        if (attaches && CFArrayGetCount(attaches) > 0) {
-            CFMutableDictionaryRef attache = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attaches, 0);
-            CFDictionarySetValue(attache, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
-        }
     }
     if (etat != noErr) AccioTrace(AccioErreur, @"Image vidéo non préparée : %d", (int)etat);
     if (image) CFRelease(image);
@@ -602,8 +607,17 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
 }
 
 // One unit [debut, fin) of the data block, after its length on 4 bytes (big endian).
-// A unit that cannot be added is skipped; the decoder reports the damage on its own.
-- (void)ajouterUnite:(CMBlockBufferRef)image bloc:(CMBlockBufferRef)bloc debut:(size_t)debut fin:(size_t)fin {
+// Une unité invalide refuse toute l’image : aucune référence partiellement copiée.
+- (OSStatus)ajouterUnite:(CMBlockBufferRef)image bloc:(CMBlockBufferRef)bloc debut:(size_t)debut fin:(size_t)fin {
+    // Retirer le zéro du préfixe quatre octets de l’unité suivante.
+    char *pointeur = NULL;
+    size_t disponible = 0;
+    if (fin <= debut || fin - debut > UINT32_MAX) return kCMBlockBufferBadLengthParameterErr;
+    OSStatus lecture = CMBlockBufferGetDataPointer(bloc, debut, &disponible, NULL, &pointeur);
+    if (lecture != noErr || disponible < fin - debut) return kCMBlockBufferBadLengthParameterErr;
+    const uint8_t *base = (const uint8_t *)pointeur;
+    while (fin > debut && base[fin - debut - 1] == 0) --fin;
+    if (fin <= debut) return kCMBlockBufferBadLengthParameterErr;
     uint32_t taille = (uint32_t)(fin - debut);
     uint8_t longueur[AccioTailleLongueur] = {taille >> 24, taille >> 16, taille >> 8, taille};
     size_t position = CMBlockBufferGetDataLength(image);
@@ -611,86 +625,200 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
                                                    NULL, 0, AccioTailleLongueur, 0);
     if (etat == noErr) etat = CMBlockBufferReplaceDataBytes(longueur, image, position, AccioTailleLongueur);
     if (etat == noErr) etat = CMBlockBufferAppendBufferReference(image, bloc, debut, taille, 0);
-    if (etat != noErr) AccioTrace(AccioErreur, @"Unité vidéo ignorée : %d", (int)etat);
+    return etat;
+}
+
+
+// Le matériel doit accepter le FORMAT RÉEL, pas seulement la petite image de la sonde.
+// Aucune substitution vers un décodeur logiciel qui pourrait saturer CPU et batterie.
+- (BOOL)ouvrirDecodeur {
+    BOOL complet = (_format & (ACCIO_FORMAT_H264_444 | ACCIO_FORMAT_HEVC_444 |
+        ACCIO_FORMAT_HEVC_10_444 | ACCIO_FORMAT_AV1_444 | ACCIO_FORMAT_AV1_10_444)) != 0;
+    BOOL dix = (_format & ACCIO_FORMATS_10_BITS) != 0;
+    CFPropertyListRef plage = CMFormatDescriptionGetExtension(_description,
+        kCMFormatDescriptionExtension_FullRangeVideo);
+    BOOL pleine = plage && CFEqual(plage, kCFBooleanTrue);
+    // Garder profondeur, chroma et plage du flux : aucune réduction 444→420 ni
+    // compression des niveaux full-range vers 16…235 avant la conversion GPU.
+    OSType pixels;
+    if (complet) pixels = dix
+        ? (pleine ? kCVPixelFormatType_444YpCbCr10BiPlanarFullRange : kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange)
+        : (pleine ? kCVPixelFormatType_444YpCbCr8BiPlanarFullRange : kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange);
+    else pixels = dix
+        ? (pleine ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+        : (pleine ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+    NSDictionary *specification = @{(__bridge NSString *)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @YES};
+    NSDictionary *sortie = @{
+        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(pixels),
+        (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES,
+        (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{}
+    };
+    OSStatus status = VTDecompressionSessionCreate(kCFAllocatorDefault, _description,
+        (__bridge CFDictionaryRef)specification, (__bridge CFDictionaryRef)sortie, NULL, &_decodeur);
+    if (status != noErr || !_decodeur) {
+        BureauDiagAnomaly(@"decoder_unavailable", [NSString stringWithFormat:
+            @"Le décodeur matériel refuse le format négocié (code %d). Aucun décodage logiciel de remplacement.", (int)status]);
+        atomic_store(&_nativeStatus, PUNKTFUNK_STATUS_UNSUPPORTED);
+        return NO;
+    }
+    CFTypeRef materiel = NULL;
+    OSStatus preuve = VTSessionCopyProperty(_decodeur, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
+                                           kCFAllocatorDefault, &materiel);
+    BOOL utiliseMateriel = materiel && CFEqual(materiel, kCFBooleanTrue);
+    if (materiel) CFRelease(materiel);
+    // RequireHardware est le contrat de création ; CopyProperty confirme ce que le système expose.
+    OSStatus tempsReel = VTSessionSetProperty(_decodeur, kVTDecompressionPropertyKey_RealTime, kCFBooleanTrue);
+    atomic_store(&_sortieObservee, false);
+    CMVideoDimensions taille = CMVideoFormatDescriptionGetDimensions(_description);
+    BureauDiagEvent(@"video_decoder", @{@"hardware_required": @YES,
+        @"hardware_reported": preuve == noErr ? @(utiliseMateriel) : (id)NSNull.null,
+        @"hardware_status": @(preuve), @"realtime_status": @(tempsReel), @"pixel_format": @(pixels),
+        @"w": @(taille.width), @"h": @(taille.height), @"format": @(_format), @"full_range": @(pleine),
+        @"inflight_limit": @2, @"generation": @(atomic_load(&_generation)), @"vt_clock": @"decode_order"});
+    return YES;
 }
 
 - (int)soumettre:(unsigned char *)donnees longueur:(int)longueur type:(int)type
            image:(const AccioVideoFrame *)image {
     BOOL complete = image->frameType == ACCIO_IMAGE_CLE;
     if (type != ACCIO_DONNEES_IMAGE) {
-        // Parameter sets matter only before a full picture, which then rebuilds the description.
         if (complete && longueur > 3) {
             int codeDebut = donnees[2] == 1 ? 3 : 4;
-            [_parametres addObject:[NSData dataWithBytes:donnees + codeDebut length:longueur - codeDebut]];
+            if (longueur <= codeDebut) return ACCIO_IMAGE_CLE_DEMANDEE;
+            [_parametres addObject:[NSData dataWithBytes:donnees + codeDebut length:(NSUInteger)(longueur - codeDebut)]];
         }
         return ACCIO_IMAGE_ACCEPTEE;
     }
-    // Accio PC: while the app was in the background iOS paused the decoder. It then
-    // ignores new frames until flushed (requiresFlushToResumeDecoding), and the frames missed
-    // meanwhile break the chain of partial updates: only the parts of the PC screen that
-    // changed were redrawn, windows looked wrong until the app was restarted. A fresh layer
-    // and a full picture (IDR) fix both. The reset comes before the description is built: the
-    // full picture asked on the way back starts the fresh layer itself instead of being thrown
-    // away for another one (a second round trip, seen as a black screen of 1 to 3 s).
-    BOOL bureauFlushNeeded = _couche.requiresFlushToResumeDecoding;
-    if (bureauResetPending || bureauFlushNeeded) {
-        AccioTrace(AccioInfo, @"Accio PC: video restarted (back from the background: %d, flush needed: %d)", bureauResetPending, bureauFlushNeeded);
-        BureauDiagEvent(@"vreset", @{@"bg": @(bureauResetPending), @"flush": @(bureauFlushNeeded), @"key": @(complete)});
-        if (bureauFlushNeeded && !bureauResetPending && !atomic_load(&_enArrierePlan)) {
-            BureauDiagAnomaly(@"decoder_flush", @"iOS a mis le décodeur vidéo en pause en pleine session (couche vidéo recréée).");
-        }
-        bureauResetPending = NO;
-        [self nouvelleCouche];
-        if (!complete) {
+    if (complete) {
+        CMVideoFormatDescriptionRef description = NULL;
+        if (_format & ACCIO_FORMATS_AV1) description = [self descriptionAV1:donnees longueur:(size_t)longueur];
+        else if (_format & (ACCIO_FORMATS_H264 | ACCIO_FORMATS_HEVC)) description = [self descriptionParametres];
+        if (!description) {
             free(donnees);
-            _causeCle = bureauFlushNeeded ? @"reprise" : @"retour";
+            _causeCle = @"parametres";
             return ACCIO_IMAGE_CLE_DEMANDEE;
         }
-    }
-    if (complete) {
-        // The parameter sets came before; the whole picture is in this one buffer.
-        [self oublierDescription];
-        if (_format & ACCIO_FORMATS_AV1) {
-            _description = [self descriptionAV1:donnees longueur:(size_t)longueur];
-        } else if (_format & (ACCIO_FORMATS_H264 | ACCIO_FORMATS_HEVC)) {
-            _description = [self descriptionParametres];
+        if (!_description || !CMFormatDescriptionEqual(_description, description)) {
+            [self fermerDecodeur];
+            [self oublierDescription];
+            _description = description;
+            [self bureauApplyNativeVideoGeometry];
         } else {
-            abort();
+            CFRelease(description);
         }
-    }
-    if (!_description) {
-        // Nothing can be decoded before the next full picture.
-        free(donnees);
-        _causeCle = complete ? @"parametres" : @"sans_description";
-        return ACCIO_IMAGE_CLE_DEMANDEE;
-    }
-    if (complete) {
         [self bureauVerifierImageComplete:longueur];
     }
-    if (complete) [self bureauApplyNativeVideoGeometry];
-    if (_couche.status == AVQueuedSampleBufferRenderingStatusFailed) {
-        // The decoder stopped: a fresh layer (main thread here) and a full picture restart it.
-        AccioTrace(AccioErreur, @"Display layer rendering failed: %@", _couche.error);
-        BureauDiagAnomaly(@"decoder_failed", [NSString stringWithFormat:@"Décodage vidéo en échec : %@", _couche.error.localizedDescription ?: @"?"]);
-        [self nouvelleCouche];
+    if (!_description || (!complete && _attendreCle)) {
         free(donnees);
-        _causeCle = @"decodeur";
+        _causeCle = @"sans_description";
         return ACCIO_IMAGE_CLE_DEMANDEE;
     }
-    CMSampleBufferRef echantillon = [self echantillon:donnees longueur:(size_t)longueur
-                                         presentation:image->presentationTimeUs];
+    if (!_decodeur && ![self ouvrirDecodeur]) {
+        free(donnees);
+        return ACCIO_IMAGE_CLE_DEMANDEE;
+    }
+    // CoreMedia exige un PTS unique dans un flux. L'horloge de soumission VT
+    // est donc l'ordre local à la cadence nominale ; elle ne cadence pas Metal.
+    // Le PTS source brut reste intact dans _ptsNs pour la récupération, la
+    // corrélation hôte et les traces, même s'il est égal au précédent ou recule.
+    CMTime tempsDecodeur = CMTimeMake((int64_t)(_ordreDecode + 1), MAX(1, _imagesParSeconde));
+    CMSampleBufferRef echantillon = [self echantillon:donnees longueur:(size_t)longueur presentation:tempsDecodeur];
     if (!echantillon) {
         _causeCle = @"echantillon";
         return ACCIO_IMAGE_CLE_DEMANDEE;
     }
-    [_couche enqueueSampleBuffer:echantillon];
+    // Deux décodages au plus en vol. L'attente ne concerne que cette file, jamais main.
+    // Une AU de référence n'est pas jetée pour faire de la place à une autre.
+    if (atomic_load(&_decodagesEnVol) >= 2) VTDecompressionSessionWaitForAsynchronousFrames(_decodeur);
+    if (atomic_load(&_arret) || atomic_load(&_enArrierePlan)) {
+        CFRelease(echantillon);
+        return ACCIO_IMAGE_ACCEPTEE;
+    }
+    uint64_t generation = atomic_load(&_generation);
+    uint64_t numero = _numeroRecu;
+    uint64_t ptsNs = _ptsNs;
+    uint64_t ordre = ++_ordreDecode;
+    uint32_t flags = _flagsRecus;
+    CFTimeInterval reception = _reception;
+    NSData *maitrise = _maitrise, *lumiere = _lumiere;
+    atomic_fetch_add(&_decodagesEnVol, 1);
+    OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(_decodeur, echantillon,
+        kVTDecodeFrame_EnableAsynchronousDecompression, NULL,
+        ^(OSStatus etat, VTDecodeInfoFlags infos, CVImageBufferRef pixels, CMTime pts, CMTime duree) {
+            (void)pts; (void)duree;
+            atomic_fetch_sub(&self->_decodagesEnVol, 1);
+            if (atomic_load(&self->_arret) || atomic_load(&self->_enArrierePlan) ||
+                generation != atomic_load(&self->_generation)) return;
+            CFTimeInterval maintenant = CACurrentMediaTime();
+            if (self->_mesurerDecode) {
+                double us = (maintenant - reception) * 1000000.0;
+                if (us >= 0 && isfinite(us)) punktfunk_connection_report_decode_us(self->_nativeConnection,
+                    (uint32_t)MIN(us, (double)UINT32_MAX));
+            }
+            if (etat == noErr && !pixels && (infos & kVTDecodeInfo_FrameDropped)) {
+                [self->_presentation noterAbandonDecodage];
+                return; // surcharge : ne pas ajouter un IDR à la charge existante
+            }
+            if (etat != noErr || !pixels) {
+                punktfunk_connection_recovery_on_no_output(self->_nativeConnection);
+                punktfunk_connection_recovery_lost(self->_nativeConnection);
+                BureauDiagEvent(@"video_decode_error", @{@"status": @(etat), @"flags": @(infos), @"n": @(numero)});
+                if (etat == kVTInvalidSessionErr || etat == kVTVideoDecoderMalfunctionErr) {
+                    atomic_store(&self->_erreurDecodeur, etat);
+                }
+                return;
+            }
+            if (!atomic_exchange(&self->_sortieObservee, true)) {
+                id transfert = CFBridgingRelease(CVBufferCopyAttachment(pixels,
+                    kCVImageBufferTransferFunctionKey, NULL));
+                id primaires = CFBridgingRelease(CVBufferCopyAttachment(pixels,
+                    kCVImageBufferColorPrimariesKey, NULL));
+                id matrice = CFBridgingRelease(CVBufferCopyAttachment(pixels,
+                    kCVImageBufferYCbCrMatrixKey, NULL));
+                BureauDiagEvent(@"video_pixels", @{@"pixel_format": @(CVPixelBufferGetPixelFormatType(pixels)),
+                    @"w": @(CVPixelBufferGetWidth(pixels)), @"h": @(CVPixelBufferGetHeight(pixels)),
+                    @"transfer": [transfert isKindOfClass:NSString.class] ? transfert : (id)NSNull.null,
+                    @"primaries": [primaires isKindOfClass:NSString.class] ? primaires : (id)NSNull.null,
+                    @"matrix": [matrice isKindOfClass:NSString.class] ? matrice : (id)NSNull.null,
+                    @"generation": @(generation)});
+            }
+            [self->_presentation noterDecodage:maintenant reception:reception];
+            bool garder = false;
+            PunktfunkStatus recup = punktfunk_connection_recovery_on_decoded(self->_nativeConnection,
+                flags, false, PUNKTFUNK_ANCHOR_EVIDENCE_UNAVAILABLE, ordre, &garder, NULL);
+            if (recup != PUNKTFUNK_STATUS_OK) {
+                atomic_store(&self->_nativeStatus, recup);
+                return;
+            }
+            if (garder) {
+                [self->_presentation noterAttenteRecuperation];
+                return; // décode la chaîne, conserve la dernière image saine à l'écran
+            }
+            if (maitrise && !CVBufferHasAttachment(pixels, kCVImageBufferMasteringDisplayColorVolumeKey)) {
+                CVBufferSetAttachment(pixels, kCVImageBufferMasteringDisplayColorVolumeKey,
+                    (__bridge CFDataRef)maitrise, kCVAttachmentMode_ShouldPropagate);
+            }
+            if (lumiere && !CVBufferHasAttachment(pixels, kCVImageBufferContentLightLevelInfoKey)) {
+                CVBufferSetAttachment(pixels, kCVImageBufferContentLightLevelInfoKey,
+                    (__bridge CFDataRef)lumiere, kCVAttachmentMode_ShouldPropagate);
+            }
+            [self->_presentation presenterPixels:pixels numero:numero pts:ptsNs reception:reception
+                                       decodage:maintenant generation:generation];
+        });
     CFRelease(echantillon);
-    _enfilees++;
+    if (status != noErr) {
+        // Apple garantit que le handler n'est pas appelé si DecodeFrame refuse l'AU.
+        atomic_fetch_sub(&_decodagesEnVol, 1);
+        punktfunk_connection_recovery_on_no_output(_nativeConnection);
+        BureauDiagEvent(@"video_decode_refused", @{@"status": @(status), @"n": @(numero)});
+        if (status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr) atomic_store(&_erreurDecodeur, status);
+        _causeCle = @"decodage";
+        return ACCIO_IMAGE_CLE_DEMANDEE;
+    }
     if (complete) {
+        _attendreCle = NO;
         _cleAttendue = NO;
-        _couche.hidden = NO;
-        atomic_store(&_nativeShown, YES);
-        [_delegue premiereImage];
+        BureauDiagEvent(@"key_received", @{@"n": @(numero), @"generation": @(generation)});
     }
     return ACCIO_IMAGE_ACCEPTEE;
 }

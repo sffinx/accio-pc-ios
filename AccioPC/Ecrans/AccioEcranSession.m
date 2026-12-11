@@ -4426,7 +4426,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     _bureauInputSent = sent;
     _bureauInputFailed = failed;
     _bureauTouches = touches;
-    for (NSString *key in @[@"fps", @"rx_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms"]) {
+    // rx/dec/disp partagent désormais une seule fenêtre dans le présentateur.
+    for (NSString *key in @[@"fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms"]) {
         if (live[key] != nil) {
             BureauDiagStat(key, [live[key] doubleValue]);
         }

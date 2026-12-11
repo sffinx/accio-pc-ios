@@ -10,7 +10,6 @@
 @property int debit;                          // kb/s
 @property int audio;                          // ACCIO_SON_*
 @property int formatsVideo;                   // ACCIO_FORMAT_* accepted by this device
-@property BOOL imageReguliere;                // keep one picture in reserve against network jitter
 @property BOOL inverserABXY;
 @property BOOL plusieursManettes;
 // Accio PC: every known address of the PC ("ip:port", HTTP port), for its clipboard helper

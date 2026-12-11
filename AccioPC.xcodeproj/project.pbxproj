@@ -51,6 +51,10 @@
 			isa = PBXBuildFile;
 			fileRef = 0B94CC39F6A9FA10BC8E10EF /* AccioVoile.m */;
 		};
+		26E906F0C91E4776287D7FD8 /* AccioPresentationVideo.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 26D085FEA0C93931C1203CB5 /* AccioPresentationVideo.m */;
+		};
 		363CA277EAFCC7387FCC4B0F /* Journal.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = CABE3EC986DE1AFF8B31D110 /* Journal.m */;
@@ -307,6 +311,13 @@
 			path = AccioSecours.m;
 			sourceTree = "<group>";
 		};
+		26D085FEA0C93931C1203CB5 /* AccioPresentationVideo.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = AccioPresentationVideo.m;
+			sourceTree = "<group>";
+		};
 		2C97BC58D7EA215F55D697D8 /* BureauServices.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -487,6 +498,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioIdentite.h;
+			sourceTree = "<group>";
+		};
+		69234BDD7A07A467DB595CC9 /* AccioPresentationVideo.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioPresentationVideo.h;
 			sourceTree = "<group>";
 		};
 		6D224CF54C264D94F3B22B27 /* AccioConnexion.m */ = {
@@ -730,6 +748,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.objc;
 			path = Journal.m;
+			sourceTree = "<group>";
+		};
+		CF07B6D80CE3A3E596578312 /* AccioMesuresVideo.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioMesuresVideo.h;
 			sourceTree = "<group>";
 		};
 		D7049AADCDBEEAE4E4E96398 /* AccioPC.app */ = {
@@ -1068,8 +1093,11 @@
 				17CD0C60BF6EC4177B426AD6 /* AccioConnexion.h */,
 				6D224CF54C264D94F3B22B27 /* AccioConnexion.m */,
 				5E2C5C0F604BB4604E329905 /* AccioIdentiteSession.h */,
+				CF07B6D80CE3A3E596578312 /* AccioMesuresVideo.h */,
 				1ABE3E9177453164FB3FD820 /* AccioParametresSession.h */,
 				4B2CA60A9ADBFCF7D1343B3C /* AccioParametresSession.m */,
+				69234BDD7A07A467DB595CC9 /* AccioPresentationVideo.h */,
+				26D085FEA0C93931C1203CB5 /* AccioPresentationVideo.m */,
 				C1A70B29488C744B57649096 /* AccioRenduVideo.h */,
 				01FFB7D57EF6641DBCC99190 /* AccioRenduVideo.m */,
 				251378CACEA84F0C7345E46C /* AccioSession.h */,
@@ -1205,6 +1233,7 @@
 				EB748610BF73ADEB0A89BAD5 /* AccioAV1.c in sources */,
 				7B6D74DFD453CF2854E207C0 /* AccioConnexion.m in sources */,
 				F320E28BC6C52E57EFF3BFA3 /* AccioParametresSession.m in sources */,
+				26E906F0C91E4776287D7FD8 /* AccioPresentationVideo.m in sources */,
 				8FD1E395E5746114B6C79D13 /* AccioRenduVideo.m in sources */,
 				AC49D3582963DA8BC0DF3AFC /* AccioSession.m in sources */,
 				BF778CCFBF9F41230184AE49 /* AccioSon.m in sources */,

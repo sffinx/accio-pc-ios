@@ -2,6 +2,9 @@ name: IPA Accio PC
 
 # Compile une IPA non signée pour iPhone (à signer ensuite par sideload : SideStore, AltStore, Sideloadly…).
 on:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
@@ -108,6 +111,14 @@ jobs:
 
       - name: Proportions vidéo et coordonnées de la souris
         run: python3 BuildScripts/test-video-geometry.py
+
+      - name: Mesures vidéo et préparation des images
+        run: python3 BuildScripts/test-video-pipeline.py
+
+      - name: Stockage et précision du diagnostic
+        run: |
+          python3 BuildScripts/test-diagnostic.py
+          python3 docs/enquete-fluidite/analyser-diagnostics.py --self-test
 
       - name: En-tête de séquence AV1 et boîte av1C
         run: python3 BuildScripts/test-av1.py

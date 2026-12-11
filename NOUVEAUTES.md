@@ -2,6 +2,14 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.4-alpha
+
+- Nouveau rendu vidéo synchronisé avec l’écran, avec décodage séparé des gestes et des contrôles.
+- Supprime les recréations automatiques de l’image déclenchées par l’ancien compteur d’affichage.
+- La synchronisation est désormais automatique : le réglage « Image régulière » est retiré.
+- Les sondes réseau sont limitées en fonction de la qualité choisie, y compris en mode données.
+- Diagnostic enrichi : débit et raisons de ses variations, décodage, présentation, files d’attente et chronologie des ralentissements.
+
 ## 0.17.3-alpha
 
 - Chaque image du PC s’affiche dès qu’elle est prête : fin des clignotements et des accrocs.

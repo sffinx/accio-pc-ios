@@ -2,11 +2,17 @@
 
 Dossier pour un agent qui ne voit que GitHub. État du 2026-12-11.
 
+**Analyse et corrections : [ANALYSE.md](ANALYSE.md).** La comparaison des implémentations est
+dans [COMPARAISON.md](COMPARAISON.md). Les mesures ci-dessous décrivent les versions historiques
+0.17.2 et 0.17.3 ; leur signification a été auditée. Elles ne démontrent pas un taux de perte
+entre décodage et écran. Le protocole de cinq minutes et le dictionnaire du diagnostic 0.17.4
+sont inclus dans l'analyse.
+
 ## Le produit
 
 Accio PC sert à utiliser son PC Windows depuis un iPhone, en local ou à distance (Tailscale).
 
-- `sffinx/accio-pc-ios` : l'appli iPhone, en Objective-C. Elle est distribuée par SideStore, et chaque push sur `main` publie une alpha (voir `AGENTS.md` et `NOUVEAUTES.md`).
+- `sffinx/accio-pc-ios` : l'appli iPhone, en Objective-C. Elle est distribuée par SideStore, et chaque push sur `main` publie une alpha (voir `NOUVEAUTES.md` et `.github/workflows/ipa.yml`). Aucun `AGENTS.md` n'est présent dans l'arbre iOS examiné.
 - `sffinx/accio-pc-compagnon` : le compagnon Windows, en Rust (service, réseau, installation). Il embarque le moteur de diffusion **Punktfunk** (`github.com/punktfunk/punktfunk`, révision amont dans `moteur-natif/source.json`), avec nos modifications dans `moteur-natif/accio.patch`.
 - Le client Apple officiel de Punktfunk (`clients/apple/` dans le dépôt Punktfunk) sert de référence : sur le même moteur, il est fluide.
 
@@ -19,7 +25,7 @@ Accio PC sert à utiliser son PC Windows depuis un iPhone, en local ou à distan
 ## Matériel et réglages de test
 
 - iPhone 15 Pro Max (iPhone16,2), iOS 27.2, écran 120 Hz.
-- PC : RTX 3070, Windows 11. Bureau en 2442 × 1230, 120 i/s, HEVC 4:4:4, 30 Mb/s, Wi-Fi, aller-retour 8 à 16 ms.
+- PC : RTX 3070, Windows 11. Flux demandé en 2442 × 1230 à 120 i/s, HEVC 4:4:4, plafond 30 Mb/s. Les diagnostics et journaux annoncent un écran source à **240 Hz** ; le débit effectivement accepté varie pendant la session. Réseau Wi-Fi dans le scénario rapporté, avec plusieurs types de liaison hôte dans les journaux fournis ensuite.
 - Le produit doit marcher sur tout iPhone et iPad (60 et 120 Hz, puces A12 et plus récentes) et toute carte NVIDIA, AMD ou Intel.
 
 ## Mesures
@@ -33,19 +39,26 @@ Les diagnostics anonymisés sont dans `diagnostics/`. Clés utiles :
 
 | Clé | Sens |
 |---|---|
-| `rx_fps` | Images reçues par seconde |
-| `disp_fps` | Images réellement affichées par seconde : IOSurface affichée relue à chaque vsync |
-| `disp_hitch` | Trous de plus de 1,5 période de rafraîchissement, par seconde |
-| `disp_gap_ms` | Plus long trou d'affichage sur la seconde |
+| `rx_fps` | Ancienne fenêtre de réception, consultée toutes les cinq secondes ; non appariée aux fenêtres d'affichage |
+| `disp_fps` | Changements d'identifiant IOSurface observés aux callbacks ; ce n'est pas un compteur fiable des images présentées |
+| `disp_hitch` | Ancien détecteur : changements de surface espacés de plus de 1,5 période et moins d'une seconde |
+| `disp_gap_ms` | Maximum des écarts retenus par ce détecteur, avec exclusions et fenêtres silencieuses omises |
 | `drop_pct` | Pertes réseau |
-| `pts_fix_us` | Images dont l'heure de présentation ne croissait pas (0.17.2 et plus) |
+| `pts_fix_us` | Écart avant correction d'un PTS égal ou inférieur après conversion en µs ; 0 ne signifie pas une grande régression d'horloge |
 | `key_kb` / `key_bpp` | Taille d'une image complète |
 | `cur_echo_ms` | Aller-retour du pointeur |
-| `picture_stuck` | Image inchangée 2 s alors que le flux continue |
+| `picture_stuck` | Déclenchement de l'ancien détecteur sur l'identifiant de surface ; le gel physique n'est pas établi par cette seule alerte |
 
-Résultat typique en 0.17.3 : `rx_fps` 123, `disp_fps` 77 (jusqu'à 15), `disp_hitch` 13 /s, `disp_gap_ms` jusqu'à 173, `drop_pct` 0, et 3 `picture_stuck` en 5 s. **Le réseau et le PC livrent tout ; les images se perdent entre le décodage et l'écran de l'iPhone.** Il faut aussi vérifier que la mesure `disp_fps` est juste.
+Résultat typique en 0.17.3 : `rx_fps` 123, `disp_fps` 77 (jusqu'à 15), `disp_hitch` 13 /s,
+`disp_gap_ms` jusqu'à 173, `drop_pct` 0, et trois `picture_stuck` en environ cinq secondes.
+**Il ne faut pas diviser 77 par 123 pour calculer des images perdues.** Ces compteurs n'ont ni
+la même fenêtre ni une mesure d'affichage suffisamment fiable. En revanche, la recréation de
+la couche et la demande de clé après ces alertes sont établies par le code et les événements.
 
-Le journal du moteur côté PC n'est pas joint. Il faut le demander à l'utilisateur si nécessaire.
+Un long extrait du journal PC a ensuite été fourni dans la conversation, avec une portion
+tronquée. L'analyse en conserve uniquement des observations numériques et horodatées,
+sans ajouter le journal personnel brut au dépôt. Le nouveau diagnostic inclut les lignes
+de débit et de cadence qui manquaient à l'ancien export.
 
 ## Déjà essayé dans `AccioPC/Stream/AccioRenduVideo.m`, sans régler le problème
 
@@ -64,7 +77,7 @@ Le journal du moteur côté PC n'est pas joint. Il faut le demander à l'utilisa
 
 ## Règles du projet
 
-- Textes d'interface et commits en français, avec des accents corrects. Les textes d'interface sont minimaux : voir `AGENTS.md`.
+- Textes d'interface et commits en français, avec des accents corrects. Les textes d'interface sont minimaux. Les règles du compagnon sont dans son `AGENTS.md` ; côté iOS, les règles de ce dossier et les consignes utilisateur s'appliquent.
 - Aucun nom « Sunshine » ni « Moonlight » dans l'appli ou les textes visibles.
 - Les commits ne portent ni ligne `Co-Authored-By` ni signature d'agent.
 - Chaque version publiée porte un nouveau numéro `0.x.y-alpha`, avec sa section dans `NOUVEAUTES.md`.
