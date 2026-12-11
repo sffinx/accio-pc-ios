@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.3-alpha
+
+- Chaque image du PC s’affiche dès qu’elle est prête : fin des clignotements et des accrocs.
+- L’image complète un peu floue au début n’est plus signalée comme un problème : le PC l’affine en moins d’une seconde.
+
 ## 0.17.2-alpha
 
 - Corrige l’image qui se figeait ou clignotait par moments, surtout sur un bureau immobile.

@@ -146,11 +146,10 @@ static __weak AccioRenduVideo *AccioRenduActif;
     double pixels = (double)d.width * d.height;
     if (pixels < 1) return;
     double bpp = octets * 8.0 / pixels;
+    // Une image complète légère est voulue : le PC la garde petite pour ne pas saccader, puis
+    // l'affine en moins d'une seconde. Mesurée seulement, ce n'est pas une erreur.
     BureauDiagStat(@"key_kb", octets / 1024.0);
-    if (bpp < 0.2) {
-        BureauDiagAnomaly(@"key_soft", [NSString stringWithFormat:@"Image complète très compressée : %d Ko pour %d × %d, elle arrive floue.",
-                                        octets / 1024, d.width, d.height]);
-    }
+    BureauDiagStat(@"key_bpp", bpp);
 }
 
 - (void)preparerFormat:(int)format imagesParSeconde:(int)imagesParSeconde {
@@ -585,6 +584,16 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
         CMSampleTimingInfo temps = {kCMTimeInvalid, CMTimeMake((int64_t)presentationUs, 1000000), kCMTimeInvalid};
         etat = CMSampleBufferCreateReady(kCFAllocatorDefault, image, _description, 1, 1, &temps, 0, NULL,
                                          &echantillon);
+    }
+    if (etat == noErr) {
+        // Affichée dès qu'elle est décodée, sans attendre son heure : la couche ne garde qu'une image
+        // par heure d'affichage. Deux images du PC rapprochées (ou à la même heure) étaient donc
+        // jetées sauf la dernière, et l'œil voyait des accrocs ou une image figée.
+        CFArrayRef attaches = CMSampleBufferGetSampleAttachmentsArray(echantillon, YES);
+        if (attaches && CFArrayGetCount(attaches) > 0) {
+            CFMutableDictionaryRef attache = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attaches, 0);
+            CFDictionarySetValue(attache, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
+        }
     }
     if (etat != noErr) AccioTrace(AccioErreur, @"Image vidéo non préparée : %d", (int)etat);
     if (image) CFRelease(image);
