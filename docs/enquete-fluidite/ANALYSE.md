@@ -467,8 +467,9 @@ un contrat interne de bibliothèque, pas une nouvelle version du protocole rése
 
 La CI iOS est activée sur les PR vers `main` pour compiler et produire une IPA non signée
 de vérification. La publication SideStore reste conditionnée à `refs/heads/main`.
-Les PR sont destinées à être relues et testées ; cette intervention ne fusionne ni ne
-pousse sur `main`.
+Les PR sont destinées à être relues et testées. La fusion de la PR iOS dans `main`, après
+validation des contrôles, publie la version 0.17.4-alpha dans la source SideStore pour
+permettre les essais sur appareil, conformément à la demande de publication reçue ensuite.
 
 ## 10. Vérifications et limites réellement rencontrées
 
