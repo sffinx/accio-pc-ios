@@ -150,9 +150,14 @@ static BOOL BureauOnPhoneLAN(NSString *ip) {
             }
         }
     }
-    // The in-app Tailscale relay (127.0.0.1) first while it reaches the PC: it works everywhere, and
-    // trying a home address first on 4G/5G cost a 5 s timeout per address at each launch. When it
-    // does not (Tailscale paused, off or starting), the home-network address goes first.
+    // Une adresse du PC sur ce sous-réseau est seulement une candidate. Le canal
+    // exige toujours le certificat associé avant de la déclarer active. Ailleurs,
+    // le pont passe devant les adresses mémorisées et évite les délais sur mobile.
+    if (native && host.localAddress.length && ![home containsObject:host.localAddress] &&
+        [AccioAdresse port:host.localAddress] == nativeBase &&
+        BureauOnPhoneLAN([AccioAdresse hote:host.localAddress])) {
+        [home addObject:host.localAddress];
+    }
     NSMutableArray *relay = [NSMutableArray array];
     NSMutableArray *rest = [NSMutableArray array];
     for (NSString *a in array) {
@@ -162,7 +167,7 @@ static BOOL BureauOnPhoneLAN(NSString *ip) {
         [([a hasPrefix:@"127.0.0.1:"] ? relay : rest) addObject:a];
     }
     NSMutableArray *ordered = [NSMutableArray array];
-    if (relayUp) {
+    if (relayUp && !native) {
         [ordered addObjectsFromArray:relay];
         [ordered addObjectsFromArray:home];
     } else {

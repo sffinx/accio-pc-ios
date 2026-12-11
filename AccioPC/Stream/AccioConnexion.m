@@ -449,7 +449,7 @@ int AccioSoumettreImage(AccioRenduVideo *rendu, const PunktfunkFrame *frame, uin
         if ([AccioPresentationVideo hdrDisponible]) options.video_caps |= PUNKTFUNK_VIDEO_CAP_HDR;
     }
     if (formats & ACCIO_FORMAT_HEVC_444) options.video_caps |= PUNKTFUNK_VIDEO_CAP_444;
-    BureauDiagEvent(@"video_offer", @{@"w": @(options.width), @"h": @(options.height),
+    BureauDiagEvent(@"video_offer", @{@"relay": @([host isEqual:@"127.0.0.1"]), @"w": @(options.width), @"h": @(options.height),
         @"fps": @(options.refresh_hz), @"codecs": @(options.video_codecs),
         @"caps": @(options.video_caps), @"ceiling_kbps": @(config.debit),
         @"hdr_tonemap": @([AccioPresentationVideo hdrDisponible])});

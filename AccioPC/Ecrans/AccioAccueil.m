@@ -11431,7 +11431,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 
         // Journal and its anomalies
         NSDictionary *snapshot = BureauDiagSnapshot();
-        report[@"diag"] = @{@"an": snapshot[@"an"], @"st": snapshot[@"st"], @"ev": snapshot[@"ev"]};
+        report[@"diag"] = snapshot;
         NSDictionary *anomalies = snapshot[@"an"];
         for (NSString *code in anomalies) {
             BureauAddIssue(issues, [@"an_" stringByAppendingString:code], @"w",
@@ -11443,12 +11443,14 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         }];
         report[@"issues"] = issues;
 
-        NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil] ?: [NSData data];
+        NSData *json = BureauDiagEncoderRapport(report);
+        if (!json) BureauDiagAnomaly(@"report_size", @"Le rapport dépasse la capacité du compagnon ou ne peut pas être encodé.");
         NSMutableData *payload = [[[NSString stringWithFormat:@"MBDIAG1 %lu\n", (unsigned long)json.length] dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
-        [payload appendData:json];
+        if (json) [payload appendData:json];
         // A clipboard failure is diagnostic data, not a reason to suppress the report.
         BOOL sent = NO;
         for (NSString *address in addresses) {
+            if (!json) break;
             unsigned short base = [AccioAdresse port:address];
             if (base <= 3) continue;
             NSString *reply = BureauHelperRequest([AccioAdresse hote:address], base - 3,

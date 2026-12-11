@@ -30,6 +30,7 @@ NS_ASSUME_NONNULL_BEGIN
 // place au doigt ou à la souris tout de suite, et à la position du PC quand rien ne bouge ici.
 // Tailles et positions en fractions de l'image du PC.
 @property (nonatomic, readonly) BOOL curseurDessine;
+@property (nonatomic, readonly) BOOL curseurLocalActif;
 - (void)curseurForme:(UIImage *)forme taille:(CGSize)taille pointChaud:(CGPoint)pointChaud;
 - (void)curseurVisible:(BOOL)visible position:(CGPoint)position;
 - (void)curseurLocal:(CGPoint)point;

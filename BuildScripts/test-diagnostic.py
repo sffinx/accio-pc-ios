@@ -73,6 +73,7 @@ int main(void) {
             "void BureauDiagStat(", "static NSDictionary *BureauDiagVideoEntry(",
             "static void BureauDiagAppendVideo(", "void BureauDiagVideoWindow(",
             "void BureauDiagVideoFrame(", "NSDictionary *BureauDiagSnapshot(",
+            "NSData *BureauDiagEncoderRapport(",
         ))
         (work / "diagnostic-under-test.inc").write_text(declarations + functions, encoding="utf-8")
         objc_executable = work / "diagnostic-storage"

@@ -33,6 +33,17 @@ static void cadence_sans_accroc(double source_hz, double ecran_hz, int variable)
 }
 
 int main(void) {
+    assert(AccioDimensionTexture(2442, 430, 3) == 2442);
+    assert(AccioDimensionTexture(2442, 932, 3) == 2442);
+    assert(AccioDimensionTexture(2160, 1024, 2) == 2160);
+    assert(AccioDimensionTexture(1920, 768, 2) == 1920);
+    assert(AccioDimensionTexture(NAN, 390, 3) == 1170);
+    assert(AccioDimensionTexture(0, 0, 2) == 1);
+    assert(AccioCadenceAffichage(60, 120, 0) == 60);
+    assert(AccioCadenceAffichage(60, 120, 1) == 120);
+    assert(AccioCadenceAffichage(120, 60, 1) == 60);
+    assert(AccioCadenceAffichage(90, 120, 0) == 90);
+    ++scenarios;
     for (unsigned source = 0; source < 3; ++source) {
         const double frequences[] = {60, 100, 120};
         cadence_sans_accroc(frequences[source], 60, 0);

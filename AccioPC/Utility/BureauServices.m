@@ -219,6 +219,24 @@ NSDictionary *BureauDiagSnapshot(void) {
     return snapshot;
 }
 
+NSData *BureauDiagEncoderRapport(NSDictionary *rapport) {
+    // MBDIAG1 limite le corps JSON à 4 Mio. Ne sacrifier ni les mesures courantes
+    // ni le journal d’origine pour faire de la place à un rapport antérieur.
+    const NSUInteger limite = 4 * 1024 * 1024;
+    NSMutableDictionary *copie = [rapport mutableCopy];
+    NSMutableArray *omis = [NSMutableArray array];
+    for (NSString *cle in @[@"prev", @"capture", @""]) {
+        NSData *json = [NSJSONSerialization dataWithJSONObject:copie options:0 error:nil];
+        if (!json || json.length <= limite) return json;
+        if (copie[cle]) {
+            [copie removeObjectForKey:cle];
+            [omis addObject:cle];
+            copie[@"omitted"] = omis;
+        }
+    }
+    return nil;
+}
+
 void BureauDiagInstall(void) {
     bureauDiagStart = [NSProcessInfo processInfo].systemUptime;
     bureauDiagLaunchDate = [NSDate date];

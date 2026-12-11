@@ -41,6 +41,18 @@ int main(void) {
         for (unsigned i = 0; i < 365; i++) BureauDiagVideoWindow(@{@"rx": @(i), @"dt": @1.0});
         for (unsigned i = 0; i < 70; i++) BureauDiagVideoFrame(@{@"n": @(i)});
         NSDictionary *bounded = BureauDiagSnapshot();
+        NSDictionary *report = @{@"diag": bounded, @"prev": @{@"snap": first}, @"capture": @"test"};
+        NSData *json = BureauDiagEncoderRapport(report);
+        NSDictionary *sent = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+        NSCAssert([sent isEqual:report], @"Le rapport doit contenir les mesures courantes et précédentes");
+        NSString *large = [@"" stringByPaddingToLength:4*1024*1024 withString:@"x" startingAtIndex:0];
+        NSDictionary *oversize = @{@"diag": bounded, @"prev": large, @"capture": large};
+        json = BureauDiagEncoderRapport(oversize);
+        sent = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+        NSCAssert([sent[@"diag"] isEqual:bounded] && [sent[@"omitted"] count] == 2 &&
+                  !sent[@"prev"] && !sent[@"capture"] && json.length <= 4*1024*1024,
+                  @"Rapport hors limite ou perte des mesures courantes");
+        NSCAssert(BureauDiagEncoderRapport(@{@"diag": large}) == nil, @"Corps trop grand accepté");
         NSArray *events = bounded[@"ev"], *windows = bounded[@"video"], *frames = bounded[@"video_frames"];
         NSCAssert(events.count == 600 && [events[0][2][@"n"] unsignedIntValue] == 1,
                   @"La conservation des événements a changé");

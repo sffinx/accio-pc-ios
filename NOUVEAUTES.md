@@ -2,6 +2,13 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.5-alpha
+
+- Le zoom garde les détails du bureau, y compris en portrait.
+- Sur le Wi-Fi de la maison, la connexion directe est essayée en premier.
+- Meilleure récupération après une perte vidéo ou un retour dans l’appli.
+- Le diagnostic inclut les mesures du test en cours.
+
 ## 0.17.4-alpha
 
 - Nouveau rendu vidéo synchronisé avec l’écran, avec décodage séparé des gestes et des contrôles.

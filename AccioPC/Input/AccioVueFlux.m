@@ -263,6 +263,10 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
 
 #pragma mark - Pointeur dessiné par l'appli
 
+- (BOOL)curseurLocalActif {
+    return _curseurLocalA > 0 && CACurrentMediaTime() - _curseurLocalA < 0.5;
+}
+
 - (BOOL)curseurDessine {
     return _curseur.contents != nil;
 }
@@ -282,11 +286,12 @@ static uint8_t AccioInclinaisonStylet(CGFloat altitude) {
 }
 
 - (void)curseurVisible:(BOOL)visible position:(CGPoint)position {
+    BOOL changement = _curseurVisible != visible;
     _curseurVisible = visible;
-    if (CACurrentMediaTime() - _curseurLocalA < 0.5) {
+    if (self.curseurLocalActif) {
         // Le doigt ou la souris mène : la position du PC n'est que l'écho d'un envoi
         [self mesurerEcho:position];
-        [self placerCalqueCurseur];
+        if (changement) [self placerCalqueCurseur];
         return;
     }
     CGRect cadre = [self cadreImage];

@@ -1,4 +1,5 @@
 #import "AccioPresentationVideo.h"
+#import "AccioVueFlux.h"
 #import "AccioMesuresVideo.h"
 #import "../Utility/BureauDiag.h"
 @import CoreImage;
@@ -43,7 +44,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 @end
 
 @implementation AccioPresentationVideo {
-    __weak UIView *_vue;
+    __weak AccioVueFlux *_vue;
     CAMetalLayer *_couche;
     CAMetalDisplayLink *_horloge;
     NSTimer *_mesures;
@@ -53,7 +54,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     int _imagesParSeconde;
     NSLock *_verrou;
     AccioPixelsVideo *_attente, *_affichee;
-    uint64_t _generation, _dernierNumero, _ticketRendu;
+    uint64_t _generation, _dernierNumero;
     BOOL _active, _suspendue, _premiereConfirmee, _erreurSignalee, _imageBloquee;
     BOOL _sortieHDR;
     NSString *_transfert;
@@ -62,7 +63,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     double _debutSessionJournalMs;
     CFTimeInterval _dernierDecodage, _decodageContinuDepuis;
     CFTimeInterval _derniereAdmission, _admissibleDepuisAffichage;
-    CFTimeInterval _derniereCible, _periodeEcran, _periodeFenetre, _budgetRendu;
+    CFTimeInterval _derniereCible, _periodeEcran, _periodeFenetre, _origineReception, _derniereReception, _ecartReception;
+    uint64_t _octets, _soumissionsTardives, _erreursVT, _referencesManquantes;
     uint64_t _recues, _decodees, _entrees, _presentees;
     uint64_t _abandonFile, _abandonVT, _abandonAffichage, _retenues, _rappelsEcran, _accrocs;
     uint64_t _ciblesValides, _ciblesManquees, _creneauxManques, _ptsEgaux, _ptsRecule;
@@ -75,7 +77,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 
 + (BOOL)hdrDisponible { return [CAEDRMetadata isAvailable]; }
 
-- (instancetype)initAvecVue:(UIView *)vue proportions:(float)proportions
+- (instancetype)initAvecVue:(AccioVueFlux *)vue proportions:(float)proportions
            imagesParSeconde:(int)imagesParSeconde erreur:(NSError **)erreur {
     NSAssert(NSThread.isMainThread, @"La couche vidéo se crée sur le fil principal.");
     self = [super init];
@@ -136,20 +138,21 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 
 - (void)ajusterEcran {
     UIScreen *ecran = _vue.window.screen ?: UIScreen.mainScreen;
-    double frequence = MIN(_imagesParSeconde, MAX(1, ecran.maximumFramesPerSecond));
+    double maximum = MAX(1, ecran.maximumFramesPerSecond);
+    double frequence = AccioCadenceAffichage(_imagesParSeconde, maximum, 0);
+    double preferee = AccioCadenceAffichage(_imagesParSeconde, maximum, _vue.curseurLocalActif);
     if (_couche.contentsScale != ecran.scale) _couche.contentsScale = ecran.scale;
-    CGSize taille = _couche.bounds.size;
-    CGSize pixels = CGSizeMake(MAX(1, ceil(taille.width * ecran.scale)),
-                              MAX(1, ceil(taille.height * ecran.scale)));
+    CGSize taille = _couche.bounds.size, source = _vue.bureauVideoSize;
+    CGSize pixels = CGSizeMake(AccioDimensionTexture(source.width, taille.width, ecran.scale),
+                              AccioDimensionTexture(source.height, taille.height, ecran.scale));
     if (!CGSizeEqualToSize(_couche.drawableSize, pixels)) _couche.drawableSize = pixels;
     if (_horloge) {
         CAFrameRateRange plage = _horloge.preferredFrameRateRange;
-        if (plage.minimum != frequence || plage.maximum != frequence || plage.preferred != frequence)
-            _horloge.preferredFrameRateRange = CAFrameRateRangeMake(frequence, frequence, frequence);
+        if (plage.minimum != frequence || plage.maximum != preferee || plage.preferred != preferee)
+            _horloge.preferredFrameRateRange = CAFrameRateRangeMake(frequence, preferee, preferee);
     }
     [_verrou lock];
     if (_periodeEcran <= 0) _periodeEcran = 1.0 / frequence;
-    if (_budgetRendu <= 0) _budgetRendu = _periodeEcran * .5;
     [_verrou unlock];
 }
 
@@ -159,7 +162,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     if (_active) { [_verrou unlock]; return; }
     _active = YES;
     _suspendue = NO;
-    _debutSession = _debutFenetre = CACurrentMediaTime();
+    _debutSession = _debutFenetre = _origineReception = CACurrentMediaTime();
     _debutSessionJournalMs = BureauDiagUptime() * 1000;
     [_verrou unlock];
     _horloge = [[CAMetalDisplayLink alloc] initWithMetalLayer:_couche];
@@ -181,7 +184,6 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [self publierMesures];
     [_verrou lock];
     _active = NO;
-    _ticketRendu++;
     _attente = nil;
     _affichee = nil;
     [_verrou unlock];
@@ -202,12 +204,14 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     if (suspendre) [self publierMesures];
     [_verrou lock];
     _suspendue = suspendre;
-    _ticketRendu++;
+    if (suspendre) _generation = UINT64_MAX; // Les callbacks GPU précédents ne peuvent lever le masque.
+    _derniereReception = 0;
+    _premiereConfirmee = NO;
     _attente = nil;
     _dernierAffichage = _dernierDecodage = _decodageContinuDepuis = 0;
     _derniereAdmission = _admissibleDepuisAffichage = 0;
     _derniereCible = _periodeFenetre = 0;
-    _debutFenetre = CACurrentMediaTime();
+    _debutFenetre = _origineReception = CACurrentMediaTime();
     [self reinitialiserMesures];
     _imageBloquee = NO;
     [_verrou unlock];
@@ -217,7 +221,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 
 - (void)changerGeneration:(uint64_t)generation {
     [_verrou lock];
-    _generation = generation;
+    if (!_suspendue) _generation = generation;
     if (_attente) ++_abandonFile;
     _attente = nil;
     _dernierNumero = 0;
@@ -227,12 +231,14 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [_verrou unlock];
 }
 
-- (void)noterReception:(CFTimeInterval)maintenant attenteMs:(double)age
+- (void)noterReception:(CFTimeInterval)maintenant octets:(size_t)octets attenteMs:(double)age
                attente:(uint32_t)pending ptsEgaux:(BOOL)egal ptsRecule:(BOOL)recule {
-    (void)maintenant;
     [_verrou lock];
     if (_active && !_suspendue) {
         ++_recues;
+        _octets += octets;
+        if (_derniereReception > 0) _ecartReception = MAX(_ecartReception, maintenant - _derniereReception);
+        _derniereReception = maintenant;
         AccioMesurerDuree(&_ageAU, age);
         _attenteAUMax = MAX(_attenteAUMax, pending);
         _ptsEgaux += egal;
@@ -269,6 +275,18 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 - (void)noterAbandonDecodage {
     [_verrou lock];
     if (_active && !_suspendue) ++_abandonVT;
+    [_verrou unlock];
+}
+
+- (void)noterErreurDecodage {
+    [_verrou lock];
+    if (_active && !_suspendue) ++_erreursVT;
+    [_verrou unlock];
+}
+
+- (void)noterReferenceManquante {
+    [_verrou lock];
+    if (_active && !_suspendue) ++_referencesManquantes;
     [_verrou unlock];
 }
 
@@ -384,7 +402,6 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 - (void)metalDisplayLink:(CAMetalDisplayLink *)link needsUpdate:(CAMetalDisplayLinkUpdate *)update {
     (void)link;
     [self ajusterEcran];
-    CFTimeInterval maintenant = CACurrentMediaTime();
     [_verrou lock];
     if (!_active || _suspendue || _erreurSignalee) { [_verrou unlock]; return; }
     ++_rappelsEcran;
@@ -396,22 +413,9 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         _periodeEcran = _periodeFenetre = intervalle;
     }
     _derniereCible = update.targetPresentationTimestamp;
-    uint64_t ticket = ++_ticketRendu;
-    double marge = MIN(_periodeEcran, MAX(_periodeEcran * .15, _budgetRendu));
+    // L’échéance est celle de la soumission. Ne pas retenir le drawable dans un
+    // bloc main différé, que le prochain rappel pourrait annuler avant son exécution.
     double periode = MAX(1.0 / _imagesParSeconde, _periodeEcran);
-    [_verrou unlock];
-    // Choisir tard les pixels les plus récents, tout en laissant au GPU son coût observé.
-    // Aucun sleep : un seul travail différé par échéance, invalidé par le ticket suivant.
-    double delai = MAX(0, update.targetTimestamp - marge - maintenant);
-    __weak AccioPresentationVideo *faible = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delai * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ [faible dessiner:update ticket:ticket marge:marge periode:periode]; });
-}
-
-- (void)dessiner:(CAMetalDisplayLinkUpdate *)update ticket:(uint64_t)ticket
-           marge:(double)marge periode:(double)periode {
-    [_verrou lock];
-    if (!_active || _suspendue || _erreurSignalee || ticket != _ticketRendu) { [_verrou unlock]; return; }
     AccioPixelsVideo *image = _attente;
     _attente = nil;
     [_verrou unlock];
@@ -436,8 +440,10 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     contenu = [[contenu imageByCroppingToRect:propre] imageByApplyingTransform:
         CGAffineTransformMakeTranslation(-propre.origin.x, -propre.origin.y)];
     CGSize taille = CGSizeMake(drawable.texture.width, drawable.texture.height);
-    contenu = [contenu imageByApplyingTransform:CGAffineTransformMakeScale(
-        taille.width / propre.size.width, taille.height / propre.size.height)];
+    if (!CGSizeEqualToSize(taille, propre.size)) {
+        contenu = [contenu imageByApplyingTransform:CGAffineTransformMakeScale(
+            taille.width / propre.size.width, taille.height / propre.size.height)];
+    }
     CIRenderDestination *destination = [[CIRenderDestination alloc]
         initWithMTLTexture:drawable.texture commandBuffer:commande];
     destination.colorSpace = _sortieHDR ? _couleursHDR : _couleursSDR;
@@ -456,7 +462,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     __weak AccioPresentationVideo *faible = self;
     [drawable addPresentedHandler:^(id<MTLDrawable> affiche) {
         [faible presentationConfirmee:image a:affiche.presentedTime cible:cible
-            echeance:echeance marge:marge periode:periode];
+            echeance:echeance marge:coutCPU periode:periode];
     }];
     [commande addCompletedHandler:^(id<MTLCommandBuffer> fin) {
         // La capture retient image->pixels jusqu'au dernier accès GPU, même après arreter.
@@ -471,7 +477,6 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
             [fort->_verrou lock];
             if (fort->_active && !fort->_suspendue && image->generation == fort->_generation) {
                 if (gpuMesure) AccioMesurerDuree(&fort->_dureeGPU, gpu * 1000);
-                fort->_budgetRendu = MAX(fort->_budgetRendu * .98, coutCPU + gpu + fort->_periodeEcran * .1);
             }
             [fort->_verrou unlock];
         }
@@ -479,6 +484,11 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     // Core Image et la présentation partagent le même command buffer : aucune attente CPU.
     [commande presentDrawable:drawable];
     [commande commit];
+    if (echeance > 0 && CACurrentMediaTime() > echeance) {
+        [_verrou lock];
+        ++_soumissionsTardives;
+        [_verrou unlock];
+    }
 }
 
 - (void)presentationConfirmee:(AccioPixelsVideo *)image a:(CFTimeInterval)instant
@@ -566,6 +576,11 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         maintenant - _dernierDecodage < MAX(.25, 4 * periode);
     if (bloque) _imageBloquee = YES;
     NSMutableDictionary *mesures = [@{
+        @"drawable_w":@(_couche.drawableSize.width), @"drawable_h":@(_couche.drawableSize.height),
+        @"submit_late":@(_soumissionsTardives), @"vt_error":@(_erreursVT),
+        @"missing_ref_hold":@(_referencesManquantes), @"rx_video_kbps":@(_octets * .008 / dt),
+        @"rx_gap_ms_max":_ecartReception > 0 ? @(_ecartReception * 1000) : (id)NSNull.null,
+        @"rx_silence_ms":@((maintenant - (_derniereReception > 0 ? _derniereReception : _origineReception)) * 1000),
         @"dt":@(dt), @"rx":@(_recues), @"dec":@(_decodees), @"pres_in":@(_entrees),
         @"disp":@(_presentees), @"queue_drop":@(_abandonFile), @"vt_drop":@(_abandonVT),
         @"disp_drop":@(_abandonAffichage), @"recovery_hold":@(_retenues),
@@ -610,6 +625,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _abandonFile = _abandonVT = _abandonAffichage = _retenues = _rappelsEcran = _accrocs = 0;
     _ciblesValides = _ciblesManquees = _creneauxManques = _ptsEgaux = _ptsRecule = 0;
     _attenteAUMax = 0;
+    _octets = _soumissionsTardives = _erreursVT = _referencesManquantes = 0;
+    _ecartReception = 0;
     _ecartMaximum = _retardMaximum = 0;
     _periodeFenetre = 0;
     _dureeDecodage = _dureeAffichage = _dureeTotale = _dureeGPU = (AccioDistributionVideo){0};

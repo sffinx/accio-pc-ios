@@ -101,12 +101,14 @@ static int MBTailscaleNativeFinishProbe(const char *key, int base, int authentic
 }
 static BOOL BureauRelayUp;
 static BOOL onLAN = YES;
-static BOOL BureauOnPhoneLAN(NSString *ip) { (void)ip; return onLAN; }
+static BOOL BureauOnPhoneLAN(NSString *ip) { return onLAN && [ip isEqual:@"192.0.2.10"]; }
 @interface AccioAdresse : NSObject
++ (NSString *)hote:(NSString *)address;
 + (unsigned short)port:(NSString *)address;
 + (NSString *)avecHote:(NSString *)address port:(unsigned short)port;
 @end
 @implementation AccioAdresse
++ (NSString *)hote:(NSString *)address { return [address componentsSeparatedByString:@":"].firstObject; }
 + (unsigned short)port:(NSString *)address {
     return (unsigned short)[address componentsSeparatedByString:@":"].lastObject.intValue;
 }
@@ -206,10 +208,17 @@ int main(void) {
             assert([[AccioRoutes bureauNativeTailnetAddressForHost:host] isEqual:@"100.64.0.10"]);
             nativeRelayReady = YES;
             NSString *nativeRelay = @"127.0.0.1:55003";
-            assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            NSArray *direct = @[host.localAddress, nativeRelay];
+            assert([[AccioRoutes bureauAddressesForHost:host] isEqual:direct]);
+            [defaults removeObjectForKey:AccioKeyLanIPs];
+            assert([[AccioRoutes bureauAddressesForHost:host] isEqual:direct]);
+            liveAddress = nativeRelay; // Un PC authentifié sur le pont reste joignable si le LAN est isolé.
+            assert([[AccioRoutes bureauControlAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            liveAddress = nil;
             BureauRelayUp = NO;
-            // Readiness belongs to this PC, not the historical globally selected PC.
+            onLAN = NO;
             assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:nativeRelay]);
+            onLAN = YES;
             nativeRelayReady = NO;
             assert([[AccioRoutes bureauAddressesForHost:host].firstObject isEqual:host.localAddress]);
             onLAN = NO;

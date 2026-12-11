@@ -43,6 +43,8 @@ void BureauDiagVideoFrame(NSDictionary *mesures);
 // { "ev": [[ms, code, data?]...], "an": {code: {n, d, t}}, "st": {code: [n, min, max, avg, last]},
 //   "video_schema": 2, "video": [{t_ms, seq, ...}], "video_frames": [{t_ms, seq, ...}] }
 NSDictionary *BureauDiagSnapshot(void);
+// Encodage MBDIAG1 borné à la capacité du compagnon. Conserver le journal courant.
+NSData *BureauDiagEncoderRapport(NSDictionary *rapport);
 void BureauDiagReset(void);
 
 // Wall-clock time of the launch: event times (ms) are relative to it, so the PC can line them

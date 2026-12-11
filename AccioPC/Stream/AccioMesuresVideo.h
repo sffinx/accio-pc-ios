@@ -4,6 +4,16 @@
 #include <math.h>
 #include <stdint.h>
 
+// La vue peut être réduite puis agrandie par le zoom. Garder les pixels du flux
+// dans la texture, indépendamment de la taille en points et de l’orientation.
+static inline double AccioDimensionTexture(double source, double points, double echelle) {
+    return isfinite(source) && source >= 1 ? ceil(source) : fmax(1, ceil(points * echelle));
+}
+
+static inline double AccioCadenceAffichage(double source, double maximum, int mouvementLocal) {
+    return mouvementLocal ? maximum : fmin(source, maximum);
+}
+
 enum { AccioClassesDuree = 22 };
 static const double AccioBornesDuree[AccioClassesDuree - 1] = {
     0.25, 0.5, 1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256,

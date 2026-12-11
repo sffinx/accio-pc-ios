@@ -2299,9 +2299,8 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         _bureauInBackground = NO;
         _bureauForegroundAt = [NSDate date];
         [AccioAccueil bureauCancelResume];
-        // Fresh display layer and full picture right away (AccioRenduVideo)
+        // Une seule reprise, une fois le masque prêt. La file vidéo demande son IDR.
         [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyVideoReset object:nil];
-        AccioRequestIdrFrame();
         // Someone may have moved the mouse on the PC meanwhile
         [self bureauSyncCursorSoon];
     }
@@ -4466,7 +4465,8 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     extra[@"kbps"] = @(self.streamConfig.debit);
     extra[@"data"] = @([AccioAccueil bureauSessionInDataMode]);
     extra[@"zoom"] = @(round(_scrollView.zoomScale * 100) / 100);
-    extra[@"follow_ms"] = @(round(_bureauPictureDelay * 1000));
+    extra[@"cursor_local"] = @(_streamView.curseurDessine);
+    extra[@"follow_ms"] = @(_streamView.curseurDessine ? 0 : round(_bureauPictureDelay * 1000));
     extra[@"kb"] = @(_bureauKeyInput.isFirstResponder);
     extra[@"since_ms"] = @([self bureauSinceStart]);
     CGRect area = _scrollView.frame;

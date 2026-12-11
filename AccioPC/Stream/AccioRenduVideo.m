@@ -154,7 +154,9 @@ static __weak AccioRenduVideo *AccioRenduActif;
     __weak AccioRenduVideo *faible = self;
     _presentation.premiereImage = ^{
         AccioRenduVideo *rendu = faible;
-        if (rendu && !atomic_load(&rendu->_arret) && !atomic_exchange(&rendu->_nativeShown, true)) {
+        if (rendu && !atomic_load(&rendu->_arret)) {
+            // Le son de fond reste indépendant du masque à lever à chaque retour.
+            atomic_store(&rendu->_nativeShown, true);
             [rendu->_delegue premiereImage];
         }
     };
@@ -173,31 +175,25 @@ static __weak AccioRenduVideo *AccioRenduActif;
     // La négociation peut finir après la notification d'entrée en arrière-plan.
     // Lire l'état courant évite de lancer le décodage et Metal dans ce cas.
     if (enFond) [_presentation suspendre:YES];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauRequestVideoReset)
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauRevientPremierPlan)
                                                name:AccioKeyVideoReset object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauEntreArrierePlan)
                                                name:UIApplicationDidEnterBackgroundNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(bureauRevientPremierPlan)
-                                               name:UIApplicationWillEnterForegroundNotification object:nil];
     dispatch_async(_fileVideo, ^{ [self pomperVideo]; });
 }
 
 - (void)bureauEntreArrierePlan {
     atomic_store(&_enArrierePlan, true);
-    atomic_store(&_reprise, true);
     [_presentation suspendre:YES];
 }
 
 - (void)bureauRevientPremierPlan {
-    atomic_store(&_enArrierePlan, false);
-    // Publier le premier plan avant sa demande : la file vidéo ne doit pas
-    // consommer la reprise alors qu'elle voit encore l'application suspendue.
-    atomic_store(&_reprise, true);
+    if (!atomic_load(&_enArrierePlan)) return;
+    // Le contrôleur a armé le masque. Débloquer la file vidéo en dernier, pour
+    // qu’aucune ancienne image ne soit soumise entre le retour et la demande de clé.
     [_presentation suspendre:NO];
-}
-
-- (void)bureauRequestVideoReset {
     atomic_store(&_reprise, true);
+    atomic_store(&_enArrierePlan, false);
 }
 
 // Appelé par le propriétaire de la connexion HORS main, avant fermeture du transport.
@@ -289,7 +285,7 @@ static __weak AccioRenduVideo *AccioRenduActif;
         // Deux horloges civiles du CLIENT. Un ajustement négatif reste inconnu.
         if (now >= frame->received_ns) age = (now - frame->received_ns) / 1000000.0;
     }
-    [_presentation noterReception:maintenant attenteMs:age attente:pending
+    [_presentation noterReception:maintenant octets:frame->len attenteMs:age attente:pending
         ptsEgaux:_numeroRecu && frame->pts_ns == _dernierPtsNs
         ptsRecule:_numeroRecu && frame->pts_ns < _dernierPtsNs];
     _dernierPtsNs = frame->pts_ns;
@@ -310,7 +306,12 @@ static __weak AccioRenduVideo *AccioRenduActif;
     }
     BOOL window = (d.valid & PUNKTFUNK_VIDEO_DIAG_WINDOW) != 0;
     id inconnu = NSNull.null;
+    uint32_t charge = 0, rtt = 0;
+    BOOL chargeValide = punktfunk_connection_shard_payload(_nativeConnection, &charge) == PUNKTFUNK_STATUS_OK;
+    BOOL rttValide = punktfunk_connection_rtt_us(_nativeConnection, &rtt) == PUNKTFUNK_STATUS_OK;
     NSDictionary *m = @{
+        @"native_shard_payload": chargeValide ? @(charge) : inconnu,
+        @"native_rtt_us": rttValide && rtt ? @(rtt) : inconnu,
         @"native_status": @(status), @"native_version": @(d.version), @"native_valid": @(d.valid),
         @"native_sample_ms": @(d.sampled_elapsed_ms),
         @"native_start_kbps": d.start_kbps ? @(d.start_kbps) : inconnu,
@@ -358,10 +359,16 @@ static __weak AccioRenduVideo *AccioRenduActif;
 - (void)pomperVideo {
     punktfunk_connection_recovery_reset(_nativeConnection);
     punktfunk_connection_wants_decode_latency(_nativeConnection, &_mesurerDecode);
+    // VideoToolbox exige des références présentes dans son décodeur. Cette voie
+    // ne réécrit pas les références, elle accepte les ancres RFI et les IDR.
+    AuAdmission *admission = punktfunk_au_admission_new();
+    PunktfunkStatus capacite = punktfunk_connection_set_wave_heals(_nativeConnection, false);
+    if (capacite != PUNKTFUNK_STATUS_OK) atomic_store(&_nativeStatus, capacite);
     while (!atomic_load(&_arret) && [self nativeStatus] == PUNKTFUNK_STATUS_OK) {
         @autoreleasepool {
             OSStatus erreur = atomic_exchange(&_erreurDecodeur, noErr);
-            BOOL reprise = atomic_exchange(&_reprise, false);
+            BOOL reprise = !atomic_load(&_enArrierePlan) && atomic_exchange(&_reprise, false);
+            if (atomic_load(&_enArrierePlan) && _decodeur) [self reinitialiserDecodeur];
             if (reprise || erreur != noErr) {
                 [self reinitialiserDecodeur];
                 BureauDiagEvent(@"vreset", @{@"reprise": @(reprise), @"status": @(erreur),
@@ -376,7 +383,7 @@ static __weak AccioRenduVideo *AccioRenduActif;
             uint32_t hostUs = [self nativeHostTime:frame.pts_ns];
             AccioCompterReception(&frame, hostUs);
             if (atomic_load(&_arret)) break;
-            if (atomic_load(&_enArrierePlan)) continue;
+            if (atomic_load(&_enArrierePlan) || atomic_load(&_reprise) || atomic_load(&_erreurDecodeur)) continue;
             [self noterRetrait:&frame];
             ++_numeroRecu;
             _ptsNs = frame.pts_ns;
@@ -423,15 +430,24 @@ static __weak AccioRenduVideo *AccioRenduActif;
                 [self demanderCle:@"sans_reference"];
                 continue;
             }
+            bool retenir = false, demander = false;
+            status = punktfunk_au_admission_note(admission, frame.frame_index, gap, frame.flags,
+                true, PUNKTFUNK_CONCEALED_NONE, &retenir, &demander);
+            if (status != PUNKTFUNK_STATUS_OK) { atomic_store(&_nativeStatus, status); break; }
+            if (demander) [self demanderCle:@"reference"];
+            if (retenir) {
+                [_presentation noterReferenceManquante];
+                continue;
+            }
             [self updateNativeHdr];
             if (AccioSoumettreImage(self, &frame, codec, frame.pts_ns / 1000, hostUs) == ACCIO_IMAGE_CLE_DEMANDEE) {
                 _attendreCle = YES;
-                punktfunk_connection_recovery_lost(_nativeConnection);
                 [self demanderCle:_causeCle ?: @"unite"];
             }
             _causeCle = nil;
         }
     }
+    punktfunk_au_admission_free(admission);
 }
 
 // Le cœur natif borne les demandes après recovery_on_frame ; avant son premier rapport,
@@ -730,7 +746,8 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     // Deux décodages au plus en vol. L'attente ne concerne que cette file, jamais main.
     // Une AU de référence n'est pas jetée pour faire de la place à une autre.
     if (atomic_load(&_decodagesEnVol) >= 2) VTDecompressionSessionWaitForAsynchronousFrames(_decodeur);
-    if (atomic_load(&_arret) || atomic_load(&_enArrierePlan)) {
+    if (atomic_load(&_arret) || atomic_load(&_enArrierePlan) || atomic_load(&_reprise) ||
+        atomic_load(&_erreurDecodeur)) {
         CFRelease(echantillon);
         return ACCIO_IMAGE_ACCEPTEE;
     }
@@ -747,7 +764,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
         ^(OSStatus etat, VTDecodeInfoFlags infos, CVImageBufferRef pixels, CMTime pts, CMTime duree) {
             (void)pts; (void)duree;
             atomic_fetch_sub(&self->_decodagesEnVol, 1);
-            if (atomic_load(&self->_arret) || atomic_load(&self->_enArrierePlan) ||
+            if (atomic_load(&self->_arret) || atomic_load(&self->_enArrierePlan) || atomic_load(&self->_reprise) ||
                 generation != atomic_load(&self->_generation)) return;
             CFTimeInterval maintenant = CACurrentMediaTime();
             if (self->_mesurerDecode) {
@@ -760,11 +777,15 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
                 return; // surcharge : ne pas ajouter un IDR à la charge existante
             }
             if (etat != noErr || !pixels) {
-                punktfunk_connection_recovery_on_no_output(self->_nativeConnection);
-                punktfunk_connection_recovery_lost(self->_nativeConnection);
+                [self->_presentation noterErreurDecodage];
                 BureauDiagEvent(@"video_decode_error", @{@"status": @(etat), @"flags": @(infos), @"n": @(numero)});
-                if (etat == kVTInvalidSessionErr || etat == kVTVideoDecoderMalfunctionErr) {
+                // Un rejet de référence peut rendre toute la chaîne suivante indécodable.
+                // La file vidéo recrée la session et redemande une seule image autonome.
+                if (etat == kVTVideoDecoderBadDataErr || etat == kVTInvalidSessionErr ||
+                    etat == kVTVideoDecoderMalfunctionErr) {
                     atomic_store(&self->_erreurDecodeur, etat);
+                } else {
+                    punktfunk_connection_recovery_on_no_output(self->_nativeConnection);
                 }
                 return;
             }
@@ -809,9 +830,13 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     if (status != noErr) {
         // Apple garantit que le handler n'est pas appelé si DecodeFrame refuse l'AU.
         atomic_fetch_sub(&_decodagesEnVol, 1);
-        punktfunk_connection_recovery_on_no_output(_nativeConnection);
+        [_presentation noterErreurDecodage];
         BureauDiagEvent(@"video_decode_refused", @{@"status": @(status), @"n": @(numero)});
-        if (status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr) atomic_store(&_erreurDecodeur, status);
+        if (status == kVTVideoDecoderBadDataErr || status == kVTInvalidSessionErr ||
+            status == kVTVideoDecoderMalfunctionErr) {
+            atomic_store(&_erreurDecodeur, status);
+            return ACCIO_IMAGE_ACCEPTEE; // La réinitialisation sur la file vidéo possède la demande.
+        }
         _causeCle = @"decodage";
         return ACCIO_IMAGE_CLE_DEMANDEE;
     }
