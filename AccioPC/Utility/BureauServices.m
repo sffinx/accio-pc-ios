@@ -19,6 +19,9 @@
 static const NSUInteger BUREAU_DIAG_MAX_EVENTS = 600;
 static const NSUInteger BUREAU_DIAG_MAX_VIDEO_WINDOWS = 360;
 static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FRAMES = 64;
+// La fenêtre complète comprend aussi les mesures natives et les distributions.
+// Limite vérifiée contre les producteurs par le test du diagnostic.
+static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FIELDS = 160;
 static NSTimeInterval bureauDiagStart;
 static NSMutableArray *bureauDiagEvents;
 static NSMutableDictionary *bureauDiagAnomalies;
@@ -166,7 +169,7 @@ static NSDictionary *BureauDiagVideoEntry(NSDictionary *mesures, long long times
             continue;
         }
         if ([key isEqual:@"t_ms"] || [key isEqual:@"seq"] || [key isEqual:@"invalid_fields"]) continue;
-        if (entry.count >= 128) { invalid++; continue; }
+        if (entry.count >= BUREAU_DIAG_MAX_VIDEO_FIELDS) { invalid++; continue; }
         id value = mesures[key];
         if ([value isKindOfClass:NSNumber.class] && isfinite([value doubleValue])) {
             entry[key] = value;

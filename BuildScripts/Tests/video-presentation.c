@@ -61,6 +61,28 @@ static void cadence_sans_accroc(double source_hz, double ecran_hz, int variable)
 }
 
 int main(void) {
+    // Deux arrivées voisines, avec et sans intervalle vide au tour suivant.
+    // Si une troisième arrive avant la sélection, la première a été remplacée.
+    for (int hz = 30; hz <= 120; hz *= 2) {
+        double pas = 1.0 / hz;
+        assert(AccioDeuxImagesFraiches(9, 10, 11, .8*pas, pas, pas));
+        assert(AccioDeuxImagesFraiches(9, 10, 11, .4*pas, pas/2, pas));
+        assert(!AccioDeuxImagesFraiches(9, 11, 12, .8*pas, pas, pas));
+        assert(!AccioDeuxImagesFraiches(9, 10, 12, .8*pas, pas, pas));
+        assert(!AccioDeuxImagesFraiches(9, 10, 11, 1.01*pas, pas, pas));
+        assert(!AccioDeuxImagesFraiches(9, 10, 11, .8*pas, 2*pas, pas));
+        assert(!AccioDeuxImagesFraiches(9, 10, 11, .8*pas, 0, pas));
+        assert(!AccioDeuxImagesFraiches(9, 10, 11, NAN, pas, pas));
+        assert(!AccioDeuxImagesFraiches(0, 1, 2, .8*pas, pas, pas));
+        assert(!AccioDeuxImagesFraiches(UINT64_MAX, 0, 1, .2*pas, pas, pas));
+        ++scenarios;
+    }
+    // Le décodeur peut continuer pendant que l’application est inactive.
+    assert(!AccioAbsenceAffichage(0, 13, 10, 9, 12.99, 1./60));
+    assert(!AccioAbsenceAffichage(1, 13, 12, 9, 12.99, 1./60));
+    assert(!AccioAbsenceAffichage(1, 13, 10, 9, 11, 1./60));
+    assert(AccioAbsenceAffichage(1, 13, 10, 9, 12.99, 1./60));
+    ++scenarios;
     // Bureau immobile à la reprise : une seule image arrive, son drawable est abandonné.
     assert(AccioReprendrePremiereImage(42, 42, 0, 0));
     assert(!AccioReprendrePremiereImage(42, 42, 1, 0));

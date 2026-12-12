@@ -35,12 +35,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)noterAttenteDecodeur:(double)millisecondes;
 - (void)noterReferenceManquante;
 - (void)noterAttenteRecuperation;
-// Conserve les pixels ; remplace uniquement une image DÉCODÉE en attente.
+// Au plus deux images décodées voisines. Un rattrapage privilégie la plus récente.
 // reception = retrait de l'AU, decodage = callback VT, mêmes secondes monotones.
 // pts garde l'horodatage source en ns ; numero est monotone dans la génération.
 - (void)presenterPixels:(CVPixelBufferRef)pixels numero:(uint64_t)numero pts:(uint64_t)pts
              reception:(CFTimeInterval)reception decodage:(CFTimeInterval)decodage
-            generation:(uint64_t)generation;
+            generation:(uint64_t)generation rattrapage:(BOOL)rattrapage;
 
 // Main, à la demande : copie du dernier contenu dont Metal a confirmé la présentation.
 // Ce n'est ni une capture optique ni un compteur de rafraîchissement.

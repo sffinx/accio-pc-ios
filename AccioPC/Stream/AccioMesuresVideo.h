@@ -20,6 +20,23 @@ static inline double AccioCadencePreferee(double source, double maximum, int mou
     return fmin(source, maximum);
 }
 
+// Deux images successives viennent d'arriver entre deux choix. Un seul report
+// est possible, uniquement si les deux images sont encore fraîches. Lors d'un
+// rattrapage, d'un saut de numéro ou d'un rafraîchissement manqué, rester en direct.
+static inline int AccioDeuxImagesFraiches(uint64_t dernier, uint64_t avant, uint64_t apres,
+                                          double age, double intervalle, double periode) {
+    return dernier && avant > dernier && avant - dernier == 1 && apres > avant && apres - avant == 1 &&
+        isfinite(periode) && periode > 0 && age >= 0 && age <= periode &&
+        intervalle > 0 && intervalle <= 1.5 * periode;
+}
+
+static inline int AccioAbsenceAffichage(int visible, double maintenant, double reference,
+                                        double debutDecodage, double dernierDecodage, double periode) {
+    return visible && debutDecodage > 0 && reference > 0 &&
+        maintenant - reference >= 2 && dernierDecodage - debutDecodage >= 2 &&
+        maintenant - dernierDecodage < fmax(.25, 4 * periode);
+}
+
 // Après une reprise, le PC peut n’envoyer qu’une image si le bureau est immobile.
 // Une présentation refusée ne doit pas faire perdre cette unique image.
 static inline int AccioReprendrePremiereImage(uint64_t numero, uint64_t dernier,

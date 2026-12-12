@@ -49,6 +49,7 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     NSString *_causeCle;
     CFTimeInterval _derniereDemandeCle;
     CFTimeInterval _reception;
+    BOOL _rattrapage;
     uint64_t _ptsNs;
     uint64_t _dernierPtsNs;
     uint64_t _numeroRecu;
@@ -277,7 +278,7 @@ static __weak AccioRenduVideo *AccioRenduActif;
     CFTimeInterval maintenant = CACurrentMediaTime();
     _reception = maintenant;
     uint32_t pending = 0;
-    punktfunk_connection_pending_video_frames(_nativeConnection, &pending);
+    PunktfunkStatus etat = punktfunk_connection_pending_video_frames(_nativeConnection, &pending);
     double age = NAN;
     struct timespec reel;
     if (frame->received_ns && clock_gettime(CLOCK_REALTIME, &reel) == 0) {
@@ -285,6 +286,10 @@ static __weak AccioRenduVideo *AccioRenduActif;
         // Deux horloges civiles du CLIENT. Un ajustement négatif reste inconnu.
         if (now >= frame->received_ns) age = (now - frame->received_ns) / 1000000.0;
     }
+    // L'âge en file se mesure sur le téléphone. Aucun rapprochement des
+    // horloges civiles du PC et de l’appareil n’est nécessaire.
+    _rattrapage = etat != PUNKTFUNK_STATUS_OK || pending || !isfinite(age) ||
+        age >= 1000.0 / MAX(1, _imagesParSeconde);
     [_presentation noterReception:maintenant octets:frame->len attenteMs:age
         reassemblageNs:frame->received_ns attente:pending
         ptsEgaux:_numeroRecu && frame->pts_ns == _dernierPtsNs
@@ -775,6 +780,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     uint64_t ordre = ++_ordreDecode;
     uint32_t flags = _flagsRecus;
     CFTimeInterval reception = _reception;
+    BOOL rattrapage = _rattrapage;
     NSData *maitrise = _maitrise, *lumiere = _lumiere;
     OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(_decodeur, echantillon,
         kVTDecodeFrame_EnableAsynchronousDecompression, NULL,
@@ -840,7 +846,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
                     (__bridge CFDataRef)lumiere, kCVAttachmentMode_ShouldPropagate);
             }
             [self->_presentation presenterPixels:pixels numero:numero pts:ptsNs reception:reception
-                                       decodage:maintenant generation:generation];
+                                       decodage:maintenant generation:generation rattrapage:rattrapage];
         });
     CFRelease(echantillon);
     if (status != noErr) {

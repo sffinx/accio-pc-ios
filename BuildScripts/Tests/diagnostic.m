@@ -108,11 +108,17 @@ int main(void) {
         checkJSON(invalid);
 
         NSMutableDictionary *wide = [NSMutableDictionary dictionary];
-        for (unsigned i = 0; i < 200; i++) wide[[NSString stringWithFormat:@"m%u", i]] = @(i);
+        for (NSUInteger i = 0; i < BUREAU_DIAG_MAX_VIDEO_FIELDS; i++)
+            wide[[NSString stringWithFormat:@"m%lu", (unsigned long)i]] = @(i);
+        BureauDiagVideoWindow(wide);
+        NSDictionary *full = [BureauDiagSnapshot()[@"video"] lastObject];
+        NSCAssert(full.count == BUREAU_DIAG_MAX_VIDEO_FIELDS + 2 && !full[@"invalid_fields"],
+                  @"Une fenêtre complète perd des champs");
+        wide[@"supplement"] = @1;
         BureauDiagVideoWindow(wide);
         NSDictionary *limited = [BureauDiagSnapshot()[@"video"] lastObject];
-        NSCAssert(limited.count == 131 && [limited[@"invalid_fields"] unsignedIntValue] == 72,
-                  @"Nombre de champs non borné (128 mesures plus t_ms, seq, invalid_fields)");
+        NSCAssert(limited.count == BUREAU_DIAG_MAX_VIDEO_FIELDS + 3 &&
+                  [limited[@"invalid_fields"] unsignedIntValue] == 1, @"Nombre de champs non borné");
 
         BureauDiagReset();
         dispatch_apply(1000, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(size_t i) {

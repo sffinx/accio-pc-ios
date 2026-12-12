@@ -7,6 +7,7 @@ annoncée explicitement, elle ne vaut pas validation de ces comportements.
 
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +15,29 @@ import tempfile
 
 root = Path(__file__).resolve().parent.parent
 source = (root / "AccioPC/Utility/BureauServices.m").read_text(encoding="utf-8")
+
+
+def verifier_capacite_video():
+    """Compter les mesures publiées, y compris les suffixes des distributions."""
+    dossier = root / "AccioPC/Stream"
+    rendu = (dossier / "AccioPresentationVideo.m").read_text(encoding="utf-8")
+    natif = (dossier / "AccioRenduVideo.m").read_text(encoding="utf-8")
+    fenetre = rendu[rendu.index("- (void)releverMesures"):rendu.index("BureauDiagVideoWindow(mesures)")]
+    cles = set(re.findall(r'@"(\w+)":', fenetre))
+    cles.update(re.findall(r'mesures\[@"(\w+)"\] =', fenetre))
+    cles.update(re.findall(r'@"(native_\w+)":', natif))
+    distributions = re.findall(r'AccioAjouterDistribution\(mesures, @"(\w+)"', fenetre)
+    suffixes = re.findall(r'stringByAppendingString:@"(_\w+)"', rendu)
+    if not distributions or not suffixes or "native_rtt_us" not in cles or "disp" not in cles:
+        raise SystemExit("Impossible de vérifier le format des fenêtres vidéo.")
+    cles.update(nom + suffixe for nom in distributions for suffixe in suffixes)
+    limite = int(re.search(r"BUREAU_DIAG_MAX_VIDEO_FIELDS = (\d+);", source)[1])
+    if len(cles) > limite:
+        raise SystemExit(f"Fenêtre vidéo tronquée, {len(cles)} mesures pour {limite} places.")
+    print(f"Diagnostic vidéo complet, {len(cles)} mesures pour {limite} places.")
+
+
+verifier_capacite_video()
 
 
 def function(signature):

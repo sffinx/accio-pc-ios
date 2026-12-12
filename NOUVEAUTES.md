@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.13-alpha
+
+- Quand deux images arrivent ensemble, l’app peut les afficher sur deux rafraîchissements successifs. Après une pause, elle privilégie la plus récente.
+- Le diagnostic conserve les mesures de fluidité et distingue les interruptions de réception des pauses d’affichage. Une app inactive ne déclenche plus d’alerte de blocage vidéo.
+
 ## 0.17.12-alpha
 
 - À 120 Hz, le rendu dispose d’une surface pour préparer l’image suivante pendant que l’écran termine les précédentes.
