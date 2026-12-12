@@ -14,6 +14,14 @@ static inline double AccioCadenceAffichage(double source, double maximum, int mo
     return mouvementLocal ? maximum : fmin(source, maximum);
 }
 
+// Un seul retrait de texture en vol. La dernière image reste remplaçable pendant
+// cette attente, y compris si plusieurs rappels d’écran arrivent entre-temps.
+static inline int AccioDemanderSurface(int *enCours, int pixels, int visible) {
+    if (*enCours || !pixels || !visible) return 0;
+    *enCours = 1;
+    return 1;
+}
+
 // Après une reprise, le PC peut n’envoyer qu’une image si le bureau est immobile.
 // Une présentation refusée ne doit pas faire perdre cette unique image.
 static inline int AccioReprendrePremiereImage(uint64_t numero, uint64_t dernier,
@@ -69,7 +77,7 @@ static inline double AccioPercentileDuree(const AccioDistributionVideo *d, doubl
 // deux présentations n'est pas forcément un accroc : une source à 100 Hz sur 120 Hz
 // doit naturellement laisser certains créneaux vides. On exige des pixels admissibles
 // avant l'échéance ESTIMÉE du premier créneau manqué, ou une vraie présentation tardive
-// par rapport à la cible fournie par CAMetalDisplayLink. Ne jamais additionner ces causes.
+// par rapport à la cible de rafraîchissement. Ne jamais additionner ces causes.
 typedef struct {
     double ecart, retard;
     int valide, cibleManquee, creneauManque, accroc;

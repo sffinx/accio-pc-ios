@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.7-alpha
+
+- L’image du bureau est choisie au dernier moment, quand l’écran est prêt à la recevoir.
+- Le diagnostic distingue l’attente de la surface vidéo et le délai d’affichage.
+
 ## 0.17.6-alpha
 
 - Le son conserve les blocs reçus en rafale et adoucit les coupures.

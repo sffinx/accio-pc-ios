@@ -232,6 +232,10 @@ static BOOL AccioDeplacementNet(CGPoint a, CGPoint b) {
                 heldMove = CGPointZero;
             }
             [self moveCursorByX:dx y:dy];
+            // Inclut la réception du toucher et la mise à jour locale de la vue.
+            // Le retour réseau et la présentation physique sont mesurés séparément.
+            double age = NSProcessInfo.processInfo.systemUptime - touch.timestamp;
+            if (age >= 0) BureauDiagStat(@"touch_to_pan_ms", age * 1000);
         }
 }
 
