@@ -56,9 +56,11 @@ int main(void) {
     compiler = shutil.which("clang") or shutil.which("cc")
     if not compiler:
         raise SystemExit("Calculs non testés : compilateur C introuvable.")
-    executable = work / "diagnostic-maths"
+    windows = platform.system() == "Windows"
+    executable = work / ("diagnostic-maths.exe" if windows else "diagnostic-maths")
+    libraries = [] if windows else ["-lm"]
     subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    str(numerical), "-lm", "-o", str(executable)], check=True)
+                    str(numerical), *libraries, "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True, timeout=15)
 
     if platform.system() != "Darwin":
@@ -73,6 +75,7 @@ int main(void) {
             "void BureauDiagStat(", "static NSDictionary *BureauDiagVideoEntry(",
             "static void BureauDiagAppendVideo(", "void BureauDiagVideoWindow(",
             "void BureauDiagVideoFrame(", "NSDictionary *BureauDiagSnapshot(",
+            "static void BureauDiagConserverInterruption(", "static NSDictionary *BureauDiagLirePrecedent(",
             "NSData *BureauDiagEncoderRapport(",
         ))
         (work / "diagnostic-under-test.inc").write_text(declarations + functions, encoding="utf-8")

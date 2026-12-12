@@ -23,13 +23,15 @@ with tempfile.TemporaryDirectory(prefix="accio-video-pipeline-") as temporary:
     compiler = shutil.which("clang") or shutil.which("cc")
     if not compiler:
         raise SystemExit("Tests vidéo non exécutés : compilateur C absent.")
+    windows = platform.system() == "Windows"
+    libraries = [] if windows else ["-lm"]
     for name in ("video-mesures", "video-presentation", "audio-flux", "molette"):
         test = root / f"BuildScripts/Tests/{name}.c"
         if not test.exists():
             raise SystemExit(f"Test absent : {test.name}")
-        executable = work / name
+        executable = work / (name + ".exe" if windows else name)
         subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                        str(test), "-lm", "-o", str(executable)], check=True)
+                        str(test), *libraries, "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True, timeout=15)
     # La fenêtre historique affichée dans l'interface doit aussi avancer au silence.
     connexion = (root / "AccioPC/Stream/AccioConnexion.m").read_text(encoding="utf-8")
@@ -63,9 +65,9 @@ int main(void) {
     assert(fenetreFinie.recues == 1 && fenetreFinie.fin == 31.25);
 }
 """, encoding="utf-8")
-    executable = work / "video-fenetre"
+    executable = work / ("video-fenetre.exe" if windows else "video-fenetre")
     subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", str(window_test),
-                    "-lm", "-o", str(executable)], check=True)
+                    *libraries, "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True, timeout=15)
     print("Vidéo : fenêtre de réception active, silencieuse et reprise vérifiée.")
     if platform.system() != "Darwin":

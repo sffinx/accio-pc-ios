@@ -66,9 +66,12 @@ void AccioInputTouchSeen(void) {
 }
 
 static int RouteInput(int (^native)(PunktfunkConnection *)) {
+    BOOL principale = NSThread.isMainThread;
+    if (principale) BureauDiagEtape(BureauEntree);
     [InputLock() lock];
     int result = nativeInput ? native(nativeInput) : PUNKTFUNK_STATUS_CLOSED;
     [InputLock() unlock];
+    if (principale) BureauDiagEtape(BureauHorsRendu);
     if (result == PUNKTFUNK_STATUS_OK) {
         atomic_fetch_add(&inputSent, 1);
     } else {

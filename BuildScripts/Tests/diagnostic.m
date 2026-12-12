@@ -41,6 +41,22 @@ int main(void) {
         for (unsigned i = 0; i < 365; i++) BureauDiagVideoWindow(@{@"rx": @(i), @"dt": @1.0});
         for (unsigned i = 0; i < 70; i++) BureauDiagVideoFrame(@{@"n": @(i)});
         NSDictionary *bounded = BureauDiagSnapshot();
+        // Arrêt forcé en session, lancement bref sans vidéo, puis relance manuelle.
+        NSDictionary *crash = BureauDiagLirePrecedent(bounded, YES);
+        NSMutableDictionary *bref = [@{@"video": @[]} mutableCopy];
+        BureauDiagConserverInterruption(bref, crash);
+        NSDictionary *repris = BureauDiagLirePrecedent(bref, NO);
+        NSCAssert([repris[@"relayed"] boolValue] && [repris[@"crashed"] boolValue] &&
+                  [repris[@"snap"] isEqual:bounded], @"Session interrompue écrasée au redémarrage");
+        NSMutableDictionary *suivant = [NSMutableDictionary dictionary];
+        BureauDiagConserverInterruption(suivant, repris);
+        BureauDiagConserverInterruption(suivant, BureauDiagLirePrecedent(bounded, NO));
+        BureauDiagConserverInterruption(suivant, BureauDiagLirePrecedent(nil, YES));
+        NSCAssert(!suivant[@"interruption"], @"Journal récursif ou arrêt normal signalé");
+        suivant[@"video"] = @[@{@"rx": @1}];
+        BureauDiagConserverInterruption(suivant, crash);
+        NSCAssert(!suivant[@"interruption"], @"La nouvelle session doit rester prioritaire");
+        checkJSON(bref);
         NSDictionary *report = @{@"diag": bounded, @"prev": @{@"snap": first}, @"capture": @"test"};
         NSData *json = BureauDiagEncoderRapport(report);
         NSDictionary *sent = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];

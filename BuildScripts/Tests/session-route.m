@@ -2,11 +2,14 @@
 #import <Foundation/Foundation.h>
 #include <assert.h>
 #include <stdatomic.h>
+#import "../../AccioPC/Utility/BureauDiag.h"
 
 #define TARGET_OS_TV 0
 typedef struct { int identifier; } PunktfunkConnection;
 typedef struct { uint16_t active; } AccioPunktfunkPads;
 enum { PUNKTFUNK_STATUS_OK = 0, PUNKTFUNK_STATUS_CLOSED = -10 };
+static BureauEtape etape;
+void BureauDiagEtape(BureauEtape valeur) { assert(NSThread.isMainThread); etape = valeur; }
 #include "route-under-test.inc"
 
 @interface AccioParametresSession : NSObject
@@ -20,7 +23,7 @@ enum { PUNKTFUNK_STATUS_OK = 0, PUNKTFUNK_STATUS_CLOSED = -10 };
 @end
 static NSDictionary *screenReply;
 static unsigned screenRequests;
-static void BureauDiagEvent(NSString *name, NSDictionary *fields) { (void)name; (void)fields; }
+void BureauDiagEvent(NSString *name, NSDictionary *fields) { (void)name; (void)fields; }
 @interface BureauCanal : NSObject
 + (instancetype)shared;
 - (NSDictionary *)request:(NSDictionary *)message to:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout;
@@ -130,6 +133,7 @@ int main(void) {
         PunktfunkConnection handle = {42};
         PunktfunkConnection *expected = &handle;
         int (^input)(PunktfunkConnection *) = ^int(PunktfunkConnection *c) {
+            assert(etape == BureauEntree);
             assert(c == expected);
             ++calls;
             return 7;
@@ -137,6 +141,7 @@ int main(void) {
         assert(RouteInput(input) == PUNKTFUNK_STATUS_CLOSED && calls == 0);
         SelectInput(&handle);
         assert(RouteInput(input) == 7 && calls == 1);
+        assert(etape == BureauHorsRendu);
 
         // A consumer holding the handle must finish before detach returns.
         dispatch_semaphore_t entered = dispatch_semaphore_create(0);

@@ -13,6 +13,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <math.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 
 static const NSUInteger BUREAU_DIAG_MAX_EVENTS = 600;
 static const NSUInteger BUREAU_DIAG_MAX_VIDEO_WINDOWS = 360;
@@ -28,6 +30,14 @@ static unsigned long long bureauDiagFrameSequence;
 static NSDate *bureauDiagLaunchDate;
 static NSDictionary *bureauDiagPrevious;
 static BOOL bureauDiagKeyboardShown;
+static atomic_uint bureauEtape, bureauRecues, bureauDecodees, bureauAffichees;
+static atomic_bool bureauDiagActif;
+static atomic_uint bureauDiagCycle;
+
+void BureauDiagEtape(BureauEtape etape) { atomic_store_explicit(&bureauEtape, etape, memory_order_relaxed); }
+void BureauDiagReception(void) { atomic_fetch_add_explicit(&bureauRecues, 1, memory_order_relaxed); }
+void BureauDiagDecodage(void) { atomic_fetch_add_explicit(&bureauDecodees, 1, memory_order_relaxed); }
+void BureauDiagAffichage(void) { atomic_fetch_add_explicit(&bureauAffichees, 1, memory_order_relaxed); }
 
 static NSString *BureauDiagDir(void) {
     NSURL *support = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
@@ -192,12 +202,33 @@ void BureauDiagVideoFrame(NSDictionary *mesures) {
     BureauDiagAppendVideo(mesures, YES);
 }
 
+// Une relance en arrière-plan pour clore la connexion peut être suivie d'un second
+// lancement. Transmettre une seule fois la session interrompue, sans chaîne de journaux.
+static void BureauDiagConserverInterruption(NSMutableDictionary *snap, NSDictionary *precedent) {
+    NSDictionary *ancien = precedent[@"snap"];
+    if ([precedent[@"crashed"] boolValue] && ![precedent[@"relayed"] boolValue] &&
+        [ancien isKindOfClass:NSDictionary.class] && !ancien[@"interruption"] &&
+        ![snap[@"video"] count] && !snap[@"an"][@"main_unresponsive"] &&
+        ([ancien[@"video"] count] || ancien[@"an"][@"main_unresponsive"])) {
+        snap[@"interruption"] = ancien;
+    }
+}
+
+static NSDictionary *BureauDiagLirePrecedent(NSDictionary *snap, BOOL brutal) {
+    if (![snap isKindOfClass:NSDictionary.class]) return brutal ? @{@"crashed": @YES, @"snap": NSNull.null} : nil;
+    if ([snap[@"interruption"] isKindOfClass:NSDictionary.class]) {
+        return @{@"crashed": @YES, @"snap": snap[@"interruption"], @"relayed": @YES};
+    }
+    return @{@"crashed": @(brutal), @"snap": snap};
+}
+
 void BureauDiagPersist(void) {
     NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
     iso.formatOptions |= NSISO8601DateFormatWithFractionalSeconds;
     NSMutableDictionary *snap = [BureauDiagSnapshot() mutableCopy];
     snap[@"t0"] = [iso stringFromDate:bureauDiagLaunchDate ?: [NSDate date]];
     snap[@"saved"] = [iso stringFromDate:[NSDate date]];
+    BureauDiagConserverInterruption(snap, bureauDiagPrevious);
     NSData *data = [NSJSONSerialization dataWithJSONObject:snap options:0 error:nil];
     [data writeToFile:[BureauDiagDir() stringByAppendingPathComponent:@"precedent.json"] atomically:YES];
 }
@@ -248,13 +279,11 @@ void BureauDiagInstall(void) {
     BOOL crashed = [[NSFileManager defaultManager] fileExistsAtPath:[dir stringByAppendingPathComponent:@"en-cours"]];
     NSData *previous = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"precedent.json"]];
     NSDictionary *snap = previous != nil ? [NSJSONSerialization JSONObjectWithData:previous options:0 error:nil] : nil;
-    if (crashed || [snap isKindOfClass:[NSDictionary class]]) {
-        bureauDiagPrevious = @{@"crashed": @(crashed), @"snap": [snap isKindOfClass:[NSDictionary class]] ? snap : [NSNull null]};
-    }
+    bureauDiagPrevious = BureauDiagLirePrecedent(snap, crashed);
     BureauDiagSetRunningFlag(YES);
     BureauDiagEvent(@"launch", nil);
     if (crashed) {
-        BureauDiagAnomaly(@"crash_prev", @"L'appli s'est fermée brutalement à la dernière utilisation (plantage ou arrêt forcé). Son journal est joint au rapport.");
+        BureauDiagAnomaly(@"crash_prev", @"Fermeture brutale lors de la dernière utilisation.");
     }
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     NSDictionary *names = @{
@@ -266,6 +295,12 @@ void BureauDiagInstall(void) {
     for (NSString *name in names) {
         NSString *code = names[name];
         [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if ([name isEqual:UIApplicationDidBecomeActiveNotification]) {
+                atomic_store(&bureauDiagActif, true);
+            } else if ([name isEqual:UIApplicationWillResignActiveNotification]) {
+                atomic_store(&bureauDiagActif, false);
+                atomic_fetch_add(&bureauDiagCycle, 1);
+            }
             BureauDiagEvent(code, nil);
         }];
     }
@@ -310,26 +345,49 @@ void BureauDiagInstall(void) {
         BureauDiagEvent(@"orient", @{@"o": @([UIDevice currentDevice].orientation)});
     }];
 
-    // Main-thread freezes: every 0.5 s a background timer asks the main thread to answer
+    // Une seule sonde en vol. Sauver la preuve depuis la file de fond, sans attendre
+    // le déblocage de l'interface ni prendre le verrou vidéo. Le seuil reste 500 ms.
     static dispatch_source_t watch;
     watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
     dispatch_source_set_timer(watch, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC / 2, NSEC_PER_SEC / 20);
     static int ticks = 0;
+    static atomic_bool enAttente;
+    static BOOL signale;
+    static unsigned cycle, recues, decodees, affichees;
+    static NSTimeInterval envoi;
     dispatch_source_set_event_handler(watch, ^{
-        if (++ticks % 60 == 0) {
-            BureauDiagPersist();
-        }
-        NSTimeInterval sent = [NSProcessInfo processInfo].systemUptime;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground) {
-                return;
+        if (++ticks % 60 == 0) BureauDiagPersist();
+        if (!atomic_load(&bureauDiagActif)) return;
+        NSTimeInterval sent = NSProcessInfo.processInfo.systemUptime;
+        unsigned courant = atomic_load(&bureauDiagCycle);
+        if (atomic_load(&enAttente)) {
+            if (!signale && courant == cycle && sent - envoi >= .5) {
+                signale = YES;
+                BureauDiagEvent(@"main_stall", @{@"ms": @((sent - envoi) * 1000),
+                    @"stage": @(atomic_load(&bureauEtape)), @"rx": @(atomic_load(&bureauRecues) - recues),
+                    @"dec": @(atomic_load(&bureauDecodees) - decodees),
+                    @"disp": @(atomic_load(&bureauAffichees) - affichees)});
+                BureauDiagAnomaly(@"main_unresponsive", @"L’interface ne répond plus depuis au moins 500 ms.");
+                BureauDiagPersist();
             }
+            return;
+        }
+        cycle = courant;
+        signale = NO;
+        envoi = sent;
+        recues = atomic_load(&bureauRecues);
+        decodees = atomic_load(&bureauDecodees);
+        affichees = atomic_load(&bureauAffichees);
+        atomic_store(&enAttente, true);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            atomic_store(&enAttente, false);
+            if (courant != atomic_load(&bureauDiagCycle) || !atomic_load(&bureauDiagActif)) return;
             double lag = ([NSProcessInfo processInfo].systemUptime - sent) * 1000;
             if (lag > 100) {
                 BureauDiagStat(@"main_lag_ms", lag);
             }
             if (lag > 500) {
-                BureauDiagAnomaly(@"freeze", [NSString stringWithFormat:@"Interface bloquée %.0f ms (le fil principal ne répondait plus).", lag]);
+                BureauDiagEvent(@"main_resumed", @{@"ms": @(lag)});
             }
         });
     });

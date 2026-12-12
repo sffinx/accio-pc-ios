@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.11-alpha
+
+- L’affichage libère immédiatement les surfaces inutilisées pour réduire le risque de blocage en session.
+- Le diagnostic conserve la trace d’une interface figée même après une relance intermédiaire sans vidéo.
+
 ## 0.17.10-alpha
 
 - Une image décodée juste après le début du rafraîchissement peut encore être affichée pendant ce cycle si le temps de préparation le permet.

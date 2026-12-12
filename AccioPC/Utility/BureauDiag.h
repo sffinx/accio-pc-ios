@@ -21,6 +21,16 @@ BOOL BureauDiagKeyboardShown(void);
 // Seconds since the app started
 double BureauDiagUptime(void);
 
+// Repères indépendants du verrou de rendu, lisibles même si le fil principal ne répond plus.
+typedef NS_ENUM(unsigned, BureauEtape) {
+    BureauHorsRendu, BureauEcran, BureauSelection, BureauSurface, BureauConversion,
+    BureauSoumission, BureauMesures, BureauEntree
+};
+void BureauDiagEtape(BureauEtape etape);
+void BureauDiagReception(void);
+void BureauDiagDecodage(void);
+void BureauDiagAffichage(void);
+
 // Event: short code + small data (numbers and short strings)
 void BureauDiagEvent(NSString *code, NSDictionary *data);
 // Something wrong, counted per code; detail in French, readable by anyone
@@ -50,8 +60,7 @@ void BureauDiagReset(void);
 // Wall-clock time of the launch: event times (ms) are relative to it, so the PC can line them
 // up with its own logs
 NSDate *BureauDiagLaunchDate(void);
-// Journal of the previous run, kept on disk ({crashed, snap}); crashed = the app ended while in
-// front (crash or forced stop). nil if there is none.
+// Journal précédent. relayed signale une relance sans session entre l'arrêt brutal et ce rapport.
 NSDictionary *BureauDiagPrevious(void);
 // Writes the current journal to disk (done by itself every 30 s and when leaving the screen)
 void BureauDiagPersist(void);
