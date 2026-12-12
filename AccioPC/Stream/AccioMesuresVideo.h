@@ -14,6 +14,20 @@ static inline double AccioCadenceAffichage(double source, double maximum, int mo
     return mouvementLocal ? maximum : fmin(source, maximum);
 }
 
+// Rappel Metal sans pixels. N'utiliser le temps restant que si la préparation
+// et la soumission CPU mesurées tiennent avant l'échéance donnée par Metal.
+// Les deux instants sont locaux et monotones. Zéro signifie « créneau fermé ».
+static inline double AccioLimiteCreneau(double maintenant, double echeance, double cout) {
+    if (!isfinite(maintenant) || !isfinite(echeance) || !isfinite(cout) || cout <= 0)
+        return 0;
+    return echeance - cout > maintenant ? echeance - cout : 0;
+}
+
+static inline int AccioCreneauValide(uint64_t attendu, uint64_t courant,
+                                    double maintenant, double limite) {
+    return attendu == courant && limite > 0 && maintenant < limite;
+}
+
 // Après une reprise, le PC peut n’envoyer qu’une image si le bureau est immobile.
 // Une présentation refusée ne doit pas faire perdre cette unique image.
 static inline int AccioReprendrePremiereImage(uint64_t numero, uint64_t dernier,

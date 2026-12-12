@@ -32,7 +32,43 @@ static void cadence_sans_accroc(double source_hz, double ecran_hz, int variable)
     ++scenarios;
 }
 
+static void tester_creneau(double hz) {
+    const double periode = 1.0 / hz;
+    const double debut = 10, echeance = debut + periode;
+    const double cout = periode / 8;
+    const double limite = AccioLimiteCreneau(debut, echeance, cout);
+    assert(limite == echeance - cout);
+    assert(AccioCreneauValide(1, 1, debut + periode / 2, limite));
+    assert(!AccioCreneauValide(1, 2, debut + periode / 2, limite));
+    assert(!AccioCreneauValide(1, 1, limite, limite));
+    assert(!AccioCreneauValide(1, 1, echeance, limite));
+    assert(!AccioCreneauValide(1, 1, debut, 0));
+    assert(!AccioCreneauValide(1, 1, NAN, limite));
+    assert(!AccioLimiteCreneau(debut, echeance, 0));
+    assert(!AccioLimiteCreneau(debut, echeance, NAN));
+    assert(!AccioLimiteCreneau(debut, NAN, cout));
+    assert(!AccioLimiteCreneau(debut, debut, cout));
+    assert(!AccioLimiteCreneau(debut, echeance, periode * 2));
+    // Balayer toutes les phases entre deux rappels. Seules les images
+    // pouvant être préparées à temps utilisent le créneau déjà ouvert.
+    unsigned reprises = 0;
+    for (unsigned i = 1; i < 1000; ++i) {
+        double pret = debut + periode * i / 1000;
+        if (AccioCreneauValide(4, 4, pret, limite)) {
+            assert(pret + cout <= echeance);
+            ++reprises;
+        } else {
+            assert(pret + cout >= echeance - 1e-12);
+        }
+    }
+    assert(reprises == 874 || reprises == 875);
+    ++scenarios;
+}
+
 int main(void) {
+    const double cadences[] = {30, 50, 59.94, 60, 90, 100, 120, 144};
+    for (unsigned i = 0; i < sizeof(cadences) / sizeof(*cadences); ++i)
+        tester_creneau(cadences[i]);
     // Bureau immobile à la reprise : une seule image arrive, son drawable est abandonné.
     assert(AccioReprendrePremiereImage(42, 42, 0, 0));
     assert(!AccioReprendrePremiereImage(42, 42, 1, 0));

@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.10-alpha
+
+- Une image décodée juste après le début du rafraîchissement peut encore être affichée pendant ce cycle si le temps de préparation le permet.
+
 ## 0.17.9-alpha
 
 - Le défilement à deux doigts conserve la vitesse du geste au relâchement. L’inertie suit la cadence de la session et de l’écran.
