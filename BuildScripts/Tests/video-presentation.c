@@ -33,17 +33,6 @@ static void cadence_sans_accroc(double source_hz, double ecran_hz, int variable)
 }
 
 int main(void) {
-    // Une attente longue ne crée aucune file de demandes. Après la suspension
-    // et sur un bureau immobile, aucun retrait de texture inutile.
-    int enCours = 0;
-    assert(!AccioDemanderSurface(&enCours, 0, 1));
-    assert(!AccioDemanderSurface(&enCours, 1, 0));
-    assert(AccioDemanderSurface(&enCours, 1, 1));
-    for (int i = 0; i < 120; ++i) assert(!AccioDemanderSurface(&enCours, 1, 1));
-    enCours = 0;
-    assert(AccioDemanderSurface(&enCours, 1, 1));
-    ++scenarios;
-
     // Bureau immobile à la reprise : une seule image arrive, son drawable est abandonné.
     assert(AccioReprendrePremiereImage(42, 42, 0, 0));
     assert(!AccioReprendrePremiereImage(42, 42, 1, 0));
