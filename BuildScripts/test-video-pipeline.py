@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="accio-video-pipeline-") as temporary:
     compiler = shutil.which("clang") or shutil.which("cc")
     if not compiler:
         raise SystemExit("Tests vidéo non exécutés : compilateur C absent.")
-    for name in ("video-mesures", "video-presentation", "audio-flux"):
+    for name in ("video-mesures", "video-presentation", "audio-flux", "molette"):
         test = root / f"BuildScripts/Tests/{name}.c"
         if not test.exists():
             raise SystemExit(f"Test absent : {test.name}")

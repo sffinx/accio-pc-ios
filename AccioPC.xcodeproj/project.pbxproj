@@ -444,6 +444,13 @@
 			path = AccioSonde.h;
 			sourceTree = "<group>";
 		};
+		5D36700791A65E427145707D /* AccioMolette.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioMolette.h;
+			sourceTree = "<group>";
+		};
 		5E2C5C0F604BB4604E329905 /* AccioIdentiteSession.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -942,6 +949,7 @@
 				8F28622B489BF56908ECD15C /* AccioClavier.m */,
 				EAB4B98FCC4BF47996B461B4 /* AccioManettes.h */,
 				5F148680291C52EEC160661D /* AccioManettes.m */,
+				5D36700791A65E427145707D /* AccioMolette.h */,
 				FF7410F43E33351D0EC490EB /* AccioPasserelleSwift.h */,
 				65028430CE914BF8D54E9C11 /* AccioPaveTactile.h */,
 				A16E1A7D4464838C4BF8EB18 /* AccioPaveTactile.m */,

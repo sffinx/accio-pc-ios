@@ -1,6 +1,6 @@
 #include "../Compatibility/InstallationIdentity.h"
 #import "../Stream/StreamInput.h"
-// Accio PC — écran d'une session : l'image du PC, les entrées, la barre d'outils, les messages.
+// Accio PC, écran de session.
 
 #import "AccioEcranSession.h"
 #import "AccioAccueil.h"
@@ -12,6 +12,7 @@
 #import "AccioOutils.h"
 #import "AccioRoutes.h"
 #import "AccioPaveTactile.h"
+#import "../Input/AccioMolette.h"
 #import "../Utility/BureauDiag.h"
 #import "../Utility/BureauPalette.h"
 #import "../Utility/BureauMotion.h"
@@ -1804,12 +1805,14 @@ static id BureauSheetBlock(id block) {
     UILabel *_bureauDataLabel;
     CGFloat _bureauWheelStartDistance;
     CGFloat _bureauWheelStartZoom;
-    CGPoint _bureauWheelTravel;
+    CGPoint _bureauWheelPrevious;
     int _bureauWheelMode; // 0 = undecided, 1 = scroll, 2 = zoom
     CADisplayLink *_bureauWheelFling;
     CGPoint _bureauWheelVelocity;   // screen points per second, after the fingers lift
     CFTimeInterval _bureauWheelLastTick;
     CGPoint _bureauWheelRemainder;  // sub-unit wheel amounts carried to the next event
+    double _moletteDebut, _moletteDernier, _moletteIntervalleMax, _moletteFinIntervalle;
+    NSUInteger _moletteEnvois, _moletteRefus;
     UIButton *_bureauMuteButton;
     NSTimer *_bureauDataTimer;
     NSMutableDictionary<NSString *, NSNumber *> *_bureauIfLast; // last counter per interface
@@ -3332,29 +3335,38 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     return hypot(a.x - b.x, a.y - b.y);
 }
 
-// Like Chrome Remote Desktop (remoting/client/ui/gesture_interpreter.cc): the finger movement
-// is mapped to the desktop (divided by the zoom) and sent as wheel; after the fingers lift,
-// the scroll goes on with a fling that slows down exponentially (time constant 250 ms).
-static const CGFloat BUREAU_WHEEL_PER_POINT = 10;       // 120 = one notch every 12 points
-static const CFTimeInterval BUREAU_SCROLL_FLING_T = 0.25;
-static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
-
 - (void)bureauSendWheel:(CGPoint)screenDelta {
-    CGFloat zoom = MAX(_scrollView.zoomScale, 1);
-    CGFloat dy = screenDelta.y / zoom * BUREAU_WHEEL_PER_POINT + _bureauWheelRemainder.y;
-    CGFloat dx = -screenDelta.x / zoom * BUREAU_WHEEL_PER_POINT + _bureauWheelRemainder.x;
-    short vertical = (short)MAX(MIN(trunc(dy), 32767), -32767);
-    short horizontal = (short)MAX(MIN(trunc(dx), 32767), -32767);
-    _bureauWheelRemainder = CGPointMake(dx - horizontal, dy - vertical);
-    if (vertical != 0) {
-        AccioSendHighResScrollEvent(vertical);
+    double zoom = _scrollView.zoomScale;
+    short vertical = AccioUnitesMolette(screenDelta.y, zoom, &_bureauWheelRemainder.y);
+    short horizontal = AccioUnitesMolette(-screenDelta.x, zoom, &_bureauWheelRemainder.x);
+    if (!vertical && !horizontal) return;
+    double maintenant = BureauDiagUptime();
+    if (!_moletteEnvois) {
+        _moletteDebut = maintenant;
+    } else if (maintenant - _moletteDernier > _moletteIntervalleMax) {
+        _moletteIntervalleMax = maintenant - _moletteDernier;
+        _moletteFinIntervalle = maintenant;
     }
-    if (horizontal != 0) {
-        AccioSendHighResHScrollEvent(horizontal);
-    }
+    _moletteDernier = maintenant;
+    ++_moletteEnvois;
+    if (vertical && AccioSendHighResScrollEvent(vertical) != 0) ++_moletteRefus;
+    if (horizontal && AccioSendHighResHScrollEvent(horizontal) != 0) ++_moletteRefus;
+}
+
+// Un bilan par phase, sans position, direction ni contenu du bureau.
+- (void)publierMesuresMolette {
+    if (!_moletteEnvois) return;
+    BureauDiagEvent(@"wheel", @{@"inertia":@(_bureauWheelFling != nil),
+        @"start_ms":@(_moletteDebut * 1000), @"end_ms":@(_moletteDernier * 1000),
+        @"gap_ms":@(_moletteIntervalleMax * 1000), @"gap_end_ms":@(_moletteFinIntervalle * 1000),
+        @"sent":@(_moletteEnvois),
+        @"failed":@(_moletteRefus)});
+    _moletteEnvois = _moletteRefus = 0;
+    _moletteIntervalleMax = _moletteFinIntervalle = 0;
 }
 
 - (void)bureauStopWheelFling {
+    [self publierMesuresMolette];
     [_bureauWheelFling invalidate];
     _bureauWheelFling = nil;
 }
@@ -3384,16 +3396,17 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
 }
 
 - (void)bureauWheelFlingTick:(CADisplayLink *)link {
-    CFTimeInterval now = link.timestamp;
-    CFTimeInterval dt = MIN(now - _bureauWheelLastTick, 0.05);
+    if (link != _bureauWheelFling) return;
+    // Même horloge qu’au relâchement. Le dernier rafraîchissement peut
+    // précéder ce relâchement et inverser le premier pas.
+    CFTimeInterval now = CACurrentMediaTime();
+    CFTimeInterval dt = now - _bureauWheelLastTick;
+    if (dt <= 0) return;
     _bureauWheelLastTick = now;
-    CGFloat decay = exp(-dt / BUREAU_SCROLL_FLING_T);
-    // Distance covered during dt by v(t) = v0 * e^(-t/T)
-    CGPoint step = CGPointMake(_bureauWheelVelocity.x * BUREAU_SCROLL_FLING_T * (1 - decay),
-                               _bureauWheelVelocity.y * BUREAU_SCROLL_FLING_T * (1 - decay));
-    _bureauWheelVelocity = CGPointMake(_bureauWheelVelocity.x * decay, _bureauWheelVelocity.y * decay);
+    CGPoint step = CGPointMake(AccioPasMolette(&_bureauWheelVelocity.x, dt),
+                               AccioPasMolette(&_bureauWheelVelocity.y, dt));
     [self bureauSendWheel:step];
-    if (hypot(_bureauWheelVelocity.x, _bureauWheelVelocity.y) < BUREAU_SCROLL_FLING_MIN) {
+    if (_bureauWheelVelocity.x == 0 && _bureauWheelVelocity.y == 0) {
         [self bureauStopWheelFling];
     }
 }
@@ -3404,9 +3417,10 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         _bureauWheelMode = 0;
         _bureauWheelStartDistance = BureauTouchDistance(pan);
         _bureauWheelStartZoom = _scrollView.zoomScale;
-        _bureauWheelTravel = CGPointZero;
+        // Réinitialiser la translation UIKit efface aussi la vitesse utilisée
+        // pour l’inertie. Conserver le cumul du geste dans le repère de la fenêtre.
+        _bureauWheelPrevious = [pan translationInView:nil];
         _bureauWheelRemainder = CGPointZero;
-        [pan setTranslation:CGPointZero inView:nil];
         return;
     }
     if (pan.state != UIGestureRecognizerStateChanged) {
@@ -3418,13 +3432,17 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             [_scrollView setContentOffset:CGPointZero animated:YES];
         }
         if (_bureauWheelMode == 1) {
+            [self publierMesuresMolette];
             if (pan.state == UIGestureRecognizerStateEnded) {
                 CGPoint v = [pan velocityInView:nil];
                 // Keep only the main direction, like the wheel itself
                 v = fabs(v.y) >= fabs(v.x) ? CGPointMake(0, v.y) : CGPointMake(v.x, 0);
-                if (hypot(v.x, v.y) > BUREAU_SCROLL_FLING_MIN * 4) {
+                if (hypot(v.x, v.y) > AccioFinMolette * 4) {
                     _bureauWheelVelocity = v;
                     _bureauWheelFling = [CADisplayLink displayLinkWithTarget:self selector:@selector(bureauWheelFlingTick:)];
+                    UIScreen *ecran = self.view.window.screen ?: UIScreen.mainScreen;
+                    float cadence = MAX(1, MIN(ecran.maximumFramesPerSecond, self.streamConfig.imagesParSeconde));
+                    _bureauWheelFling.preferredFrameRateRange = CAFrameRateRangeMake(cadence, cadence, cadence);
                     _bureauWheelLastTick = CACurrentMediaTime();
                     [_bureauWheelFling addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
                 }
@@ -3433,13 +3451,11 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
         _bureauWheelMode = 0;
         return;
     }
-    CGPoint t = [pan translationInView:nil];
-    [pan setTranslation:CGPointZero inView:nil];
+    CGPoint total = [pan translationInView:nil];
+    CGPoint t = CGPointMake(total.x - _bureauWheelPrevious.x, total.y - _bureauWheelPrevious.y);
 
     if (_bureauWheelMode == 0) {
-        _bureauWheelTravel.x += t.x;
-        _bureauWheelTravel.y += t.y;
-        CGFloat travel = hypot(_bureauWheelTravel.x, _bureauWheelTravel.y);
+        CGFloat travel = hypot(t.x, t.y);
         CGFloat spread = fabs(BureauTouchDistance(pan) - _bureauWheelStartDistance);
         // Zoom recognised after 18 points of spread (30 up to 0.8.3: it started late)
         if (spread > 18 && spread > travel * 1.5) {
@@ -3447,7 +3463,6 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
             _bureauWheelStartDistance = BureauTouchDistance(pan); // no jump when zoom starts
         } else if (travel > 8 && travel > spread * 1.5) {
             _bureauWheelMode = 1; // fingers move together: wheel
-            t = _bureauWheelTravel;
         } else {
             return; // nothing moves until the gesture is clear
         }
@@ -3473,6 +3488,7 @@ static const CGFloat BUREAU_SCROLL_FLING_MIN = 40;       // points per second
     if (_bureauWheelMode != 1) {
         return;
     }
+    _bureauWheelPrevious = total;
     // Main direction only, so a vertical scroll does not drift sideways
     [self bureauSendWheel:(fabs(t.y) >= fabs(t.x) ? CGPointMake(0, t.y) : CGPointMake(t.x, 0))];
 }

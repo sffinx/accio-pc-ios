@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.9-alpha
+
+- Le défilement à deux doigts conserve la vitesse du geste au relâchement. L’inertie suit la cadence de la session et de l’écran.
+- Le diagnostic distingue le défilement sous les doigts de sa poursuite après le geste.
+
 ## 0.17.8-alpha
 
 - Retour au rendu direct de Metal pour corriger la baisse de fluidité de la 0.17.7.
