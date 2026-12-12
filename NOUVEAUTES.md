@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.12-alpha
+
+- À 120 Hz, le rendu dispose d’une surface pour préparer l’image suivante pendant que l’écran termine les précédentes.
+- À 60 images/s sur un écran 120 Hz, l’app peut présenter plus tôt une image arrivée entre deux rafraîchissements.
+- Le diagnostic distingue les intervalles longs et les images écartées après leur envoi à Metal.
+
 ## 0.17.11-alpha
 
 - L’affichage libère immédiatement les surfaces inutilisées pour réduire le risque de blocage en session.

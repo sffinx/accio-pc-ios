@@ -10,8 +10,14 @@ static inline double AccioDimensionTexture(double source, double points, double 
     return isfinite(source) && source >= 1 ? ceil(source) : fmax(1, ceil(points * echelle));
 }
 
-static inline double AccioCadenceAffichage(double source, double maximum, int mouvementLocal) {
-    return mouvementLocal ? maximum : fmin(source, maximum);
+// Prendre la dernière image deux fois par période si la dalle offre ce multiple
+// exact. Une arrivée de part et d’autre d’un top ne coûte plus une période entière.
+// La fréquence du flux et la vitesse des gestes restent indépendantes de ce choix.
+static inline double AccioCadencePreferee(double source, double maximum, int mouvementLocal) {
+    if (mouvementLocal) return maximum;
+    double doubleCadence = 2 * source;
+    if (doubleCadence > 0 && doubleCadence <= maximum && fmod(maximum, doubleCadence) == 0) return doubleCadence;
+    return fmin(source, maximum);
 }
 
 // Après une reprise, le PC peut n’envoyer qu’une image si le bureau est immobile.

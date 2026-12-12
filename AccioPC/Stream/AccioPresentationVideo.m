@@ -68,6 +68,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     uint64_t _dernierReassemblageNs, _reprisesPresentation;
     double _ecartReassemblageMs, _finEcartMs, _ageApresEcartMs;
     uint64_t _recues, _decodees, _entrees, _presentees;
+    uint64_t _intervalles, _intervallesLongs;
+    AccioDistributionVideo _avanceCible, _avanceAbandon;
     uint64_t _abandonFile, _abandonVT, _abandonAffichage, _retenues, _rappelsEcran, _accrocs;
     uint64_t _ciblesValides, _ciblesManquees, _creneauxManques, _ptsEgaux, _ptsRecule;
     uint32_t _attenteAUMax;
@@ -114,7 +116,10 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _couche.pixelFormat = MTLPixelFormatBGRA8Unorm;
     _couche.colorspace = _couleursSDR;
     _couche.framebufferOnly = NO; // Core Image encode ses conversions sur le GPU.
-    _couche.maximumDrawableCount = 2;
+    // CAMetalDisplayLink peut fournir la surface deux rafraîchissements avant
+    // sa cible. Une surface est à l’écran, une attend la bascule, la troisième
+    // sert au rendu en cours. Toujours une seule image décodée en attente.
+    _couche.maximumDrawableCount = 3;
     _couche.opaque = YES;
     _couche.backgroundColor = UIColor.blackColor.CGColor;
     CGSize taille = vue.bounds.size;
@@ -142,8 +147,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 - (void)ajusterEcran {
     UIScreen *ecran = _vue.window.screen ?: UIScreen.mainScreen;
     double maximum = MAX(1, ecran.maximumFramesPerSecond);
-    double frequence = AccioCadenceAffichage(_imagesParSeconde, maximum, 0);
-    double preferee = AccioCadenceAffichage(_imagesParSeconde, maximum, _vue.curseurLocalActif);
+    double frequence = MIN(_imagesParSeconde, maximum);
+    double preferee = AccioCadencePreferee(_imagesParSeconde, maximum, _vue.curseurLocalActif);
     if (_couche.contentsScale != ecran.scale) _couche.contentsScale = ecran.scale;
     CGSize taille = _couche.bounds.size, source = _vue.bureauVideoSize;
     CGSize pixels = CGSizeMake(AccioDimensionTexture(source.width, taille.width, ecran.scale),
@@ -180,7 +185,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         [faible publierMesures];
     }];
     [NSRunLoop.mainRunLoop addTimer:_mesures forMode:NSRunLoopCommonModes];
-    BureauDiagEvent(@"renderer", @{@"path":@"vt_metal_ci", @"clock":@"CAMetalDisplayLink", @"metric":@"presentedTime", @"schema":@2});
+    BureauDiagEvent(@"renderer", @{@"path":@"vt_metal_ci", @"clock":@"CAMetalDisplayLink",
+        @"metric":@"presentedTime", @"schema":@2, @"drawable_count":@(_couche.maximumDrawableCount)});
 }
 
 - (void)arreter {
@@ -538,7 +544,9 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
                         marge:(double)marge periode:(double)periode {
     [_verrou lock];
     if (!_active || _suspendue || image->generation != _generation) { [_verrou unlock]; return; }
+    double avance = (cible - image->soumission) * 1000;
     if (!isfinite(instant) || instant <= 0) {
+        AccioMesurerDuree(&_avanceAbandon, avance);
         ++_abandonAffichage;
         // Metal peut écarter le premier drawable pendant le retour au premier plan.
         // Le prochain rappel reprend ces pixels seulement tant qu’ils sont les plus
@@ -551,6 +559,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         return;
     }
     ++_presentees;
+    AccioMesurerDuree(&_avanceCible, avance);
     BureauDiagAffichage();
     if (image->decodage > 0) AccioMesurerDuree(&_avantSoumission, (image->soumission - image->decodage) * 1000);
     AccioMesurerDuree(&_apresSoumission, (instant - image->soumission) * 1000);
@@ -558,6 +567,12 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     AccioMesurePresentation mesure = AccioEvaluerPresentation(instant, _dernierAffichage,
         cible, echeance, image->disponible, periode, marge);
     double ecart = mesure.ecart;
+    // Comptage brut, y compris les silences en amont. Garder séparément
+    // les accrocs imputables à une image déjà prête pour une échéance.
+    if (ecart > 0) {
+        ++_intervalles;
+        if (ecart > 1.5 * periode) ++_intervallesLongs;
+    }
     BOOL accroc = mesure.accroc;
     _ciblesValides += mesure.valide;
     _ciblesManquees += mesure.cibleManquee;
@@ -617,6 +632,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     UIScreen *ecran = _vue.window.screen ?: UIScreen.mainScreen;
     NSInteger maximum = ecran.maximumFramesPerSecond;
     CGSize surface = _couche.drawableSize;
+    float preferee = _horloge.preferredFrameRateRange.preferred;
     [_verrou lock];
     double dt = maintenant - _debutFenetre;
     if (!_active || _suspendue || dt < .05) { [_verrou unlock]; return; }
@@ -653,6 +669,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         @"rx_silence_ms":@((maintenant - (_derniereReception > 0 ? _derniereReception : _origineReception)) * 1000),
         @"dt":@(dt), @"rx":@(_recues), @"dec":@(_decodees), @"pres_in":@(_entrees),
         @"disp":@(_presentees), @"queue_drop":@(_abandonFile), @"vt_drop":@(_abandonVT),
+        @"disp_intervals":@(_intervalles), @"disp_long_intervals":@(_intervallesLongs),
+        @"tick_preferred_hz":@(preferee),
         @"disp_drop":@(_abandonAffichage), @"recovery_hold":@(_retenues),
         @"rx_fps":@(_recues / dt), @"dec_fps":@(_decodees / dt), @"disp_fps":@(_presentees / dt),
         @"tick_hz":@(_rappelsEcran / dt), @"screen_max_hz":@(maximum),
@@ -668,6 +686,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     } mutableCopy];
     AccioAjouterDistribution(mesures, @"dec_to_submit_ms", _avantSoumission);
     AccioAjouterDistribution(mesures, @"submit_to_disp_ms", _apresSoumission);
+    AccioAjouterDistribution(mesures, @"shown_lead_ms", _avanceCible);
+    AccioAjouterDistribution(mesures, @"dropped_lead_ms", _avanceAbandon);
     AccioAjouterDistribution(mesures, @"decode_ms", _dureeDecodage);
     AccioAjouterDistribution(mesures, @"dec_to_disp_ms", _dureeAffichage);
     AccioAjouterDistribution(mesures, @"pull_to_disp_ms", _dureeTotale);
@@ -695,6 +715,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 // ne doit jamais être comptée dans la première seconde de reprise.
 - (void)reinitialiserMesures {
     _recues = _decodees = _entrees = _presentees = 0;
+    _intervalles = _intervallesLongs = 0;
+    _avanceCible = _avanceAbandon = (AccioDistributionVideo){0};
     _abandonFile = _abandonVT = _abandonAffichage = _retenues = _rappelsEcran = _accrocs = 0;
     _ciblesValides = _ciblesManquees = _creneauxManques = _ptsEgaux = _ptsRecule = 0;
     _attenteAUMax = 0;

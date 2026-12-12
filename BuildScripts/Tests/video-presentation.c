@@ -4,6 +4,34 @@
 
 static int scenarios;
 
+// Une image disponible juste après un top, la suivante juste avant le prochain.
+// Simuler la place unique du présentateur, sans rejouer une image sur un top vide.
+static int soumissions(double source, double cadence, double phase) {
+    int total = 0, prochaine = 0;
+    for (int top = 0; top <= (int)cadence + 1; ++top) {
+        int avant = prochaine;
+        while (prochaine < (int)source) {
+            double arrivee = (prochaine + phase + (prochaine % 2 ? -.10 : .10)) / source;
+            if (arrivee > top / cadence) break;
+            ++prochaine;
+        }
+        if (prochaine > avant) ++total;
+    }
+    return total;
+}
+
+static void arrivees_irregulieres(double source, double maximum) {
+    double cadence = AccioCadencePreferee(source, maximum, 0);
+    int anciennes = 0, nouvelles = 0;
+    for (int i = 0; i < 100; ++i) {
+        double phase = (i + .5) / 100;
+        anciennes += soumissions(source, source, phase);
+        nouvelles += soumissions(source, cadence, phase);
+    }
+    assert(anciennes < nouvelles && nouvelles == 100 * (int)source);
+    ++scenarios;
+}
+
 static void cadence_sans_accroc(double source_hz, double ecran_hz, int variable) {
     double cible = 10, precedente = 0, prochaine_image = 10.001;
     unsigned affichees = 0;
@@ -51,10 +79,17 @@ int main(void) {
     assert(AccioDimensionTexture(1920, 768, 2) == 1920);
     assert(AccioDimensionTexture(NAN, 390, 3) == 1170);
     assert(AccioDimensionTexture(0, 0, 2) == 1);
-    assert(AccioCadenceAffichage(60, 120, 0) == 60);
-    assert(AccioCadenceAffichage(60, 120, 1) == 120);
-    assert(AccioCadenceAffichage(120, 60, 1) == 60);
-    assert(AccioCadenceAffichage(90, 120, 0) == 90);
+    assert(AccioCadencePreferee(60, 120, 0) == 120);
+    assert(AccioCadencePreferee(60, 120, 1) == 120);
+    assert(AccioCadencePreferee(120, 60, 1) == 60);
+    assert(AccioCadencePreferee(120, 120, 0) == 120);
+    assert(AccioCadencePreferee(60, 60, 0) == 60);
+    assert(AccioCadencePreferee(90, 120, 0) == 90);
+    assert(AccioCadencePreferee(30, 120, 1) == 120);
+    assert(AccioCadencePreferee(30, 120, 0) == 60);
+    assert(AccioCadencePreferee(24, 120, 0) == 24);
+    arrivees_irregulieres(60, 120);
+    arrivees_irregulieres(30, 60);
     ++scenarios;
     for (unsigned source = 0; source < 3; ++source) {
         const double frequences[] = {60, 100, 120};
