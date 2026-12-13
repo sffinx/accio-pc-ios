@@ -10,6 +10,7 @@
 //
 
 #import <Foundation/Foundation.h>
+#include "AccioTraceVideo.h"
 
 // Réglage « Secouer pour signaler » (activé par défaut : la clé dit qu'il est coupé)
 #define BureauDiagShakeOffKey @"AccioSecousseCoupee"
@@ -40,7 +41,7 @@ void BureauDiagAnomaly(NSString *code, NSString *detail);
 void BureauDiagStat(NSString *code, double value);
 
 // Fenêtre vidéo commune aux étapes réception/décodage/présentation, une fois par seconde.
-// 360 fenêtres conservées, indépendantes des 600 événements. Au plus 128 champs par fenêtre.
+// 360 fenêtres conservées, indépendantes des 600 événements. Au plus 176 champs par fenêtre.
 // Dictionnaire plat de nombres
 // finis ou NSNull (mesure indisponible), clés techniques uniquement : jamais de texte,
 // image, coordonnées d'entrée, identifiant d'appareil ni adresse. Une valeur refusée devient
@@ -48,7 +49,7 @@ void BureauDiagStat(NSString *code, double value);
 void BureauDiagVideoWindow(NSDictionary *mesures);
 // Exemple d'image anormale seulement, choisi par l'appelant ; 64 derniers conservés.
 // Même format et horloge que les fenêtres. Ne pas appeler pour chaque image normale.
-void BureauDiagVideoFrame(NSDictionary *mesures);
+void BureauDiagVideoFrame(AccioTraceVideo image);
 
 // { "ev": [[ms, code, data?]...], "an": {code: {n, d, t}}, "st": {code: [n, min, max, avg, last]},
 //   "video_schema": 2, "video": [{t_ms, seq, ...}], "video_frames": [{t_ms, seq, ...}] }

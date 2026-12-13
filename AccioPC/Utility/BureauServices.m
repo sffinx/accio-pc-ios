@@ -6,6 +6,7 @@
 #pragma mark - Accio PC diagnostics (BureauDiag.h)
 
 #import "BureauDiag.h"
+#include <os/lock.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <sys/select.h>
@@ -18,7 +19,6 @@
 
 static const NSUInteger BUREAU_DIAG_MAX_EVENTS = 600;
 static const NSUInteger BUREAU_DIAG_MAX_VIDEO_WINDOWS = 360;
-static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FRAMES = 64;
 // La fenêtre complète comprend aussi les mesures natives et les distributions.
 // Limite vérifiée contre les producteurs par le test du diagnostic.
 static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FIELDS = 176;
@@ -27,9 +27,9 @@ static NSMutableArray *bureauDiagEvents;
 static NSMutableDictionary *bureauDiagAnomalies;
 static NSMutableDictionary *bureauDiagStats;
 static NSMutableArray *bureauDiagVideoWindows;
-static NSMutableArray *bureauDiagVideoFrames;
+static AccioTracesVideo bureauDiagVideoFrames;
+static os_unfair_lock bureauDiagTraceLock = OS_UNFAIR_LOCK_INIT;
 static unsigned long long bureauDiagVideoSequence;
-static unsigned long long bureauDiagFrameSequence;
 static NSDate *bureauDiagLaunchDate;
 static NSDictionary *bureauDiagPrevious;
 static BOOL bureauDiagKeyboardShown;
@@ -76,7 +76,6 @@ static dispatch_queue_t BureauDiagQueue(void) {
         bureauDiagAnomalies = [NSMutableDictionary dictionary];
         bureauDiagStats = [NSMutableDictionary dictionary];
         bureauDiagVideoWindows = [NSMutableArray array];
-        bureauDiagVideoFrames = [NSMutableArray array];
     });
     return queue;
 }
@@ -99,8 +98,10 @@ void BureauDiagReset(void) {
         [bureauDiagAnomalies removeAllObjects];
         [bureauDiagStats removeAllObjects];
         [bureauDiagVideoWindows removeAllObjects];
-        [bureauDiagVideoFrames removeAllObjects];
-        bureauDiagVideoSequence = bureauDiagFrameSequence = 0;
+        os_unfair_lock_lock(&bureauDiagTraceLock);
+        bureauDiagVideoFrames = (AccioTracesVideo){0};
+        os_unfair_lock_unlock(&bureauDiagTraceLock);
+        bureauDiagVideoSequence = 0;
     });
 }
 
@@ -187,26 +188,46 @@ static NSDictionary *BureauDiagVideoEntry(NSDictionary *mesures, long long times
     return [entry copy];
 }
 
-static void BureauDiagAppendVideo(NSDictionary *mesures, BOOL frame) {
+void BureauDiagVideoWindow(NSDictionary *mesures) {
     NSDictionary *entry = BureauDiagVideoEntry(mesures, BureauDiagNow());
     dispatch_async(BureauDiagQueue(), ^{
         NSMutableDictionary *numbered = [entry mutableCopy];
-        numbered[@"seq"] = frame ? @(++bureauDiagFrameSequence) : @(++bureauDiagVideoSequence);
-        NSMutableArray *entries = frame ? bureauDiagVideoFrames : bureauDiagVideoWindows;
-        NSUInteger capacity = frame ? BUREAU_DIAG_MAX_VIDEO_FRAMES : BUREAU_DIAG_MAX_VIDEO_WINDOWS;
-        [entries addObject:[numbered copy]];
-        if (entries.count > capacity) {
-            [entries removeObjectsInRange:NSMakeRange(0, entries.count - capacity)];
+        numbered[@"seq"] = @(++bureauDiagVideoSequence);
+        [bureauDiagVideoWindows addObject:[numbered copy]];
+        if (bureauDiagVideoWindows.count > BUREAU_DIAG_MAX_VIDEO_WINDOWS) {
+            [bureauDiagVideoWindows removeObjectAtIndex:0];
         }
     });
 }
 
-void BureauDiagVideoWindow(NSDictionary *mesures) {
-    BureauDiagAppendVideo(mesures, NO);
+void BureauDiagVideoFrame(AccioTraceVideo image) {
+    long long instant = BureauDiagNow();
+    os_unfair_lock_lock(&bureauDiagTraceLock);
+    AccioNoterTrace(&bureauDiagVideoFrames, image, instant);
+    os_unfair_lock_unlock(&bureauDiagTraceLock);
 }
 
-void BureauDiagVideoFrame(NSDictionary *mesures) {
-    BureauDiagAppendVideo(mesures, YES);
+// Construire les dictionnaires seulement pour les exemples conservés. Le verrou
+// ne couvre que la copie des scalaires, jamais les allocations ni la validation.
+static NSArray *BureauDiagVideoSamples(const AccioTracesVideo *journal) {
+    NSMutableArray *resultat = [NSMutableArray arrayWithCapacity:AccioCapaciteTraces];
+    for (uint64_t i = AccioDebutTraces(journal); i < journal->total; ++i) {
+        const AccioEchantillonVideo *trace = &journal->traces[i % AccioCapaciteTraces];
+        AccioTraceVideo f = trace->image;
+        NSMutableDictionary *entry = [BureauDiagVideoEntry(@{
+            @"n":@(f.numero), @"pts_ns":@(f.pts), @"generation":@(f.generation),
+            @"session_start_ms":@(f.session),
+            @"pull_ms":f.recue ? @(f.retrait) : (id)NSNull.null,
+            @"dec_ms":f.decodee ? @(f.decodage) : (id)NSNull.null,
+            @"submit_ms":@(f.soumission), @"present_ms":@(f.affichage),
+            @"target_ms":@(f.cible), @"deadline_ms":@(f.echeance), @"gap_ms":@(f.ecart),
+            @"ready_ms":@(f.disponible), @"margin_ms":@(f.marge),
+            @"target_miss":@(f.cibleManquee), @"eligible_gap":@(f.creneauManque)
+        }, trace->instant) mutableCopy];
+        entry[@"seq"] = @(i + 1);
+        [resultat addObject:[entry copy]];
+    }
+    return [resultat copy];
 }
 
 // Une relance en arrière-plan pour clore la connexion peut être suivie d'un second
@@ -241,8 +262,12 @@ void BureauDiagPersist(void) {
 }
 
 NSDictionary *BureauDiagSnapshot(void) {
-    __block NSDictionary *snapshot;
+    __block NSMutableDictionary *snapshot;
+    __block AccioTracesVideo traces;
     dispatch_sync(BureauDiagQueue(), ^{
+        os_unfair_lock_lock(&bureauDiagTraceLock);
+        traces = bureauDiagVideoFrames;
+        os_unfair_lock_unlock(&bureauDiagTraceLock);
         NSMutableDictionary *stats = [NSMutableDictionary dictionaryWithCapacity:bureauDiagStats.count];
         [bureauDiagStats enumerateKeysAndObjectsUsingBlock:^(NSString *code, NSArray *raw, BOOL *stop) {
             (void)stop;
@@ -250,11 +275,11 @@ NSDictionary *BureauDiagSnapshot(void) {
                 @(BureauDiagRound([raw[2] doubleValue])), @(BureauDiagRound([raw[3] doubleValue])),
                 @(BureauDiagRound([raw[4] doubleValue]))];
         }];
-        snapshot = @{@"ev": [bureauDiagEvents copy], @"an": [bureauDiagAnomalies copy], @"st": [stats copy],
-            @"video_schema": @2, @"video": [bureauDiagVideoWindows copy],
-            @"video_frames": [bureauDiagVideoFrames copy]};
+        snapshot = [@{@"ev": [bureauDiagEvents copy], @"an": [bureauDiagAnomalies copy], @"st": [stats copy],
+            @"video_schema": @2, @"video": [bureauDiagVideoWindows copy]} mutableCopy];
     });
-    return snapshot;
+    snapshot[@"video_frames"] = BureauDiagVideoSamples(&traces);
+    return [snapshot copy];
 }
 
 NSData *BureauDiagEncoderRapport(NSDictionary *rapport) {

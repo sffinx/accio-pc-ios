@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
+#include <os/lock.h>
+#include "AccioTraceVideo.h"
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -39,7 +41,7 @@ int main(void) {
 
         for (unsigned i = 0; i < 601; i++) BureauDiagEvent(@"essai", @{@"n": @(i)});
         for (unsigned i = 0; i < 365; i++) BureauDiagVideoWindow(@{@"rx": @(i), @"dt": @1.0});
-        for (unsigned i = 0; i < 70; i++) BureauDiagVideoFrame(@{@"n": @(i)});
+        for (unsigned i = 0; i < 70; i++) BureauDiagVideoFrame((AccioTraceVideo){.numero=i});
         NSDictionary *bounded = BureauDiagSnapshot();
         // Arrêt forcé en session, lancement bref sans vidéo, puis relance manuelle.
         NSDictionary *crash = BureauDiagLirePrecedent(bounded, YES);
@@ -93,11 +95,11 @@ int main(void) {
                   [copied[@"t_ms"] longLongValue] >= 0,
                   @"Dictionnaire de l'appelant conservé, ou champs réservés écrasés");
 
-        BureauDiagVideoFrame(@{@"pts_ns": @(18446744073709551615ULL), @"absente": NSNull.null,
+        BureauDiagVideoWindow(@{@"pts_ns": @(18446744073709551615ULL), @"absente": NSNull.null,
             @"nan": @(NAN), @"inf": @(INFINITY), @"texte": @"contenu à ne pas conserver",
             @"tableau": @[@1, @2], @"cle incorrecte": @1});
         NSDictionary *invalid = BureauDiagSnapshot();
-        NSDictionary *sample = [invalid[@"video_frames"] lastObject];
+        NSDictionary *sample = [invalid[@"video"] lastObject];
         NSCAssert([sample[@"pts_ns"] unsignedLongLongValue] == 18446744073709551615ULL,
                   @"Horodatage 64 bits arrondi en double");
         NSCAssert(sample[@"absente"] == NSNull.null && sample[@"nan"] == NSNull.null &&
@@ -106,6 +108,21 @@ int main(void) {
                   [sample[@"invalid_fields"] unsignedIntValue] == 5,
                   @"Valeur refusée rendue plausible, ou contenu libre conservé");
         checkJSON(invalid);
+        BureauDiagVideoFrame((AccioTraceVideo){.numero=70, .pts=UINT64_MAX, .generation=3,
+            .session=501, .decodee=1, .decodage=1.5, .soumission=3, .affichage=17, .cible=7,
+            .echeance=8, .ecart=9, .disponible=2, .marge=.25, .cibleManquee=1});
+        NSDictionary *trace = [BureauDiagSnapshot()[@"video_frames"] lastObject];
+        NSDictionary *attendu = @{@"n":@70, @"pts_ns":@(UINT64_MAX), @"generation":@3,
+            @"session_start_ms":@501, @"pull_ms":NSNull.null, @"dec_ms":@1.5, @"submit_ms":@3,
+            @"present_ms":@17, @"target_ms":@7, @"deadline_ms":@8, @"gap_ms":@9, @"ready_ms":@2,
+            @"margin_ms":@0.25, @"target_miss":@1, @"eligible_gap":@0, @"seq":@71, @"t_ms":trace[@"t_ms"]};
+        NSCAssert([trace isEqual:attendu] && [trace[@"t_ms"] longLongValue] >= 0 &&
+                  [frames.lastObject[@"n"] unsignedIntValue] == 69, @"Trace incomplète ou rapport précédent modifié");
+        BureauDiagVideoFrame((AccioTraceVideo){.recue=1, .retrait=0, .affichage=NAN});
+        NSDictionary *invalide = [BureauDiagSnapshot()[@"video_frames"] lastObject];
+        NSCAssert([invalide[@"pull_ms"] isEqual:@0] && invalide[@"dec_ms"] == NSNull.null &&
+                  invalide[@"present_ms"] == NSNull.null && [invalide[@"invalid_fields"] isEqual:@1],
+                  @"Trace invalide ou absente confondue avec zéro");
 
         NSMutableDictionary *wide = [NSMutableDictionary dictionary];
         for (NSUInteger i = 0; i < BUREAU_DIAG_MAX_VIDEO_FIELDS; i++)
@@ -124,11 +141,15 @@ int main(void) {
         dispatch_apply(1000, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(size_t i) {
             BureauDiagStat(@"concurrence", 1);
             BureauDiagVideoWindow(@{@"n": @(i)});
+            BureauDiagVideoFrame((AccioTraceVideo){.numero=i});
         });
         NSDictionary *parallel = BureauDiagSnapshot();
         NSCAssert([parallel[@"st"][@"concurrence"][0] unsignedIntValue] == 1000 &&
                   [parallel[@"st"][@"concurrence"][3] doubleValue] == 1 &&
                   [parallel[@"video"] count] == 360 &&
+                  [parallel[@"video_frames"] count] == 64 &&
+                  [[parallel[@"video_frames"] firstObject][@"seq"] unsignedIntValue] == 937 &&
+                  [[parallel[@"video_frames"] lastObject][@"seq"] unsignedIntValue] == 1000 &&
                   [[parallel[@"video"] lastObject][@"seq"] unsignedIntValue] == 1000,
                   @"Écritures concurrentes perdues");
         checkJSON(parallel);

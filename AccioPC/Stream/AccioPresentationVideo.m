@@ -3,6 +3,7 @@
 #import "AccioMesuresVideo.h"
 #import "../Utility/BureauDiag.h"
 @import CoreImage;
+@import CoreVideo;
 @import Metal;
 @import QuartzCore;
 
@@ -55,12 +56,14 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     AccioDistributionVideo _dureeRendu;
     AccioCoutsRendu _coutsRendu;
     BOOL _rappelsDoubles;
-    AccioDistributionVideo _depuisReassemblage;
+    AccioDistributionVideo _depuisReassemblage, _attenteGPU;
     uint64_t _rafalesDemandees, _rafalesAffichees, _rafalesAbandonnees;
     uint64_t _demandesAnticipees, _affichagesAnticipes, _abandonsAnticipes;
     uint64_t _rappelsOccupes, _attentesLongues;
     NSTimer *_mesures;
     CIContext *_contexte;
+    CVMetalTextureCacheRef _cacheTextures;
+    NSNumber *_etatCache;
     id<MTLCommandQueue> _commandes;
     CGColorSpaceRef _couleursSDR, _couleursHDR;
     int _imagesParSeconde;
@@ -115,10 +118,21 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         if (erreur) *erreur = AccioErreurPresentation(1, @"L'affichage vidéo n'est pas disponible.", nil);
         return nil;
     }
-    _contexte = [CIContext contextWithMTLCommandQueue:_commandes options:@{
+    NSMutableDictionary *options = [@{
         kCIContextCacheIntermediates:@NO, kCIContextUseSoftwareRenderer:@NO,
         kCIContextName:@"AccioVideo"
-    }];
+    } mutableCopy];
+    // Réutiliser les vues Metal des surfaces du décodeur. Aucune image rendue
+    // n'est mise en file. Sur les anciens systèmes Core Image gère seul ses textures.
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+    if (@available(iOS 26.0, *)) {
+        CVReturn statut = CVMetalTextureCacheCreate(kCFAllocatorDefault, NULL, appareil, NULL, &_cacheTextures);
+        _etatCache = @(statut);
+        if (statut == kCVReturnSuccess && _cacheTextures)
+            options[kCIContextCVMetalTextureCache] = (__bridge id)_cacheTextures;
+    }
+#endif
+    _contexte = [CIContext contextWithMTLCommandQueue:_commandes options:options];
     _couleursSDR = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     _couleursHDR = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearITUR_2020);
     if (!appareil || !_commandes || !_contexte || !_couleursSDR || !_couleursHDR) {
@@ -158,8 +172,16 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 - (void)dealloc {
     [_horloge invalidate];
     [_mesures invalidate];
+    if (_cacheTextures) CFRelease(_cacheTextures);
     if (_couleursSDR) CGColorSpaceRelease(_couleursSDR);
     if (_couleursHDR) CGColorSpaceRelease(_couleursHDR);
+}
+
+- (void)viderCacheTextures {
+    if (!_cacheTextures) return;
+    dispatch_async(_rendu, ^{
+        CVMetalTextureCacheFlush(self->_cacheTextures, 0);
+    });
 }
 
 - (void)ajusterEcran {
@@ -205,6 +227,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     }];
     [NSRunLoop.mainRunLoop addTimer:_mesures forMode:NSRunLoopCommonModes];
     BureauDiagEvent(@"renderer", @{@"path":@"vt_metal_ci", @"clock":@"CADisplayLink",
+        @"texture_cache_status":_etatCache ?: (id)NSNull.null,
         @"metric":@"presentedTime", @"schema":@3, @"drawable_count":@(_couche.maximumDrawableCount)});
 }
 
@@ -216,6 +239,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _dernierRappelInvisible = CACurrentMediaTime();
     _numeroChoisi = 0;
     [_verrou unlock];
+    [self viderCacheTextures];
 }
 
 - (void)arreter {
@@ -228,6 +252,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _attente = nil;
     _affichee = nil;
     [_verrou unlock];
+    [self viderCacheTextures];
     [_horloge invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationWillResignActiveNotification object:nil];
     _horloge = nil;
@@ -263,6 +288,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _imageBloquee = NO;
     [_verrou unlock];
     _horloge.paused = suspendre;
+    if (suspendre) [self viderCacheTextures];
     _mesures.fireDate = suspendre ? NSDate.distantFuture : [NSDate dateWithTimeIntervalSinceNow:1];
 }
 
@@ -282,6 +308,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _derniereAdmission = _admissibleDepuisAffichage = 0;
     _erreurSignalee = NO;
     [_verrou unlock];
+    [self viderCacheTextures];
 }
 
 - (void)noterReception:(CFTimeInterval)maintenant octets:(size_t)octets attenteMs:(double)age
@@ -633,8 +660,10 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
                  generation:image->generation];
         return;
     }
-    contenu = [[contenu imageByCroppingToRect:propre] imageByApplyingTransform:
-        CGAffineTransformMakeTranslation(-propre.origin.x, -propre.origin.y)];
+    if (!CGRectEqualToRect(propre, contenu.extent))
+        contenu = [contenu imageByCroppingToRect:propre];
+    if (!CGPointEqualToPoint(propre.origin, CGPointZero))
+        contenu = [contenu imageByApplyingTransform:CGAffineTransformMakeTranslation(-propre.origin.x, -propre.origin.y)];
     CGSize taille = CGSizeMake(drawable.texture.width, drawable.texture.height);
     if (!CGSizeEqualToSize(taille, propre.size)) {
         contenu = [contenu imageByApplyingTransform:CGAffineTransformMakeScale(
@@ -678,6 +707,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
             [fort->_verrou lock];
             if (fort->_active && !fort->_suspendue && image->generation == fort->_generation) {
                 if (gpuMesure) AccioMesurerDuree(&fort->_dureeGPU, gpu * 1000);
+                if (gpuMesure && fin.GPUStartTime >= image->soumission)
+                    AccioMesurerDuree(&fort->_attenteGPU, (fin.GPUStartTime - image->soumission) * 1000);
                 // Même base de temps Mach. Inclure l'attente de texture, la
                 // conversion et le GPU. Sans mesure fiable, attendre le rappel.
                 double cout = gpuMesure && fin.GPUStartTime >= demande ? fin.GPUEndTime - demande : 0;
@@ -763,16 +794,14 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     double origineJournal = _debutSessionJournalMs;
     BOOL atypique = accroc || (image->reception > 0 && instant - image->reception > 2 * periode);
     [_verrou unlock];
-    if (atypique) BureauDiagVideoFrame(@{
-        @"n":@(image->numero), @"pts_ns":@(image->pts), @"generation":@(image->generation),
-        @"session_start_ms":@(origineJournal),
-        @"pull_ms":image->reception > 0 ? @((image->reception - origine) * 1000) : (id)NSNull.null,
-        @"dec_ms":image->decodage > 0 ? @((image->decodage - origine) * 1000) : (id)NSNull.null,
-        @"submit_ms":@((image->soumission - origine) * 1000),
-        @"present_ms":@((instant - origine) * 1000), @"target_ms":@((cible - origine) * 1000),
-        @"deadline_ms":@((echeance - origine) * 1000), @"gap_ms":@(MAX(0, ecart * 1000)),
-        @"ready_ms":@((image->disponible - origine) * 1000), @"margin_ms":@(marge * 1000),
-        @"target_miss":@(mesure.cibleManquee), @"eligible_gap":@(mesure.creneauManque)
+    if (atypique) BureauDiagVideoFrame((AccioTraceVideo){
+        .numero = image->numero, .pts = image->pts, .generation = image->generation,
+        .session = origineJournal, .recue = image->reception > 0, .decodee = image->decodage > 0,
+        .retrait = (image->reception - origine) * 1000, .decodage = (image->decodage - origine) * 1000,
+        .soumission = (image->soumission - origine) * 1000, .affichage = (instant - origine) * 1000,
+        .cible = (cible - origine) * 1000, .echeance = (echeance - origine) * 1000,
+        .ecart = MAX(0, ecart * 1000), .disponible = (image->disponible - origine) * 1000,
+        .marge = marge * 1000, .cibleManquee = mesure.cibleManquee, .creneauManque = mesure.creneauManque
     });
     if (premiere) {
         __weak AccioPresentationVideo *faible = self;
@@ -830,6 +859,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     if (bloque) _imageBloquee = YES;
     NSMutableDictionary *mesures = [@{
         @"display_refresh_target":@YES,
+        @"texture_cache":@(_cacheTextures != NULL),
         @"surface_busy":@(_rappelsOccupes), @"surface_over_period":@(_attentesLongues),
         @"mid_tick_start":@(_demandesAnticipees), @"mid_tick_disp":@(_affichagesAnticipes),
         @"mid_tick_drop":@(_abandonsAnticipes),
@@ -880,6 +910,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     AccioAjouterDistribution(mesures, @"pull_to_disp_ms", _dureeTotale);
     AccioAjouterDistribution(mesures, @"assembled_to_disp_ms", _depuisReassemblage);
     AccioAjouterDistribution(mesures, @"gpu_ms", _dureeGPU);
+    AccioAjouterDistribution(mesures, @"gpu_queue_ms", _attenteGPU);
     AccioAjouterDistribution(mesures, @"au_age_ms", _ageAU);
     AccioAjouterDistribution(mesures, @"vt_wait_ms", _attenteDecodeur);
     [mesures addEntriesFromDictionary:_diagnosticNatif ?: @{}];
@@ -924,7 +955,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _reprisesPresentation = 0;
     _ecartMaximum = _retardMaximum = 0;
     _periodeFenetre = 0;
-    _dureeDecodage = _dureeAffichage = _dureeTotale = _dureeGPU = (AccioDistributionVideo){0};
+    _dureeDecodage = _dureeAffichage = _dureeTotale = _dureeGPU = _attenteGPU = (AccioDistributionVideo){0};
     _avantSoumission = _apresSoumission = (AccioDistributionVideo){0};
     _ageAU = _attenteDecodeur = (AccioDistributionVideo){0};
 }

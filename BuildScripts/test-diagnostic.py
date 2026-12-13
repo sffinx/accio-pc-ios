@@ -57,8 +57,22 @@ with tempfile.TemporaryDirectory(prefix="accio-diagnostic-") as temporary:
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
+#include "AccioTraceVideo.h"
 """ + math_functions + """
 int main(void) {
+    AccioTracesVideo traces = {0};
+    assert(AccioDebutTraces(&traces) == 0);
+    for (uint64_t i = 0; i < 13719; ++i) {
+        AccioNoterTrace(&traces, (AccioTraceVideo){.numero=i, .pts=UINT64_MAX-i}, i * 8);
+        if (i == 63) assert(AccioDebutTraces(&traces) == 0);
+        if (i == 64) assert(AccioDebutTraces(&traces) == 1);
+    }
+    assert(traces.total - AccioDebutTraces(&traces) == 64);
+    for (uint64_t i = AccioDebutTraces(&traces); i < traces.total; ++i) {
+        AccioEchantillonVideo f = traces.traces[i % AccioCapaciteTraces];
+        assert(f.image.numero == i && f.image.pts == UINT64_MAX - i);
+        assert(f.instant == (int64_t)i * 8);
+    }
     double mean = 0;
     for (unsigned i = 0; i < 2000; i++) {
         mean = BureauDiagAverage(mean, i < 1000 ? 0 : 10, i);
@@ -84,7 +98,8 @@ int main(void) {
     executable = work / ("diagnostic-maths.exe" if windows else "diagnostic-maths")
     libraries = [] if windows else ["-lm"]
     subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    str(numerical), *libraries, "-o", str(executable)], check=True)
+                    "-I", str(root / "AccioPC/Utility"), str(numerical), *libraries,
+                    "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True, timeout=15)
 
     if platform.system() != "Darwin":
@@ -97,8 +112,8 @@ int main(void) {
             "void BureauDiagReset(", "void BureauDiagEvent(",
             "static double BureauDiagAverage(", "static double BureauDiagRound(",
             "void BureauDiagStat(", "static NSDictionary *BureauDiagVideoEntry(",
-            "static void BureauDiagAppendVideo(", "void BureauDiagVideoWindow(",
-            "void BureauDiagVideoFrame(", "NSDictionary *BureauDiagSnapshot(",
+            "void BureauDiagVideoWindow(", "void BureauDiagVideoFrame(",
+            "static NSArray *BureauDiagVideoSamples(", "NSDictionary *BureauDiagSnapshot(",
             "static void BureauDiagConserverInterruption(", "static NSDictionary *BureauDiagLirePrecedent(",
             "NSData *BureauDiagEncoderRapport(",
         ))
@@ -106,6 +121,7 @@ int main(void) {
         objc_executable = work / "diagnostic-storage"
         subprocess.run(["clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
                         "-framework", "Foundation", "-I", str(work),
+                        "-I", str(root / "AccioPC/Utility"),
                         str(root / "BuildScripts/Tests/diagnostic.m"), "-o", str(objc_executable)],
                        check=True)
         subprocess.run([str(objc_executable)], check=True, timeout=15)

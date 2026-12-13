@@ -318,6 +318,13 @@
 			path = AccioPresentationVideo.m;
 			sourceTree = "<group>";
 		};
+		2B9FD2D3F0D68D57C38177F9 /* AccioTraceVideo.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = AccioTraceVideo.h;
+			sourceTree = "<group>";
+		};
 		2C97BC58D7EA215F55D697D8 /* BureauServices.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -968,6 +975,7 @@
 			children = (
 				E1B6884A9D0F34549DCD6456 /* AccioOutils.h */,
 				F358AEA32A2A0D4540F3B6C9 /* AccioOutils.m */,
+				2B9FD2D3F0D68D57C38177F9 /* AccioTraceVideo.h */,
 				0953773F758D51D9A3F52C22 /* BureauAssociation.h */,
 				A6F522CD82FAB546C81401D3 /* BureauCanal.h */,
 				AE9BF7EF00A2D46ACD4E81D0 /* BureauDiag.h */,

@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.17-alpha
+
+- L’affichage réutilise les textures vidéo sur iOS et iPadOS 26 et versions ultérieures.
+- Le diagnostic allège le travail à chaque image et distingue l’attente du processeur graphique du temps de rendu.
+
 ## 0.17.16-alpha
 
 - Après une pause de réception, le rendu peut reprendre dès la première image décodée si l’écran et le GPU sont disponibles.
