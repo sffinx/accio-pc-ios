@@ -49,7 +49,8 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     NSString *_causeCle;
     CFTimeInterval _derniereDemandeCle;
     CFTimeInterval _reception;
-    BOOL _rattrapage;
+    AccioEtatFile _etatFile;
+    double _ageAuRetraitMs;
     uint64_t _ptsNs;
     uint64_t _dernierPtsNs;
     uint64_t _numeroRecu;
@@ -277,8 +278,8 @@ static __weak AccioRenduVideo *AccioRenduActif;
 - (void)noterRetrait:(const PunktfunkFrame *)frame {
     CFTimeInterval maintenant = CACurrentMediaTime();
     _reception = maintenant;
-    uint32_t pending = 0;
-    PunktfunkStatus etat = punktfunk_connection_pending_video_frames(_nativeConnection, &pending);
+    // Rapprocher les deux lectures d'horloge avant l'appel natif pour
+    // ne pas compter sa durée à la fois dans la file et le décodage.
     double age = NAN;
     struct timespec reel;
     if (frame->received_ns && clock_gettime(CLOCK_REALTIME, &reel) == 0) {
@@ -288,8 +289,11 @@ static __weak AccioRenduVideo *AccioRenduActif;
     }
     // L'âge en file se mesure sur le téléphone. Aucun rapprochement des
     // horloges civiles du PC et de l’appareil n’est nécessaire.
-    _rattrapage = etat != PUNKTFUNK_STATUS_OK || pending || !isfinite(age) ||
-        age >= 1000.0 / MAX(1, _imagesParSeconde);
+    uint32_t pending = 0;
+    PunktfunkStatus etat = punktfunk_connection_pending_video_frames(_nativeConnection, &pending);
+    _ageAuRetraitMs = age;
+    _etatFile = AccioEtatAuRetrait(etat == PUNKTFUNK_STATUS_OK, pending, age,
+                                   1000.0 / MAX(1, _imagesParSeconde));
     [_presentation noterReception:maintenant octets:frame->len attenteMs:age
         reassemblageNs:frame->received_ns attente:pending
         ptsEgaux:_numeroRecu && frame->pts_ns == _dernierPtsNs
@@ -780,7 +784,8 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     uint64_t ordre = ++_ordreDecode;
     uint32_t flags = _flagsRecus;
     CFTimeInterval reception = _reception;
-    BOOL rattrapage = _rattrapage;
+    AccioEtatFile file = _etatFile;
+    double ageMs = _ageAuRetraitMs;
     NSData *maitrise = _maitrise, *lumiere = _lumiere;
     OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(_decodeur, echantillon,
         kVTDecodeFrame_EnableAsynchronousDecompression, NULL,
@@ -846,7 +851,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
                     (__bridge CFDataRef)lumiere, kCVAttachmentMode_ShouldPropagate);
             }
             [self->_presentation presenterPixels:pixels numero:numero pts:ptsNs reception:reception
-                                       decodage:maintenant generation:generation rattrapage:rattrapage];
+                                       decodage:maintenant generation:generation file:file ageMs:ageMs];
         });
     CFRelease(echantillon);
     if (status != noErr) {

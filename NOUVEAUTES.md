@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.16-alpha
+
+- Après une pause de réception, le rendu peut reprendre dès la première image décodée si l’écran et le GPU sont disponibles.
+- Le diagnostic mesure aussi le temps passé en file avant le décodage des images affichées.
+
 ## 0.17.15-alpha
 
 - Quand une image arrive entre deux rafraîchissements, l’app peut lancer son rendu immédiatement si le temps restant le permet.

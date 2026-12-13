@@ -43,13 +43,40 @@ static inline void AccioAnnulerTour(AccioTourSurface *tour) {
     tour->libre = 0;
 }
 
+typedef enum { AccioFileDirecte, AccioFileEnRetard, AccioFileRafale } AccioEtatFile;
+
+// Une unité complète doit réellement suivre. Un âge important ou une
+// lecture impossible ne prouvent pas qu'une autre image soit disponible.
+static inline AccioEtatFile AccioEtatAuRetrait(int lectureOK, uint32_t attente,
+                                             double ageMs, double periodeMs) {
+    if (!lectureOK || !isfinite(ageMs) || ageMs < 0 ||
+        !isfinite(periodeMs) || periodeMs <= 0) return AccioFileEnRetard;
+    if (attente) return AccioFileRafale;
+    return ageMs >= periodeMs ? AccioFileEnRetard : AccioFileDirecte;
+}
+
+typedef struct { double dernier, precedent, ancien; } AccioCoutsRendu;
+
+static inline void AccioNoterCout(AccioCoutsRendu *couts, double secondes) {
+    *couts = (AccioCoutsRendu){secondes, couts->dernier, couts->precedent};
+}
+
+// En rafale, vérifier un cycle des trois surfaces. Le seul dernier coût
+// sous-estime le travail quand l'attente de texture alterne avec un accès libre.
+static inline double AccioBudgetRendu(AccioCoutsRendu couts, AccioEtatFile file, int rappelsDoubles) {
+    if (file == AccioFileDirecte) return couts.dernier;
+    if (file != AccioFileRafale || rappelsDoubles ||
+        !(couts.dernier > 0 && couts.precedent > 0 && couts.ancien > 0)) return 0;
+    return fmax(couts.dernier, fmax(couts.precedent, couts.ancien));
+}
+
 // Le rappel n'avait aucun pixel à soumettre. Seule la première arrivée
 // peut encore l'utiliser, sans conserver une texture ni retarder le décodage.
 static inline int AccioArriveeEntreRappels(AccioTourSurface *tour, double maintenant,
-                                         double coutRendu, int rattrapage) {
+                                         double coutRendu) {
     double cible = tour->libre;
     tour->libre = 0;
-    if (rattrapage || tour->occupe || cible <= tour->cible ||
+    if (tour->occupe || !isfinite(cible) || cible <= tour->cible ||
         !isfinite(maintenant) || maintenant <= 0 ||
         !isfinite(coutRendu) || coutRendu <= 0 || maintenant + coutRendu >= cible) return 0;
     return AccioDemanderSurface(tour, cible);

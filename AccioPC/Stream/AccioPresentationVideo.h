@@ -1,6 +1,7 @@
 // Présentation des images déjà décodées ; aucun appel au transport ni au décodeur.
 @import UIKit;
 @import CoreVideo;
+#import "AccioMesuresVideo.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -40,7 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
 // pts garde l'horodatage source en ns ; numero est monotone dans la génération.
 - (void)presenterPixels:(CVPixelBufferRef)pixels numero:(uint64_t)numero pts:(uint64_t)pts
              reception:(CFTimeInterval)reception decodage:(CFTimeInterval)decodage
-            generation:(uint64_t)generation rattrapage:(BOOL)rattrapage;
+            generation:(uint64_t)generation file:(AccioEtatFile)file ageMs:(double)ageMs;
 
 // Main, à la demande : copie du dernier contenu dont Metal a confirmé la présentation.
 // Ce n'est ni une capture optique ni un compteur de rafraîchissement.

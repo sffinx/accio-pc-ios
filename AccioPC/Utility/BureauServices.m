@@ -21,7 +21,7 @@ static const NSUInteger BUREAU_DIAG_MAX_VIDEO_WINDOWS = 360;
 static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FRAMES = 64;
 // La fenêtre complète comprend aussi les mesures natives et les distributions.
 // Limite vérifiée contre les producteurs par le test du diagnostic.
-static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FIELDS = 160;
+static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FIELDS = 176;
 static NSTimeInterval bureauDiagStart;
 static NSMutableArray *bureauDiagEvents;
 static NSMutableDictionary *bureauDiagAnomalies;
@@ -160,11 +160,15 @@ void BureauDiagStat(NSString *code, double value) {
 static NSDictionary *BureauDiagVideoEntry(NSDictionary *mesures, long long timestamp) {
     NSMutableDictionary *entry = [NSMutableDictionary dictionary];
     NSUInteger invalid = 0;
-    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
-        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"];
+    static NSCharacterSet *interdits;
+    static dispatch_once_t uneFois;
+    dispatch_once(&uneFois, ^{
+        interdits = [NSCharacterSet characterSetWithCharactersInString:
+            @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"].invertedSet;
+    });
     for (id key in mesures) {
         if (![key isKindOfClass:NSString.class] || ![key length] || [key length] > 64 ||
-            [key rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound) {
+            [key rangeOfCharacterFromSet:interdits].location != NSNotFound) {
             invalid++;
             continue;
         }

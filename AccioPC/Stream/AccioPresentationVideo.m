@@ -6,13 +6,17 @@
 @import Metal;
 @import QuartzCore;
 
+typedef enum { AccioAuRappel, AccioEntreRappels, AccioRepriseRafale } AccioDepartRendu;
+
 // Ces pixels restent possédés jusqu'à la fin du travail GPU et du callback de présentation.
 // Le pool de VideoToolbox ne peut donc pas réutiliser une surface encore en vol.
 @interface AccioPixelsVideo : NSObject {
 @public
     CVPixelBufferRef pixels;
     uint64_t numero, pts, generation;
-    BOOL rattrapage, reportee, entreRappels;
+    BOOL rattrapage, reportee;
+    AccioDepartRendu depart;
+    double ageAuRetraitMs;
     CFTimeInterval reception, decodage, disponible, soumission;
 }
 @end
@@ -49,7 +53,10 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     AccioTourSurface _tour;
     AccioDistributionVideo _attenteSurface;
     AccioDistributionVideo _dureeRendu;
-    CFTimeInterval _coutRendu;
+    AccioCoutsRendu _coutsRendu;
+    BOOL _rappelsDoubles;
+    AccioDistributionVideo _depuisReassemblage;
+    uint64_t _rafalesDemandees, _rafalesAffichees, _rafalesAbandonnees;
     uint64_t _demandesAnticipees, _affichagesAnticipes, _abandonsAnticipes;
     uint64_t _rappelsOccupes, _attentesLongues;
     NSTimer *_mesures;
@@ -172,6 +179,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     }
     [_verrou lock];
     if (_periodeEcran <= 0) _periodeEcran = 1.0 / frequence;
+    _rappelsDoubles = preferee >= 2.0 * _imagesParSeconde;
     [_verrou unlock];
 }
 
@@ -204,7 +212,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     (void)notification;
     [_verrou lock];
     AccioAnnulerTour(&_tour);
-    _coutRendu = 0;
+    _coutsRendu = (AccioCoutsRendu){0};
     _dernierRappelInvisible = CACurrentMediaTime();
     _numeroChoisi = 0;
     [_verrou unlock];
@@ -238,7 +246,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [_verrou lock];
     _suspendue = suspendre;
     AccioAnnulerTour(&_tour);
-    _coutRendu = 0;
+    _coutsRendu = (AccioCoutsRendu){0};
     if (suspendre) _generation = UINT64_MAX; // Les callbacks GPU précédents ne peuvent lever le masque.
     _derniereReception = 0;
     _dernierReassemblageNs = 0;
@@ -262,7 +270,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [_verrou lock];
     if (!_suspendue) _generation = generation;
     AccioAnnulerTour(&_tour);
-    _coutRendu = 0;
+    _coutsRendu = (AccioCoutsRendu){0};
     if (_attente) ++_abandonFile;
     if (_precedente) ++_abandonFile;
     _precedente = nil;
@@ -368,7 +376,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 
 - (void)presenterPixels:(CVPixelBufferRef)pixels numero:(uint64_t)numero pts:(uint64_t)pts
              reception:(CFTimeInterval)reception decodage:(CFTimeInterval)decodage
-            generation:(uint64_t)generation rattrapage:(BOOL)rattrapage {
+            generation:(uint64_t)generation file:(AccioEtatFile)file ageMs:(double)ageMs {
     if (!pixels) return;
     AccioPixelsVideo *image = [AccioPixelsVideo new];
     image->pixels = CVPixelBufferRetain(pixels);
@@ -377,8 +385,9 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     image->reception = reception;
     image->decodage = decodage;
     image->generation = generation;
-    image->rattrapage = rattrapage;
-    BOOL anticiper = NO;
+    image->rattrapage = file != AccioFileDirecte;
+    image->ageAuRetraitMs = ageMs;
+    AccioDepartRendu depart = AccioAuRappel;
     [_verrou lock];
     if (_active && !_suspendue && generation == _generation) {
         ++_entrees;
@@ -394,7 +403,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
                 _precedente = nil;
             }
             if (_attente) {
-                if (_premiereConfirmee && !_attente->reportee && !_attente->rattrapage && !rattrapage) {
+                if (_premiereConfirmee && !_attente->reportee && !_attente->rattrapage && !image->rattrapage) {
                     _precedente = _attente;
                 } else {
                     if (_attente->reportee) ++_reportsRemplaces;
@@ -406,13 +415,17 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
             _derniereAdmission = disponible;
             if (!_admissibleDepuisAffichage) _admissibleDepuisAffichage = disponible;
             if (!_erreurSignalee && _tour.libre > 0) {
-                anticiper = AccioArriveeEntreRappels(&_tour, disponible, _coutRendu, rattrapage);
-                if (anticiper) ++_demandesAnticipees;
+                double cout = AccioBudgetRendu(_coutsRendu, file, _rappelsDoubles);
+                if (AccioArriveeEntreRappels(&_tour, disponible, cout)) {
+                    depart = file == AccioFileRafale ? AccioRepriseRafale : AccioEntreRappels;
+                    ++_demandesAnticipees;
+                    if (depart == AccioRepriseRafale) ++_rafalesDemandees;
+                }
             }
         }
     }
     [_verrou unlock];
-    if (anticiper) [self lancerRendu:generation entreRappels:YES];
+    if (depart != AccioAuRappel) [self lancerRendu:generation depart:depart];
 }
 
 - (void)signalerEchec:(NSError *)erreur generation:(uint64_t)generation {
@@ -513,7 +526,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _derniereCible = cible;
     if (!visible) {
         AccioAnnulerTour(&_tour);
-        _coutRendu = 0;
+        _coutsRendu = (AccioCoutsRendu){0};
         _dernierRappelInvisible = CACurrentMediaTime();
         ++_rappelsInvisibles;
         _numeroChoisi = 0;
@@ -546,14 +559,14 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     BOOL lancer = _active && !_suspendue && generation == _generation && !_erreurSignalee &&
         AccioDemanderSurface(&_tour, cible);
     [_verrou unlock];
-    if (lancer) [self lancerRendu:generation entreRappels:NO];
+    if (lancer) [self lancerRendu:generation depart:AccioAuRappel];
 }
 
-- (void)lancerRendu:(uint64_t)generation entreRappels:(BOOL)anticiper {
+- (void)lancerRendu:(uint64_t)generation depart:(AccioDepartRendu)depart {
     CFTimeInterval demande = CACurrentMediaTime();
     dispatch_async(_rendu, ^{
         @autoreleasepool {
-            [self rendreGeneration:generation demande:demande entreRappels:anticiper];
+            [self rendreGeneration:generation demande:demande depart:depart];
         }
         [self->_verrou lock];
         self->_tour.occupe = 0;
@@ -564,7 +577,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 // Ni le décodeur ni le fil des gestes n'attendent Metal. La texture ne
 // traverse aucune file. Choisir les pixels après l'attente, puis soumettre
 // directement ici, sans second passage sur le fil principal.
-- (void)rendreGeneration:(uint64_t)generation demande:(CFTimeInterval)demande entreRappels:(BOOL)anticiper {
+- (void)rendreGeneration:(uint64_t)generation demande:(CFTimeInterval)demande depart:(AccioDepartRendu)depart {
     [_verrou lock];
     BOOL valide = AccioSurfaceValide(_tour, generation, _generation);
     [_verrou unlock];
@@ -604,7 +617,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     }
     [_verrou unlock];
     if (![self couleursCompatibles:image appliquer:NO]) { [self remettreEnAttente:image]; return; }
-    image->entreRappels = anticiper;
+    image->depart = depart;
     CFTimeInterval debut = CACurrentMediaTime();
     id<MTLCommandBuffer> commande = [_commandes commandBuffer];
     if (!commande) {
@@ -669,7 +682,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
                 // conversion et le GPU. Sans mesure fiable, attendre le rappel.
                 double cout = gpuMesure && fin.GPUStartTime >= demande ? fin.GPUEndTime - demande : 0;
                 if (demande >= fort->_dernierRappelInvisible) {
-                    fort->_coutRendu = cout;
+                    AccioNoterCout(&fort->_coutsRendu, cout);
                     if (cout > 0) AccioMesurerDuree(&fort->_dureeRendu, cout * 1000);
                 }
             }
@@ -696,7 +709,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     if (!isfinite(instant) || instant <= 0) {
         AccioMesurerDuree(&_avanceAbandon, avance);
         ++_abandonAffichage;
-        if (image->entreRappels) ++_abandonsAnticipes;
+        if (image->depart != AccioAuRappel) ++_abandonsAnticipes;
+        if (image->depart == AccioRepriseRafale) ++_rafalesAbandonnees;
         // Metal peut écarter le premier drawable pendant le retour au premier plan.
         // Le prochain rappel reprend ces pixels seulement tant qu’ils sont les plus
         // récents. Aucun décodage, aucune demande de clé ni file supplémentaire.
@@ -708,7 +722,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         return;
     }
     ++_presentees;
-    if (image->entreRappels) ++_affichagesAnticipes;
+    if (image->depart != AccioAuRappel) ++_affichagesAnticipes;
+    if (image->depart == AccioRepriseRafale) ++_rafalesAffichees;
     AccioMesurerDuree(&_avanceCible, avance);
     BureauDiagAffichage();
     if (image->decodage > 0) AccioMesurerDuree(&_avantSoumission, (image->soumission - image->decodage) * 1000);
@@ -738,7 +753,12 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     }
     if (CACurrentMediaTime() - instant < 2) _imageBloquee = NO;
     if (image->decodage > 0) AccioMesurerDuree(&_dureeAffichage, (instant - image->decodage) * 1000);
-    if (image->reception > 0) AccioMesurerDuree(&_dureeTotale, (instant - image->reception) * 1000);
+    if (image->reception > 0) {
+        double depuisRetrait = (instant - image->reception) * 1000;
+        AccioMesurerDuree(&_dureeTotale, depuisRetrait);
+        if (depuisRetrait >= 0)
+            AccioMesurerDuree(&_depuisReassemblage, image->ageAuRetraitMs + depuisRetrait);
+    }
     CFTimeInterval origine = _debutSession;
     double origineJournal = _debutSessionJournalMs;
     BOOL atypique = accroc || (image->reception > 0 && instant - image->reception > 2 * periode);
@@ -813,6 +833,12 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         @"surface_busy":@(_rappelsOccupes), @"surface_over_period":@(_attentesLongues),
         @"mid_tick_start":@(_demandesAnticipees), @"mid_tick_disp":@(_affichagesAnticipes),
         @"mid_tick_drop":@(_abandonsAnticipes),
+        @"burst_start":@(_rafalesDemandees), @"burst_disp":@(_rafalesAffichees),
+        @"burst_drop":@(_rafalesAbandonnees),
+        @"pull_to_disp_ms_mean":_dureeTotale.nombre ?
+            @(_dureeTotale.somme / _dureeTotale.nombre) : (id)NSNull.null,
+        @"assembled_to_disp_ms_mean":_depuisReassemblage.nombre ?
+            @(_depuisReassemblage.somme / _depuisReassemblage.nombre) : (id)NSNull.null,
         @"drawable_w":@(surface.width), @"drawable_h":@(surface.height),
         @"submit_late":@(_soumissionsTardives), @"vt_error":@(_erreursVT),
         @"missing_ref_hold":@(_referencesManquantes), @"rx_video_kbps":@(_octets * .008 / dt),
@@ -852,6 +878,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     AccioAjouterDistribution(mesures, @"decode_ms", _dureeDecodage);
     AccioAjouterDistribution(mesures, @"dec_to_disp_ms", _dureeAffichage);
     AccioAjouterDistribution(mesures, @"pull_to_disp_ms", _dureeTotale);
+    AccioAjouterDistribution(mesures, @"assembled_to_disp_ms", _depuisReassemblage);
     AccioAjouterDistribution(mesures, @"gpu_ms", _dureeGPU);
     AccioAjouterDistribution(mesures, @"au_age_ms", _ageAU);
     AccioAjouterDistribution(mesures, @"vt_wait_ms", _attenteDecodeur);
@@ -884,6 +911,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _rappelsOccupes = _attentesLongues = 0;
     _attenteSurface = (AccioDistributionVideo){0};
     _dureeRendu = (AccioDistributionVideo){0};
+    _depuisReassemblage = (AccioDistributionVideo){0};
+    _rafalesDemandees = _rafalesAffichees = _rafalesAbandonnees = 0;
     _demandesAnticipees = _affichagesAnticipes = _abandonsAnticipes = 0;
     _avanceCible = _avanceAbandon = (AccioDistributionVideo){0};
     _abandonFile = _abandonVT = _abandonAffichage = _retenues = _rappelsEcran = _accrocs = 0;
