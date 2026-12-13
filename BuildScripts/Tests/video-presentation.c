@@ -82,7 +82,7 @@ static void surface_unique(void) {
 
     // Une reprise, même dans la même génération, ne réactive pas la
     // texture obtenue alors que l'application n'était plus visible.
-    tour.annule = 1;
+    AccioAnnulerTour(&tour);
     assert(!AccioDemanderSurface(&tour, 3));
     assert(!AccioSurfaceValide(tour, 7, 7));
     tour.occupe = 0;
@@ -92,8 +92,49 @@ static void surface_unique(void) {
     ++scenarios;
 }
 
+static void arrivee_entre_rappels(void) {
+    // Horloge en secondes, sans délai fixe ni hypothèse sur le matériel.
+    const double cadences[] = {24, 30, 50, 60, 80, 90, 100, 120, 144, 240};
+    for (unsigned i = 0; i < sizeof(cadences) / sizeof(*cadences); ++i) {
+        double p = 1.0 / cadences[i];
+        AccioTourSurface tour = {0};
+        assert(!AccioArriveeEntreRappels(&tour, 1, p / 4, 0));
+        tour.libre = 1 + p;
+        assert(AccioArriveeEntreRappels(&tour, 1 + p / 2, p / 4, 0));
+        assert(AccioSurfaceValide(tour, 4, 4) && tour.cible == 1 + p);
+        assert(!AccioArriveeEntreRappels(&tour, 1 + p / 2, p / 4, 0));
+        tour.occupe = 0;
+        tour.libre = 1 + p;
+        assert(!AccioArriveeEntreRappels(&tour, 1 + p / 2, p / 4, 0));
+        tour.libre = 2 + p;
+        assert(!AccioArriveeEntreRappels(&tour, 2 + .75 * p, .5 * p, 0));
+        assert(!tour.occupe && !tour.libre);
+        tour.libre = 3 + p;
+        assert(!AccioArriveeEntreRappels(&tour, 3, p / 4, 1));
+        assert(!AccioArriveeEntreRappels(&tour, 3, p / 4, 0));
+        tour.libre = 4 + p;
+        AccioAnnulerTour(&tour);
+        assert(!AccioArriveeEntreRappels(&tour, 4, p / 4, 0));
+        assert(AccioDemanderSurface(&tour, 5 + p));
+        assert(AccioSurfaceValide(tour, 5, 5));
+        ++scenarios;
+    }
+    AccioTourSurface tour = {0};
+    const double absents[] = {0, -1, NAN, INFINITY};
+    for (unsigned i = 0; i < sizeof(absents) / sizeof(*absents); ++i) {
+        tour.libre = 10;
+        assert(!AccioArriveeEntreRappels(&tour, 9, absents[i], 0));
+        tour.libre = 10;
+        assert(!AccioArriveeEntreRappels(&tour, absents[i], .005, 0));
+    }
+    tour.libre = 10;
+    assert(!AccioArriveeEntreRappels(&tour, 9.5, .5, 0));
+    ++scenarios;
+}
+
 int main(void) {
     surface_unique();
+    arrivee_entre_rappels();
     // Deux arrivées voisines, avec et sans intervalle vide au tour suivant.
     // Si une troisième arrive avant la sélection, la première a été remplacée.
     for (int hz = 30; hz <= 120; hz *= 2) {

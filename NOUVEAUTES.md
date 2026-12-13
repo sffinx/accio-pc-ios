@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.15-alpha
+
+- Quand une image arrive entre deux rafraîchissements, l’app peut lancer son rendu immédiatement si le temps restant le permet.
+- Le diagnostic indique combien de ces images sont réellement affichées.
+
 ## 0.17.14-alpha
 
 - L’affichage vidéo se cale sur le prochain rafraîchissement de l’écran. La préparation des images se fait hors du fil qui traite les gestes.

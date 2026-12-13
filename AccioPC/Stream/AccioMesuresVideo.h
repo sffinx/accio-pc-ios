@@ -25,7 +25,7 @@ static inline double AccioCadencePreferee(double source, double maximum, int mou
 // sans libérer la place avant le retour de nextDrawable.
 typedef struct {
     int occupe, annule;
-    double cible;
+    double cible, libre;
 } AccioTourSurface;
 
 static inline int AccioDemanderSurface(AccioTourSurface *tour, double cible) {
@@ -34,8 +34,25 @@ static inline int AccioDemanderSurface(AccioTourSurface *tour, double cible) {
         if (cible > tour->cible) tour->cible = cible;
         return 0;
     }
-    *tour = (AccioTourSurface){1, 0, cible};
+    *tour = (AccioTourSurface){1, 0, cible, 0};
     return 1;
+}
+
+static inline void AccioAnnulerTour(AccioTourSurface *tour) {
+    tour->annule = 1;
+    tour->libre = 0;
+}
+
+// Le rappel n'avait aucun pixel à soumettre. Seule la première arrivée
+// peut encore l'utiliser, sans conserver une texture ni retarder le décodage.
+static inline int AccioArriveeEntreRappels(AccioTourSurface *tour, double maintenant,
+                                         double coutRendu, int rattrapage) {
+    double cible = tour->libre;
+    tour->libre = 0;
+    if (rattrapage || tour->occupe || cible <= tour->cible ||
+        !isfinite(maintenant) || maintenant <= 0 ||
+        !isfinite(coutRendu) || coutRendu <= 0 || maintenant + coutRendu >= cible) return 0;
+    return AccioDemanderSurface(tour, cible);
 }
 
 static inline int AccioSurfaceValide(AccioTourSurface tour, uint64_t generation, uint64_t actuelle) {
