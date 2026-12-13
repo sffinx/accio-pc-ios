@@ -43,6 +43,20 @@ static inline void AccioAnnulerTour(AccioTourSurface *tour) {
     tour->libre = 0;
 }
 
+// Si le rappel arrive pendant la conversion, ses pixels ont déjà été
+// choisis pour la cible précédente. Rendre ce seul créneau au décodeur.
+// Un rappel reçu pendant nextDrawable a déjà servi au choix des pixels.
+static inline int AccioCloreTour(AccioTourSurface *tour, double soumise, double maintenant) {
+    int ouvrir = tour->occupe && !tour->annule && isfinite(soumise) && soumise > 0 &&
+        isfinite(maintenant) && maintenant > 0 && tour->cible > soumise && tour->cible > maintenant;
+    tour->occupe = 0;
+    if (ouvrir) {
+        tour->libre = tour->cible;
+        tour->cible = soumise;
+    }
+    return ouvrir;
+}
+
 typedef enum { AccioFileDirecte, AccioFileEnRetard, AccioFileRafale } AccioEtatFile;
 
 // Une unité complète doit réellement suivre. Un âge important ou une
@@ -152,6 +166,28 @@ static inline double AccioPercentileDuree(const AccioDistributionVideo *d, doubl
         }
     }
     return d->maximum;
+}
+
+typedef enum {
+    AccioPresentationStandard, AccioPresentationImmediate, AccioPresentationRetiree
+} AccioModePresentation;
+
+// UIKit peut avancer la composition d’une période, au prix d’un délai plus
+// court pour préparer l’image. Une fenêtre de 20 mesures au minimum permet
+// de séparer les 5 % les plus lents. Ne jamais alterner à chaque seconde.
+static inline AccioModePresentation AccioModeSuivant(AccioModePresentation mode, double periodeMs,
+        const AccioDistributionVideo *rendu, const AccioDistributionVideo *preparation,
+        const AccioDistributionVideo *affichage, uint64_t abandons) {
+    if (mode == AccioPresentationRetiree || !isfinite(periodeMs) || periodeMs <= 0 ||
+        preparation->nombre < 20 || rendu->nombre < 20) return mode;
+    int surcharge = AccioPercentileDuree(preparation, .95) >= periodeMs;
+    int attente = AccioPercentileDuree(rendu, .95) >= periodeMs;
+    if (mode == AccioPresentationImmediate) {
+        // Une attente de surface seule ne mesure pas la complexité du rendu.
+        return surcharge || (attente && abandons) ? AccioPresentationRetiree : mode;
+    }
+    if (surcharge || attente || abandons || affichage->nombre < 20) return mode;
+    return affichage->somme > periodeMs * affichage->nombre ? AccioPresentationImmediate : mode;
 }
 
 // Les secondes viennent toutes de l'horloge monotone locale. Un long intervalle entre

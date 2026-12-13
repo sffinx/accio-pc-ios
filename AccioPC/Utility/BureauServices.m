@@ -21,7 +21,7 @@ static const NSUInteger BUREAU_DIAG_MAX_EVENTS = 600;
 static const NSUInteger BUREAU_DIAG_MAX_VIDEO_WINDOWS = 360;
 // La fenêtre complète comprend aussi les mesures natives et les distributions.
 // Limite vérifiée contre les producteurs par le test du diagnostic.
-static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FIELDS = 176;
+static const NSUInteger BUREAU_DIAG_MAX_VIDEO_FIELDS = 192;
 static NSTimeInterval bureauDiagStart;
 static NSMutableArray *bureauDiagEvents;
 static NSMutableDictionary *bureauDiagAnomalies;

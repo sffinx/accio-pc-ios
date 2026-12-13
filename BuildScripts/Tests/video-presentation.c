@@ -293,6 +293,68 @@ int main(void) {
     assert(!m.valide && !m.accroc);
     ++scenarios;
 
+    // Rappel reçu pendant la conversion de la précédente. Le créneau rendu
+    // reste soumis au budget mesuré et ne peut pas servir deux fois.
+    for (int hz = 60; hz <= 120; hz += 30) {
+        double pas = 1.0 / hz;
+        AccioTourSurface s = {0};
+        assert(AccioDemanderSurface(&s, 1));
+        assert(!AccioDemanderSurface(&s, 1 + pas));
+        assert(AccioCloreTour(&s, 1, 1 + .1*pas));
+        assert(!s.occupe && s.libre == 1 + pas && s.cible == 1);
+        assert(AccioArriveeEntreRappels(&s, 1 + .2*pas, .5*pas));
+        assert(!AccioArriveeEntreRappels(&s, 1 + .3*pas, .5*pas));
+        assert(!AccioCloreTour(&s, 1 + pas, 1 + .6*pas));
+        ++scenarios;
+
+        assert(AccioDemanderSurface(&s, 2));
+        assert(!AccioDemanderSurface(&s, 2 + pas));
+        assert(!AccioDemanderSurface(&s, 2 + 2*pas));
+        assert(AccioCloreTour(&s, 2, 2 + pas));
+        assert(s.libre == 2 + 2*pas);
+        assert(!AccioArriveeEntreRappels(&s, 2 + 1.7*pas, .5*pas));
+        assert(!s.occupe && !s.libre);
+        ++scenarios;
+
+        // Acquisition de surface en attente, envoi annulé, expiration,
+        // changement de génération, clôture livrée deux fois.
+        for (int cas = 0; cas < 4; ++cas) {
+            assert(AccioDemanderSurface(&s, 3));
+            assert(!AccioDemanderSurface(&s, 3 + pas));
+            if (cas == 3) AccioAnnulerTour(&s);
+            double envoyee = cas == 0 ? 3 + pas : cas == 1 ? 0 : 3;
+            assert(!AccioCloreTour(&s, envoyee, cas == 2 ? 3 + pas : 3));
+            assert(!AccioCloreTour(&s, 3, 3));
+            assert(!s.occupe && !s.libre);
+            ++scenarios;
+        }
+
+        double ms = pas * 1000;
+        AccioDistributionVideo rapide = {0}, lente = {0}, ecran = {0};
+        AccioModePresentation normal = AccioPresentationStandard, actif = AccioPresentationImmediate;
+        for (int i = 0; i < 19; ++i) {
+            AccioMesurerDuree(&rapide, ms / 4);
+            AccioMesurerDuree(&lente, ms * 1.1);
+            AccioMesurerDuree(&ecran, ms * 2);
+        }
+        assert(AccioModeSuivant(normal, ms, &rapide, &rapide, &ecran, 0) == normal);
+        AccioMesurerDuree(&rapide, ms / 4);
+        AccioMesurerDuree(&lente, ms * 1.1);
+        AccioMesurerDuree(&ecran, ms * 2);
+        assert(AccioModeSuivant(normal, ms, &rapide, &rapide, &ecran, 0) == actif);
+        assert(AccioModeSuivant(normal, ms, &lente, &rapide, &ecran, 0) == normal);
+        assert(AccioModeSuivant(normal, ms, &rapide, &rapide, &ecran, 1) == normal);
+        assert(AccioModeSuivant(normal, ms, &rapide, &rapide, &rapide, 0) == normal);
+        assert(AccioModeSuivant(normal, NAN, &rapide, &rapide, &ecran, 0) == normal);
+        ++scenarios;
+        assert(AccioModeSuivant(actif, ms, &lente, &rapide, &ecran, 0) == actif);
+        assert(AccioModeSuivant(actif, ms, &lente, &rapide, &ecran, 1) == AccioPresentationRetiree);
+        assert(AccioModeSuivant(actif, ms, &lente, &lente, &ecran, 0) == AccioPresentationRetiree);
+        assert(AccioModeSuivant(AccioPresentationRetiree, ms, &rapide, &rapide, &ecran, 0) ==
+               AccioPresentationRetiree);
+        ++scenarios;
+    }
+
     printf("Présentation : %d scénarios analytiques du code de production validés.\n", scenarios);
     return 0;
 }

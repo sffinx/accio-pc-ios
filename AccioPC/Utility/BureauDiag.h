@@ -41,7 +41,7 @@ void BureauDiagAnomaly(NSString *code, NSString *detail);
 void BureauDiagStat(NSString *code, double value);
 
 // Fenêtre vidéo commune aux étapes réception/décodage/présentation, une fois par seconde.
-// 360 fenêtres conservées, indépendantes des 600 événements. Au plus 176 champs par fenêtre.
+// 360 fenêtres conservées, indépendantes des 600 événements. Au plus 192 champs par fenêtre.
 // Dictionnaire plat de nombres
 // finis ou NSNull (mesure indisponible), clés techniques uniquement : jamais de texte,
 // image, coordonnées d'entrée, identifiant d'appareil ni adresse. Une valeur refusée devient

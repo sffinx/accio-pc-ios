@@ -55,7 +55,7 @@ enum { AccioCodeDebut = 3, AccioTailleLongueur = 4 };
     uint64_t _dernierPtsNs;
     uint64_t _numeroRecu;
     uint64_t _ordreDecode;
-    uint32_t _flagsRecus;
+    uint32_t _flagsRecus, _indiceReseau;
     CFTimeInterval _mesuresNativesDepuis;
     uint64_t _derniereFenetreNative;
     uint32_t _dernierDebitNatif, _derniereCauseNative;
@@ -398,6 +398,7 @@ static __weak AccioRenduVideo *AccioRenduActif;
             ++_numeroRecu;
             _ptsNs = frame.pts_ns;
             _flagsRecus = frame.flags;
+            _indiceReseau = frame.frame_index;
             uint64_t pertes = 0;
             if (punktfunk_connection_frames_dropped(_nativeConnection, &pertes) == PUNKTFUNK_STATUS_OK) {
                 AccioCompterPertesReseau(pertes);
@@ -783,6 +784,7 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
     uint64_t ptsNs = _ptsNs;
     uint64_t ordre = ++_ordreDecode;
     uint32_t flags = _flagsRecus;
+    uint32_t indiceReseau = _indiceReseau;
     CFTimeInterval reception = _reception;
     AccioEtatFile file = _etatFile;
     double ageMs = _ageAuRetraitMs;
@@ -810,7 +812,8 @@ CMVideoFormatDescriptionRef AccioCreerDescriptionAV1(const uint8_t *donnees, siz
             }
             if (etat != noErr || !pixels) {
                 [self->_presentation noterErreurDecodage];
-                BureauDiagEvent(@"video_decode_error", @{@"status": @(etat), @"flags": @(infos), @"n": @(numero)});
+                BureauDiagEvent(@"video_decode_error", @{@"status": @(etat), @"flags": @(infos), @"n": @(numero),
+                    @"index": @(indiceReseau), @"frame_flags": @(flags), @"generation": @(generation)});
                 // Un rejet de référence peut rendre toute la chaîne suivante indécodable.
                 // La file vidéo recrée la session et redemande une seule image autonome.
                 if (!reinitialiser) punktfunk_connection_recovery_on_no_output(self->_nativeConnection);
