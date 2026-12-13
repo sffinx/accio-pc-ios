@@ -20,6 +20,28 @@ static inline double AccioCadencePreferee(double source, double maximum, int mou
     return fmin(source, maximum);
 }
 
+// Une demande de texture au plus. Pendant une attente, seule la dernière
+// cible de l'écran reste utile. Une interruption invalide le tour en cours
+// sans libérer la place avant le retour de nextDrawable.
+typedef struct {
+    int occupe, annule;
+    double cible;
+} AccioTourSurface;
+
+static inline int AccioDemanderSurface(AccioTourSurface *tour, double cible) {
+    if (!isfinite(cible) || cible <= 0) return 0;
+    if (tour->occupe) {
+        if (cible > tour->cible) tour->cible = cible;
+        return 0;
+    }
+    *tour = (AccioTourSurface){1, 0, cible};
+    return 1;
+}
+
+static inline int AccioSurfaceValide(AccioTourSurface tour, uint64_t generation, uint64_t actuelle) {
+    return tour.occupe && !tour.annule && generation == actuelle;
+}
+
 // Deux images successives viennent d'arriver entre deux choix. Un seul report
 // est possible, uniquement si les deux images sont encore fraîches. Lors d'un
 // rattrapage, d'un saut de numéro ou d'un rafraîchissement manqué, rester en direct.
@@ -92,7 +114,7 @@ static inline double AccioPercentileDuree(const AccioDistributionVideo *d, doubl
 // deux présentations n'est pas forcément un accroc : une source à 100 Hz sur 120 Hz
 // doit naturellement laisser certains créneaux vides. On exige des pixels admissibles
 // avant l'échéance ESTIMÉE du premier créneau manqué, ou une vraie présentation tardive
-// par rapport à la cible fournie par CAMetalDisplayLink. Ne jamais additionner ces causes.
+// par rapport à la cible fournie par l’écran. Ne jamais additionner ces causes.
 typedef struct {
     double ecart, retard;
     int valide, cibleManquee, creneauManque, accroc;

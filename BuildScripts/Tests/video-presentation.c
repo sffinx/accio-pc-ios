@@ -60,7 +60,40 @@ static void cadence_sans_accroc(double source_hz, double ecran_hz, int variable)
     ++scenarios;
 }
 
+static void surface_unique(void) {
+    AccioTourSurface tour = {0};
+    assert(!AccioDemanderSurface(&tour, NAN));
+    assert(!AccioDemanderSurface(&tour, 0));
+    assert(!AccioSurfaceValide(tour, 0, 0));
+    assert(AccioDemanderSurface(&tour, 1));
+    assert(AccioSurfaceValide(tour, 0, 0));
+    assert(!AccioSurfaceValide(tour, 0, 1));
+    ++scenarios;
+
+    // Même si une acquisition couvre plusieurs rappels, aucune deuxième
+    // demande n'est lancée et la seule cible retenue reste la plus récente.
+    for (int i = 1; i <= 120; ++i) {
+        double cible = 1 + i / 120.0;
+        assert(!AccioDemanderSurface(&tour, cible));
+        assert(!AccioDemanderSurface(&tour, cible - .1));
+        assert(tour.cible == cible && AccioSurfaceValide(tour, 7, 7));
+    }
+    ++scenarios;
+
+    // Une reprise, même dans la même génération, ne réactive pas la
+    // texture obtenue alors que l'application n'était plus visible.
+    tour.annule = 1;
+    assert(!AccioDemanderSurface(&tour, 3));
+    assert(!AccioSurfaceValide(tour, 7, 7));
+    tour.occupe = 0;
+    assert(!AccioSurfaceValide(tour, 7, 7));
+    assert(AccioDemanderSurface(&tour, 4));
+    assert(tour.cible == 4 && AccioSurfaceValide(tour, 8, 8));
+    ++scenarios;
+}
+
 int main(void) {
+    surface_unique();
     // Deux arrivées voisines, avec et sans intervalle vide au tour suivant.
     // Si une troisième arrive avant la sélection, la première a été remplacée.
     for (int hz = 30; hz <= 120; hz *= 2) {

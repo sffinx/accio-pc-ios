@@ -41,13 +41,14 @@ static void AccioAjouterDistribution(NSMutableDictionary *mesures, NSString *nom
 
 static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 
-@interface AccioPresentationVideo () <CAMetalDisplayLinkDelegate>
-@end
-
 @implementation AccioPresentationVideo {
     __weak AccioVueFlux *_vue;
     CAMetalLayer *_couche;
-    CAMetalDisplayLink *_horloge;
+    CADisplayLink *_horloge;
+    dispatch_queue_t _rendu;
+    AccioTourSurface _tour;
+    AccioDistributionVideo _attenteSurface;
+    uint64_t _rappelsOccupes, _attentesLongues;
     NSTimer *_mesures;
     CIContext *_contexte;
     id<MTLCommandQueue> _commandes;
@@ -117,15 +118,15 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _vue = vue;
     _imagesParSeconde = MAX(1, imagesParSeconde);
     _verrou = [NSLock new];
+    _rendu = dispatch_queue_create("Accio.Video", dispatch_queue_attr_make_with_qos_class(
+        DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     _couche = [CAMetalLayer layer];
     _couche.name = @"AccioVideo";
     _couche.device = appareil;
     _couche.pixelFormat = MTLPixelFormatBGRA8Unorm;
     _couche.colorspace = _couleursSDR;
     _couche.framebufferOnly = NO; // Core Image encode ses conversions sur le GPU.
-    // CAMetalDisplayLink peut fournir la surface deux rafraîchissements avant
-    // sa cible. Une surface est à l’écran, une attend la bascule, la troisième
-    // sert au rendu en cours. Aucune surface n’est réservée entre deux rappels.
+    // Surface affichée, bascule puis rendu en cours. Aucun préremplissage.
     _couche.maximumDrawableCount = 3;
     _couche.opaque = YES;
     _couche.backgroundColor = UIColor.blackColor.CGColor;
@@ -181,9 +182,9 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _debutSession = _debutFenetre = _origineReception = CACurrentMediaTime();
     _debutSessionJournalMs = BureauDiagUptime() * 1000;
     [_verrou unlock];
-    _horloge = [[CAMetalDisplayLink alloc] initWithMetalLayer:_couche];
-    _horloge.delegate = self;
-    _horloge.preferredFrameLatency = 1;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(perdreActivite:)
+        name:UIApplicationWillResignActiveNotification object:nil];
+    _horloge = [CADisplayLink displayLinkWithTarget:self selector:@selector(rafraichir:)];
     [self ajusterEcran];
     [_horloge addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     __weak AccioPresentationVideo *faible = self;
@@ -192,8 +193,17 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         [faible publierMesures];
     }];
     [NSRunLoop.mainRunLoop addTimer:_mesures forMode:NSRunLoopCommonModes];
-    BureauDiagEvent(@"renderer", @{@"path":@"vt_metal_ci", @"clock":@"CAMetalDisplayLink",
-        @"metric":@"presentedTime", @"schema":@2, @"drawable_count":@(_couche.maximumDrawableCount)});
+    BureauDiagEvent(@"renderer", @{@"path":@"vt_metal_ci", @"clock":@"CADisplayLink",
+        @"metric":@"presentedTime", @"schema":@3, @"drawable_count":@(_couche.maximumDrawableCount)});
+}
+
+- (void)perdreActivite:(NSNotification *)notification {
+    (void)notification;
+    [_verrou lock];
+    _tour.annule = 1;
+    _dernierRappelInvisible = CACurrentMediaTime();
+    _numeroChoisi = 0;
+    [_verrou unlock];
 }
 
 - (void)arreter {
@@ -201,12 +211,13 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [self publierMesures];
     [_verrou lock];
     _active = NO;
+    _tour.annule = 1;
     _precedente = nil;
     _attente = nil;
     _affichee = nil;
     [_verrou unlock];
     [_horloge invalidate];
-    _horloge.delegate = nil;
+    [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationWillResignActiveNotification object:nil];
     _horloge = nil;
     [_mesures invalidate];
     _mesures = nil;
@@ -222,6 +233,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     if (suspendre) [self publierMesures];
     [_verrou lock];
     _suspendue = suspendre;
+    _tour.annule = 1;
     if (suspendre) _generation = UINT64_MAX; // Les callbacks GPU précédents ne peuvent lever le masque.
     _derniereReception = 0;
     _dernierReassemblageNs = 0;
@@ -244,6 +256,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 - (void)changerGeneration:(uint64_t)generation {
     [_verrou lock];
     if (!_suspendue) _generation = generation;
+    _tour.annule = 1;
     if (_attente) ++_abandonFile;
     if (_precedente) ++_abandonFile;
     _precedente = nil;
@@ -408,7 +421,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
 }
 
 // Le changement de format vaut pour la prochaine texture. Conserver les pixels jusque-là.
-- (BOOL)configurerCouleurs:(AccioPixelsVideo *)image {
+- (BOOL)couleursCompatibles:(AccioPixelsVideo *)image appliquer:(BOOL)appliquer {
     CFTypeRef transfert = CVBufferGetAttachment(image->pixels, kCVImageBufferTransferFunctionKey, NULL);
     NSString *nom = transfert && CFGetTypeID(transfert) == CFStringGetTypeID() ? (__bridge NSString *)transfert : nil;
     BOOL pq = [nom isEqualToString:(__bridge NSString *)kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ];
@@ -421,6 +434,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     BOOL changement = hdr != _sortieHDR || (hdr && (!AccioObjetsEgaux(nom, _transfert) ||
         !AccioObjetsEgaux(maitrise, _maitrise) || !AccioObjetsEgaux(lumiere, _lumiere)));
     if (!changement) return YES;
+    if (!appliquer) return NO;
+    NSAssert(NSThread.isMainThread, @"Le format de la couche se règle sur le fil principal.");
     if (hdr && ![AccioPresentationVideo hdrDisponible]) {
         [self signalerEchec:AccioErreurPresentation(2, @"L'affichage HDR n'est pas disponible.", nil)
                  generation:image->generation];
@@ -463,20 +478,14 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [_verrou unlock];
 }
 
-- (void)metalDisplayLink:(CAMetalDisplayLink *)link needsUpdate:(CAMetalDisplayLinkUpdate *)update {
-    (void)link;
-    // Rendre la surface à Metal dès la fin du rappel, y compris si aucun pixel n'est prêt.
+- (void)rafraichir:(CADisplayLink *)lien {
     BureauDiagEtape(BureauEcran);
-    @autoreleasepool {
-        [self dessiner:update];
-    }
+    [self preparerRendu:lien.targetTimestamp];
     BureauDiagEtape(BureauHorsRendu);
 }
 
-- (void)dessiner:(CAMetalDisplayLinkUpdate *)update {
-    [self ajusterEcran];
+- (void)preparerRendu:(CFTimeInterval)cible {
     BOOL visible = _vue.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    CFTimeInterval cible = update.targetPresentationTimestamp;
     BureauDiagEtape(BureauSelection);
     [_verrou lock];
     if (!_active || _suspendue || _erreurSignalee) { [_verrou unlock]; return; }
@@ -489,18 +498,68 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         _periodeEcran = _periodeFenetre = intervalle;
     }
     _derniereCible = cible;
-    // Utiliser directement la surface fournie pour ce créneau. Une acquisition
-    // séparée peut durer plus d’une période et bloquer le créneau suivant.
-    double periode = MAX(1.0 / _imagesParSeconde, _periodeEcran);
-    // Garder les pixels dans la même place tant que la vue n’est pas à l’écran.
-    // Une alerte système ne doit pas entretenir des soumissions GPU invisibles.
     if (!visible) {
+        _tour.annule = 1;
         _dernierRappelInvisible = CACurrentMediaTime();
         ++_rappelsInvisibles;
         _numeroChoisi = 0;
         [_verrou unlock];
         return;
     }
+    if (_tour.occupe) {
+        ++_rappelsOccupes;
+        AccioDemanderSurface(&_tour, cible);
+        [_verrou unlock];
+        return;
+    }
+    AccioPixelsVideo *candidate = _attente;
+    [_verrou unlock];
+    // L'écran, les propriétés de la couche et les transitions HDR restent sur
+    // le fil principal, uniquement entre deux travaux de rendu.
+    [self ajusterEcran];
+    if (!candidate || ![self couleursCompatibles:candidate appliquer:YES]) return;
+    uint64_t generation = candidate->generation;
+    [_verrou lock];
+    BOOL lancer = _active && !_suspendue && generation == _generation && !_erreurSignalee &&
+        AccioDemanderSurface(&_tour, cible);
+    [_verrou unlock];
+    if (!lancer) return;
+    CFTimeInterval demande = CACurrentMediaTime();
+    dispatch_async(_rendu, ^{
+        @autoreleasepool {
+            [self rendreGeneration:generation demande:demande];
+        }
+        [self->_verrou lock];
+        self->_tour.occupe = 0;
+        [self->_verrou unlock];
+    });
+}
+
+// Ni le décodeur ni le fil des gestes n'attendent Metal. La texture ne
+// traverse aucune file. Choisir les pixels après l'attente, puis soumettre
+// directement ici, sans second passage sur le fil principal.
+- (void)rendreGeneration:(uint64_t)generation demande:(CFTimeInterval)demande {
+    [_verrou lock];
+    BOOL valide = AccioSurfaceValide(_tour, generation, _generation);
+    [_verrou unlock];
+    if (!valide) return;
+    id<CAMetalDrawable> drawable = [_couche nextDrawable];
+    CFTimeInterval pret = CACurrentMediaTime();
+    [_verrou lock];
+    if (!AccioSurfaceValide(_tour, generation, _generation) || _erreurSignalee || !_attente) {
+        [_verrou unlock];
+        return;
+    }
+    AccioMesurerDuree(&_attenteSurface, (pret - demande) * 1000);
+    if (pret - demande > _periodeEcran) ++_attentesLongues;
+    if (!drawable) {
+        [_verrou unlock];
+        [self signalerEchec:AccioErreurPresentation(4, @"Aucune surface vidéo disponible.", nil)
+                 generation:generation];
+        return;
+    }
+    CFTimeInterval cible = _tour.cible;
+    double periode = MAX(1.0 / _imagesParSeconde, _periodeEcran);
     AccioPixelsVideo *image = _attente;
     if (_precedente && AccioDeuxImagesFraiches(_numeroChoisi, _precedente->numero, image->numero,
             CACurrentMediaTime() - _precedente->decodage, cible - _cibleChoisie, 1.0 / _imagesParSeconde)) {
@@ -518,18 +577,14 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         _cibleChoisie = cible;
     }
     [_verrou unlock];
-    if (!image) return; // Aucune commande GPU ni répétition d'image sur un bureau immobile.
-    BureauDiagEtape(BureauSurface);
-    if (![self configurerCouleurs:image]) { [self remettreEnAttente:image]; return; }
+    if (![self couleursCompatibles:image appliquer:NO]) { [self remettreEnAttente:image]; return; }
     CFTimeInterval debut = CACurrentMediaTime();
-    id<CAMetalDrawable> drawable = update.drawable;
     id<MTLCommandBuffer> commande = [_commandes commandBuffer];
-    if (!drawable || !commande) {
+    if (!commande) {
         [self signalerEchec:AccioErreurPresentation(4, @"Une image n'a pas pu être préparée.", nil)
                  generation:image->generation];
         return;
     }
-    BureauDiagEtape(BureauConversion);
     CIImage *contenu = [CIImage imageWithCVPixelBuffer:image->pixels];
     CGRect propre = CGRectIntersection(contenu.extent, CVImageBufferGetCleanRect(image->pixels));
     if (CGRectIsEmpty(propre) || CGRectIsInfinite(propre)) propre = contenu.extent;
@@ -558,8 +613,13 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         return;
     }
     CFTimeInterval coutCPU = CACurrentMediaTime() - debut;
-    CFTimeInterval echeance = update.targetTimestamp;
-    BureauDiagEtape(BureauSoumission);
+    // CADisplayLink ne fournit qu'une cible de rafraîchissement. Mesurer
+    // séparément les retards de soumission et l'instant réellement affiché.
+    CFTimeInterval echeance = cible;
+    [_verrou lock];
+    valide = AccioSurfaceValide(_tour, generation, _generation) && !_erreurSignalee;
+    [_verrou unlock];
+    if (!valide) { [self remettreEnAttente:image]; return; }
     __weak AccioPresentationVideo *faible = self;
     [drawable addPresentedHandler:^(id<MTLDrawable> affiche) {
         [faible presentationConfirmee:image a:affiche.presentedTime cible:cible
@@ -588,7 +648,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [commande commit];
     if (echeance > 0 && CACurrentMediaTime() > echeance) {
         [_verrou lock];
-        ++_soumissionsTardives;
+        if (AccioSurfaceValide(_tour, generation, _generation)) ++_soumissionsTardives;
         [_verrou unlock];
     }
 }
@@ -713,7 +773,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         _decodageContinuDepuis, _dernierDecodage, periode);
     if (bloque) _imageBloquee = YES;
     NSMutableDictionary *mesures = [@{
-        @"display_refresh_target":@NO,
+        @"display_refresh_target":@YES,
+        @"surface_busy":@(_rappelsOccupes), @"surface_over_period":@(_attentesLongues),
         @"drawable_w":@(surface.width), @"drawable_h":@(surface.height),
         @"submit_late":@(_soumissionsTardives), @"vt_error":@(_erreursVT),
         @"missing_ref_hold":@(_referencesManquantes), @"rx_video_kbps":@(_octets * .008 / dt),
@@ -744,6 +805,7 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
         @"session_start_ms":@(_debutSessionJournalMs),
         @"au_pending_max":@(_attenteAUMax), @"pts_equal":@(_ptsEgaux), @"pts_back":@(_ptsRecule)
     } mutableCopy];
+    AccioAjouterDistribution(mesures, @"surface_wait_ms", _attenteSurface);
     AccioAjouterDistribution(mesures, @"dec_to_submit_ms", _avantSoumission);
     AccioAjouterDistribution(mesures, @"submit_to_disp_ms", _apresSoumission);
     AccioAjouterDistribution(mesures, @"shown_lead_ms", _avanceCible);
@@ -780,6 +842,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     _excesReseauMs = 0;
     _reports = _reportsRemplaces = 0;
     _rappelsInvisibles = 0;
+    _rappelsOccupes = _attentesLongues = 0;
+    _attenteSurface = (AccioDistributionVideo){0};
     _avanceCible = _avanceAbandon = (AccioDistributionVideo){0};
     _abandonFile = _abandonVT = _abandonAffichage = _retenues = _rappelsEcran = _accrocs = 0;
     _ciblesValides = _ciblesManquees = _creneauxManques = _ptsEgaux = _ptsRecule = 0;
