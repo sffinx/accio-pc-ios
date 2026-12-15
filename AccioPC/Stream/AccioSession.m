@@ -37,9 +37,14 @@
         return;
     }
     NSDictionary *choice = [[BureauCanal shared] request:@{@"type":@"ecran.choix",
-        @"mode":_config.bureauScreenMode ?: @"eteint", @"version":_config.bureauScreenVersion ?: @0}
+        @"mode":_config.bureauScreenMode ?: @"eteint", @"version":_config.bureauScreenVersion ?: @0,
+        @"taille":@[@(_config.largeur), @(_config.hauteur)]}
         to:_config.nativeRelayKey certificate:_config.certificat timeout:3];
     if (self.cancelled) return;
+    if ([choice[@"erreur"] isEqual:@"taille_pc_absente"]) {
+        [_delegue sessionRefusee:@"L’écran du PC est indisponible. Choisis « À la taille de l’appareil » sur le PC."];
+        return;
+    }
     if (![choice[@"type"] isEqual:@"ecran.choix"] || [choice[@"ignore"] isEqual:@YES] ||
         ![choice[@"choix"] isEqual:_config.bureauScreenMode] || ![choice[@"mode"] isEqual:_config.bureauScreenMode] ||
         ![choice[@"version"] isEqual:_config.bureauScreenVersion]) {
@@ -48,7 +53,29 @@
                                        : @"Le PC n’a pas confirmé le mode d’écran. Réessaie."];
         return;
     }
-    BureauDiagEvent(@"screen_confirmed", @{@"mode":_config.bureauScreenMode});
+    // Une ancienne version du PC ne renvoie aucune taille. Conserver alors la demande initiale.
+    NSArray *taille = choice[@"taille"];
+    if (taille) {
+        BOOL valide = [taille isKindOfClass:NSArray.class] && taille.count == 2;
+        int dimensions[2] = {0, 0};
+        for (NSUInteger i = 0; valide && i < 2; ++i) {
+            NSNumber *n = taille[i];
+            valide = [n isKindOfClass:NSNumber.class] && n.intValue >= 2 && n.doubleValue == n.intValue;
+            if (valide) dimensions[i] = n.intValue;
+        }
+        int largeur = dimensions[0], hauteur = dimensions[1];
+        BOOL identique = largeur == _config.largeur && hauteur == _config.hauteur;
+        if (!valide || (!identique && ((largeur | hauteur) & 1)) ||
+            MAX(largeur, hauteur) > MAX(_config.largeur, _config.hauteur) ||
+            MIN(largeur, hauteur) > MIN(_config.largeur, _config.hauteur)) {
+            [_delegue sessionRefusee:@"La définition proposée par le PC est invalide."];
+            return;
+        }
+        _config.largeur = largeur;
+        _config.hauteur = hauteur;
+    }
+    BureauDiagEvent(@"screen_confirmed", @{@"mode":_config.bureauScreenMode,
+        @"w":@(_config.largeur), @"h":@(_config.hauteur)});
     [self startConnection];
 }
 

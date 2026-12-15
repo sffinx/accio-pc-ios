@@ -14,6 +14,8 @@ void BureauDiagEtape(BureauEtape valeur) { assert(NSThread.isMainThread); etape 
 
 @interface AccioParametresSession : NSObject
 @property uint16_t nativePort;
+@property int largeur;
+@property int hauteur;
 @property(copy) NSString *nativeRelayKey;
 @property(copy) NSData *certificat;
 @property(copy) NSString *bureauScreenMode;
@@ -33,6 +35,7 @@ void BureauDiagEvent(NSString *name, NSDictionary *fields) { (void)name; (void)f
 - (NSDictionary *)request:(NSDictionary *)message to:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout {
     assert([key isEqual:@"pc"] && certificate.length && timeout > 0);
     assert([message[@"type"] isEqual:@"ecran.choix"] && [message[@"version"] isEqual:@1]);
+    assert(([message[@"taille"] isEqual:@[@2160, @3840]]));
     screenRequests++;
     return screenReply;
 }
@@ -75,6 +78,8 @@ static AccioSession *Manager(uint16_t port) {
     AccioSession *manager = [AccioSession new];
     manager->_config = [AccioParametresSession new];
     manager->_config.nativePort = port;
+    manager->_config.largeur = 2160;
+    manager->_config.hauteur = 3840;
     manager->_config.nativeRelayKey = @"pc";
     manager->_config.certificat = [@"pin" dataUsingEncoding:NSUTF8StringEncoding];
     manager->_config.bureauScreenMode = @"eteint";
@@ -98,12 +103,24 @@ int main(void) {
         [cancelled main];
         assert(cancelled->starts == 0 && cancelled->_delegue.failure == nil);
         assert(screenRequests == 1);
+        assert(native->_config.largeur == 2160 && native->_config.hauteur == 3840);
+        for (id taille in @[@[@3840, @3840], @[@1080, @1921], @[@0, @1080], @[@YES, @1080],
+                           @[@1080.1, @1920], @[@1080], @[@"1080", @1920], NSNull.null, @"1080p"]) {
+            screenReply = @{@"type":@"ecran.choix", @"choix":@"eteint", @"mode":@"eteint",
+                @"version":@1, @"taille":taille};
+            AccioSession *bad = Manager(52998);
+            [bad main];
+            assert(!bad->starts && bad->_delegue.failure.length);
+            assert(bad->_config.largeur == 2160 && bad->_config.hauteur == 3840);
+        }
         for (NSString *mode in @[@"eteint", @"cote", @"meme", @"telquel"]) {
             AccioSession *chosen = Manager(52998);
             chosen->_config.bureauScreenMode = mode;
-            screenReply = @{@"type":@"ecran.choix", @"choix":mode, @"mode":mode, @"version":@1};
+            screenReply = @{@"type":@"ecran.choix", @"choix":mode, @"mode":mode, @"version":@1,
+                @"taille":@[@1080, @1920]};
             [chosen main];
             assert(chosen->starts == 1 && !chosen->_delegue.failure);
+            assert(chosen->_config.largeur == 1080 && chosen->_config.hauteur == 1920);
         }
         for (NSDictionary *rejected in @[@{}, @{@"type":@"erreur"},
             @{@"type":@"ecran.choix", @"choix":@"eteint", @"mode":@"telquel", @"version":@1},
