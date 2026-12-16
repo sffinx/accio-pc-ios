@@ -7,7 +7,18 @@
 #define TARGET_OS_TV 0
 typedef struct { int identifier; } PunktfunkConnection;
 typedef struct { uint16_t active; } AccioPunktfunkPads;
-enum { PUNKTFUNK_STATUS_OK = 0, PUNKTFUNK_STATUS_CLOSED = -10 };
+typedef enum { PUNKTFUNK_STATUS_OK = 0, PUNKTFUNK_STATUS_IO = -7, PUNKTFUNK_STATUS_CLOSED = -10 } PunktfunkStatus;
+enum { PUNKTFUNK_END_REASON_NONE = 0, PUNKTFUNK_END_REASON_HOST_ENDED = 3,
+       PUNKTFUNK_END_REASON_HOST_ERROR = 4, PUNKTFUNK_END_REASON_LOST = 5 };
+static uint8_t motifFin;
+static PunktfunkStatus lectureMotif;
+static unsigned lectures;
+static PunktfunkStatus punktfunk_connection_end_reason(PunktfunkConnection *c, uint8_t *motif) {
+    assert(c && c->identifier == 42);
+    ++lectures;
+    *motif = motifFin;
+    return lectureMotif;
+}
 static BureauEtape etape;
 void BureauDiagEtape(BureauEtape valeur) { assert(NSThread.isMainThread); etape = valeur; }
 #include "route-under-test.inc"
@@ -23,7 +34,32 @@ void BureauDiagEtape(BureauEtape valeur) { assert(NSThread.isMainThread); etape 
 @end
 static NSDictionary *screenReply;
 static unsigned screenRequests;
-void BureauDiagEvent(NSString *name, NSDictionary *fields) { (void)name; (void)fields; }
+static NSDictionary *fermeture;
+void BureauDiagEvent(NSString *name, NSDictionary *fields) {
+    if ([name isEqual:@"stream_close"]) fermeture = fields;
+}
+
+static void TesterFinSession(PunktfunkConnection *handle) {
+    motifFin = PUNKTFUNK_END_REASON_HOST_ENDED;
+    assert(StatutFinSession(handle, PUNKTFUNK_STATUS_CLOSED, NO) == PUNKTFUNK_STATUS_CLOSED);
+    assert(StatutFinSession(handle, PUNKTFUNK_STATUS_IO, YES) == PUNKTFUNK_STATUS_IO);
+    assert(lectures == 0);
+    assert(StatutFinSession(handle, PUNKTFUNK_STATUS_CLOSED, YES) == PUNKTFUNK_STATUS_OK);
+    assert(lectures == 1 && [fermeture[@"status"] isEqual:@(-10)] && [fermeture[@"reason"] isEqual:@3]);
+
+    // Une lecture en échec ne fait jamais foi, même si le tampon indique une fin normale.
+    lectureMotif = PUNKTFUNK_STATUS_IO;
+    assert(StatutFinSession(handle, PUNKTFUNK_STATUS_CLOSED, YES) == PUNKTFUNK_STATUS_CLOSED);
+    assert([fermeture[@"read"] isEqual:@(-7)]);
+    lectureMotif = PUNKTFUNK_STATUS_OK;
+    const uint8_t autres[] = {PUNKTFUNK_END_REASON_LOST, PUNKTFUNK_END_REASON_HOST_ERROR,
+                              PUNKTFUNK_END_REASON_NONE, 1, 2, UINT8_MAX};
+    for (size_t i = 0; i < sizeof(autres) / sizeof(autres[0]); ++i) {
+        motifFin = autres[i];
+        assert(StatutFinSession(handle, PUNKTFUNK_STATUS_CLOSED, YES) == PUNKTFUNK_STATUS_CLOSED);
+        assert([fermeture[@"reason"] isEqual:@(motifFin)]);
+    }
+}
 @interface BureauCanal : NSObject
 + (instancetype)shared;
 - (NSDictionary *)request:(NSDictionary *)message to:(NSString *)key certificate:(NSData *)certificate timeout:(NSTimeInterval)timeout;
@@ -131,6 +167,7 @@ int main(void) {
 
         __block unsigned calls = 0;
         PunktfunkConnection handle = {42};
+        TesterFinSession(&handle);
         PunktfunkConnection *expected = &handle;
         int (^input)(PunktfunkConnection *) = ^int(PunktfunkConnection *c) {
             assert(etape == BureauEntree);

@@ -81,6 +81,19 @@ static int RouteInput(int (^native)(PunktfunkConnection *)) {
     return result;
 }
 
+// Le statut de lecture indique seulement que le flux est fermé. Le motif du moteur
+// reste disponible sur cette connexion jusqu’à sa libération.
+static PunktfunkStatus StatutFinSession(PunktfunkConnection *connection, PunktfunkStatus status, BOOL ouverte) {
+    if (!ouverte || status != PUNKTFUNK_STATUS_CLOSED) return status;
+    uint8_t motif = PUNKTFUNK_END_REASON_NONE;
+    PunktfunkStatus lecture = punktfunk_connection_end_reason(connection, &motif);
+    BureauDiagEvent(@"stream_close", @{@"status": @(status), @"reason": @(motif), @"read": @(lecture)});
+    if (lecture == PUNKTFUNK_STATUS_OK && motif == PUNKTFUNK_END_REASON_HOST_ENDED) {
+        return PUNKTFUNK_STATUS_OK;
+    }
+    return status;
+}
+
 int AccioSendMouseMoveEvent(short dx, short dy) {
     return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkMouseMove(c, dx, dy); });
 }
@@ -622,6 +635,7 @@ cleanup:
     [son fermer];
     // Transport loss keeps the PC session available, as with the existing engine.
     // An explicit disconnect uses the companion's authenticated quit command.
+    if (!atomic_load(&_nativeStop)) status = StatutFinSession(connection, status, videoStarted);
     AccioPunktfunkClose(connection, false);
     if (!atomic_load(&_nativeStop)) [_delegue sessionFermee:status];
 }
