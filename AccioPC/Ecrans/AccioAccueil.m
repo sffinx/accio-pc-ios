@@ -2132,7 +2132,7 @@ static const CGFloat BureauGridGap = 12;
     BOOL actif = [choix boolForKey:BureauDiagConsentement];
     BureauMessageCard *card = [BureauMessageCard cardWithTitle:actif ? @"Désactiver les rapports automatiques ?" : @"Autoriser les rapports automatiques ?"
         message:actif ? @"Les prochains incidents ne seront plus transmis. Tu pourras toujours envoyer un rapport manuellement."
-                      : @"En cas d’erreur, le PC associé recevra les versions, les mesures de performance, le type de réseau et le nombre d’erreurs. Les captures et les notes sont exclues. Tu peux retirer cet accord à tout moment."];
+                      : @"En cas d’incident, le PC associé recevra les versions, le type de réseau, les mesures de performance et le nombre d’erreurs. Si le partage est aussi activé sur ce PC, il transmettra un résumé chiffré à l’équipe Accio PC. Aucune capture ni note. Tu peux retirer ton accord à tout moment."];
     [card addButton:actif ? @"Désactiver" : @"Autoriser" style:BureauMessagePrimary handler:^{
         [choix setBool:!actif forKey:BureauDiagConsentement];
         if (actif) AccioPurgerRapportsAutomatiques();
@@ -11584,13 +11584,13 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         NSDictionary *sortant = manuel;
         if (silent) {
             NSMutableDictionary *performances = [NSMutableDictionary dictionary];
-            for (NSString *cle in @[@"fps", @"req_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms", @"kbps"]) {
+            for (NSString *cle in @[@"fps", @"req_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms", @"kbps", @"video_w", @"video_h"]) {
                 NSNumber *nombre = extra[cle];
                 if ([nombre isKindOfClass:NSNumber.class] && isfinite(nombre.doubleValue)) performances[cle] = nombre;
             }
             NSDictionary *app = report[@"app"];
             NSDictionary *dev = report[@"dev"];
-            sortant = @{@"v": @1, @"rapport": report[@"rapport"], @"automatique": @YES, @"app": @{@"v": app[@"v"] ?: @"", @"b": app[@"b"] ?: @""},
+            sortant = @{@"v": @1, @"rapport": report[@"rapport"], @"automatique": @YES, @"partager_mesures": @YES, @"app": @{@"v": app[@"v"] ?: @"", @"b": app[@"b"] ?: @""},
                         @"ios": dev[@"ios"] ?: @"", @"hz": dev[@"hz"] ?: @0, @"px": dev[@"px"] ?: @[],
                         @"net": report[@"net"], @"performances": performances, @"erreurs": @(issues.count)};
         }
