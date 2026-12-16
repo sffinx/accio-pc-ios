@@ -14,6 +14,7 @@
 
 // Réglage « Secouer pour signaler » (activé par défaut : la clé dit qu'il est coupé)
 #define BureauDiagShakeOffKey @"AccioSecousseCoupee"
+#define BureauDiagConsentement @"AccioEnvoiTechniquePCv1"
 
 // Called once at launch: lifecycle, memory, heat and main-thread freeze watchers
 void BureauDiagInstall(void);

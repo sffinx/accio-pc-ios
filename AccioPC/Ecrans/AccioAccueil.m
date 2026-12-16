@@ -7,6 +7,8 @@
 
 #import "AccioAccueil.h"
 #import "AccioAppli.h"
+#import <CommonCrypto/CommonDigest.h>
+static void AccioPurgerRapportsAutomatiques(void);
 #import "AccioEcranSession.h"
 #import "AccioVoile.h"
 #import "../Stream/TailscaleBridge.h"
@@ -2059,7 +2061,10 @@ static const CGFloat BureauGridGap = 12;
               @{@"t": @"Secouer pour signaler", @"k": @"switch",
                 @"v": @(![[NSUserDefaults standardUserDefaults] boolForKey:BureauDiagShakeOffKey]),
                 @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:![v boolValue] forKey:BureauDiagShakeOffKey]; })},
-              @{@"t": @"Lancer un diagnostic complet", @"k": @"action",
+              @{@"t": @"Rapports automatiques au PC associé", @"k": @"value",
+                @"val": [[NSUserDefaults standardUserDefaults] boolForKey:BureauDiagConsentement] ? @"Activés" : @"Désactivés",
+                @"run": BureauCopy(^{ [weakSelf bureauConsentementDiagnostic]; })},
+              @{@"t": @"Envoyer un rapport au PC…", @"k": @"action",
                 @"run": BureauCopy(^{ [AccioAccueil bureauRunDiagnosticForHost:nil extra:nil]; })},
               @{@"t": @"Rétablir les réglages recommandés", @"k": @"action", @"red": @YES,
                 @"run": BureauCopy(^{ [weakSelf bureauConfirmReset]; })},
@@ -2120,6 +2125,22 @@ static const CGFloat BureauGridGap = 12;
     [UIView performWithoutAnimation:^{
         [self.tableView reloadData];
     }];
+}
+
+- (void)bureauConsentementDiagnostic {
+    NSUserDefaults *choix = NSUserDefaults.standardUserDefaults;
+    BOOL actif = [choix boolForKey:BureauDiagConsentement];
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:actif ? @"Désactiver les rapports automatiques ?" : @"Autoriser les rapports automatiques ?"
+        message:actif ? @"Les prochains incidents ne seront plus transmis. Tu pourras toujours envoyer un rapport manuellement."
+                      : @"En cas d’erreur, le PC associé recevra les versions, les mesures de performance, le type de réseau et le nombre d’erreurs. Les captures et les notes sont exclues. Tu peux retirer cet accord à tout moment."];
+    [card addButton:actif ? @"Désactiver" : @"Autoriser" style:BureauMessagePrimary handler:^{
+        [choix setBool:!actif forKey:BureauDiagConsentement];
+        if (actif) AccioPurgerRapportsAutomatiques();
+        [self bureauBuild];
+        [self.tableView reloadData];
+    }];
+    [card addButton:@"Annuler" style:BureauMessageCancel handler:nil];
+    BureauPresentMessage(self, card, 0, BureauHapticNone);
 }
 
 - (void)bureauConfirmReset {
@@ -8163,6 +8184,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
             BureauPathWifi = nw_path_uses_interface_type(path, nw_interface_type_wifi);
             BureauPathCell = nw_path_uses_interface_type(path, nw_interface_type_cellular);
             [self bureauPathChanged:path];
+            if (nw_path_get_status(path) == nw_path_status_satisfied) [AccioAccueil bureauReprendreRapports];
             BureauDiagEvent(@"net", @{@"ok": @(nw_path_get_status(path) == nw_path_status_satisfied), @"exp": @(expensive),
                                       @"con": @(constrained), @"wifi": @(BureauPathWifi), @"cell": @(BureauPathCell)});
             BOOL wasMobile = BureauPathExpensive || BureauPathConstrained;
@@ -8179,6 +8201,10 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
         });
         nw_path_monitor_start(monitor);
         [AccioAccueil bureauWatchAnomalies];
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            [AccioAccueil bureauReprendreRapports];
+        }];
     });
 }
 
@@ -10909,6 +10935,104 @@ static BOOL BureauHostCanWake(AccioHost *host) {
 
 #pragma mark Accio PC: diagnostic report
 
+// File locale protégée par iOS, liée au certificat du PC choisi.
+// L’empreinte reste dans le conteneur de l’application et ne fait pas partie du rapport.
+static NSURL *AccioDossierRapports(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *base = [fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    if (!base) return nil;
+    NSURL *dir = [base URLByAppendingPathComponent:@"Rapports" isDirectory:YES];
+    if (![fm createDirectoryAtURL:dir withIntermediateDirectories:YES
+                        attributes:@{NSFileProtectionKey:NSFileProtectionComplete} error:nil]) return nil;
+    if (![dir setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil]) return nil;
+    return dir;
+}
+
+static NSData *AccioDestinataire(NSData *certificat) {
+    if (!certificat.length) return nil;
+    uint8_t empreinte[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(certificat.bytes, (CC_LONG)certificat.length, empreinte);
+    return [NSData dataWithBytes:empreinte length:sizeof(empreinte)];
+}
+
+static BOOL AccioTransmettreRapport(NSData *json, NSData *certificat, NSArray *adresses, BOOL automatique) {
+    if (!json.length || !certificat.length || json.length > 4 * 1024 * 1024) return NO;
+    NSMutableData *charge = [[[NSString stringWithFormat:@"MBDIAG1 %lu\n", (unsigned long)json.length]
+                              dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    [charge appendData:json];
+    for (NSString *adresse in adresses) {
+        if (automatique && ![NSUserDefaults.standardUserDefaults boolForKey:BureauDiagConsentement]) return NO;
+        unsigned short port = [AccioAdresse port:adresse];
+        if (port <= 3) continue;
+        NSString *reponse = BureauHelperRequest([AccioAdresse hote:adresse], port - 3, certificat, charge, 10);
+        if ([reponse isEqualToString:@"OK"]) return YES;
+    }
+    return NO;
+}
+
+static BOOL AccioConserverRapport(NSData *json, NSData *certificat, BOOL automatique) {
+    if (!json.length || !certificat.length) return NO;
+    if (automatique && ![NSUserDefaults.standardUserDefaults boolForKey:BureauDiagConsentement]) return NO;
+    NSURL *dir = AccioDossierRapports();
+    if (!dir) return NO;
+    NSArray *fichiers = [NSFileManager.defaultManager contentsOfDirectoryAtURL:dir includingPropertiesForKeys:nil options:0 error:nil];
+    if (!fichiers || fichiers.count >= (automatique ? 5 : 8)) return NO;
+    NSDictionary *contenu = @{@"date": NSDate.date, @"pc": AccioDestinataire(certificat), @"rapport": json};
+    NSData *archive = [NSPropertyListSerialization dataWithPropertyList:contenu format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    NSURL *p = [[dir URLByAppendingPathComponent:NSUUID.UUID.UUIDString] URLByAppendingPathExtension:automatique ? @"auto" : @"manuel"];
+    BOOL ok = [archive writeToURL:p options:NSDataWritingAtomic | NSDataWritingFileProtectionComplete error:nil];
+    if (automatique && ![NSUserDefaults.standardUserDefaults boolForKey:BureauDiagConsentement]) {
+        [NSFileManager.defaultManager removeItemAtURL:p error:nil];
+        return NO;
+    }
+    return ok;
+}
+
+static void AccioPurgerRapportsAutomatiques(void) {
+    NSURL *dir = AccioDossierRapports();
+    if (!dir) return;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    for (NSURL *p in [fm contentsOfDirectoryAtURL:dir includingPropertiesForKeys:nil options:0 error:nil]) {
+        if ([p.pathExtension isEqualToString:@"auto"]) [fm removeItemAtURL:p error:nil];
+    }
+}
+
++ (void)bureauReprendreRapports {
+    static BOOL actif = NO;
+    if (actif || !UIApplication.sharedApplication.protectedDataAvailable) return;
+    actif = YES;
+    NSArray<AccioHost *> *appareils = [[AccioStore.shared hosts] copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSURL *dir = AccioDossierRapports();
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSArray *fichiers = dir ? [fm contentsOfDirectoryAtURL:dir includingPropertiesForKeys:nil options:0 error:nil] : nil;
+        for (NSURL *p in fichiers) {
+            BOOL automatique = [p.pathExtension isEqualToString:@"auto"];
+            if (!automatique && ![p.pathExtension isEqualToString:@"manuel"]) continue;
+            NSData *archive = [NSData dataWithContentsOfURL:p];
+            if (!archive) continue;
+            NSDictionary *r = [NSPropertyListSerialization propertyListWithData:archive options:NSPropertyListImmutable format:nil error:nil];
+            if (![r isKindOfClass:NSDictionary.class] || ![r[@"date"] isKindOfClass:NSDate.class] ||
+                ![r[@"rapport"] isKindOfClass:NSData.class] || [r[@"date"] timeIntervalSinceNow] <= -72 * 3600 ||
+                (automatique && ![NSUserDefaults.standardUserDefaults boolForKey:BureauDiagConsentement])) {
+                [fm removeItemAtURL:p error:nil];
+                continue;
+            }
+            for (AccioHost *pc in appareils) {
+                NSData *certificat = pc.serverCert;
+                if (!BureauHostIsPaired(pc) || ![AccioDestinataire(certificat) isEqual:r[@"pc"]]) continue;
+                __block NSArray *adresses;
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    adresses = [AccioRoutes bureauControlAddressesForHost:pc];
+                });
+                if (AccioTransmettreRapport(r[@"rapport"], certificat, adresses, automatique)) [fm removeItemAtURL:p error:nil];
+                break;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ actif = NO; });
+    });
+}
+
 // Public addresses are partly hidden (a.b.x.x); local, Tailscale and relay addresses are kept
 // The in-app Tailscale status as a dictionary (empty if unreadable)
 static NSDictionary *BureauTailscaleStatusNow(void) {
@@ -10942,12 +11066,16 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 // Runs active tests, adds automatic checks and the diagnostic journal, sends the compact JSON to
 // the PC (logs\diagnostic-tel\ through the clipboard helper) and offers to share it.
 + (void)bureauRunDiagnosticForHost:(AccioHost *)chosen extra:(NSDictionary *)extra {
-    [self bureauRunDiagnosticForHost:chosen extra:extra silent:NO reason:@"manuel"];
+    [self bureauPreparerRapport:[AccioAppli captureDiagnostic] pour:chosen mesures:extra];
 }
 
 // Shaking the iPhone: the capture taken before, a note, what the app already found, then the
 // report to the PC. Nothing opens twice, nor over a card already shown.
 + (void)bureauReportFromShake:(NSData *)capture {
+    [self bureauPreparerRapport:capture pour:nil mesures:[AccioEcranSession bureauCurrentLiveFigures]];
+}
+
++ (void)bureauPreparerRapport:(NSData *)capture pour:(AccioHost *)chosen mesures:(NSDictionary *)mesures {
     static BOOL open = NO;
     UIViewController *top = [self bureauTopViewController];
     if (open || [top isKindOfClass:[BureauMessageCard class]]) {
@@ -10967,7 +11095,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     if (image != nil) {
         CGFloat ratio = image.size.width / MAX(image.size.height, 1);
         UIImageView *picture = [[UIImageView alloc] initWithImage:image];
-        picture.contentMode = UIViewContentModeScaleAspectFill;
+        picture.contentMode = UIViewContentModeScaleAspectFit;
         picture.clipsToBounds = YES;
         picture.layer.cornerRadius = 14;
         picture.layer.cornerCurve = kCACornerCurveContinuous;
@@ -11066,7 +11194,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         [rows addObject:@[(partout ? @"Accès partout" : @"Même réseau"), rtt, @"ok"]];
     }
 
-    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Signaler un problème" message:nil];
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Envoyer un rapport au PC ?"
+        message:kept.length ? @"Vérifie la capture. Retire-la si elle contient des informations privées." : @"Le PC associé recevra le diagnostic et ta note."];
     card.hideIcon = YES;
     card.accessory = well;
     card.rows = rows;
@@ -11075,7 +11204,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         open = NO;
         [[NSNotificationCenter defaultCenter] removeObserver:typing];
         NSString *note = [text.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        [self bureauRunDiagnosticForHost:nil extra:[AccioEcranSession bureauCurrentLiveFigures] silent:NO reason:@"secousse"
+        [self bureauRunDiagnosticForHost:chosen extra:mesures silent:NO reason:@"manuel"
                                     note:note capture:kept ?: [NSData data]];
     }];
     [card addButton:@"Annuler" style:BureauMessageCancel handler:^{
@@ -11096,6 +11225,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     reported = [NSMutableSet set];
     [[NSNotificationCenter defaultCenter] addObserverForName:AccioKeyDiagAnomaly object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
+        if (![NSUserDefaults.standardUserDefaults boolForKey:BureauDiagConsentement]) return;
         NSString *code = note.userInfo[@"c"] ?: @"?";
         if (pending || [reported containsObject:code] || (last != nil && [last timeIntervalSinceNow] > -120)) {
             return;
@@ -11104,6 +11234,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         [reported addObject:code];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             pending = NO;
+            if (![NSUserDefaults.standardUserDefaults boolForKey:BureauDiagConsentement]) return;
             last = [NSDate date];
             [self bureauRunDiagnosticForHost:nil extra:[AccioEcranSession bureauCurrentLiveFigures]
                                       silent:YES reason:[@"auto:" stringByAppendingString:code]];
@@ -11117,7 +11248,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 
 + (void)bureauRunDiagnosticForHost:(AccioHost *)chosen extra:(NSDictionary *)extra silent:(BOOL)silent reason:(NSString *)reason
                               note:(NSString *)note capture:(NSData *)capture {
-    BOOL shaken = capture != nil || note != nil;
+    if (silent && ![NSUserDefaults.standardUserDefaults boolForKey:BureauDiagConsentement]) return;
     AccioHost *host = chosen;
     if (host == nil) {
         NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
@@ -11128,12 +11259,15 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             }
         }
     }
+    NSData *certificat = BureauHostIsPaired(host) ? [host.serverCert copy] : nil;
+    if (silent && !certificat.length) return;
     UIView *busy = silent ? nil : [self bureauShowBusy:@"Diagnostic en cours…"];
 
     // Main-thread facts first (UIKit)
     NSMutableDictionary *report = [NSMutableDictionary dictionary];
     NSMutableArray *issues = [NSMutableArray array];
     report[@"v"] = @1;
+    report[@"rapport"] = NSUUID.UUID.UUIDString.lowercaseString;
     report[@"why"] = reason ?: @"";
     if (note.length > 0) {
         report[@"note"] = note;
@@ -11443,20 +11577,28 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         }];
         report[@"issues"] = issues;
 
-        NSData *json = BureauDiagEncoderRapport(report);
-        if (!json) BureauDiagAnomaly(@"report_size", @"Le rapport dépasse la capacité du compagnon ou ne peut pas être encodé.");
-        NSMutableData *payload = [[[NSString stringWithFormat:@"MBDIAG1 %lu\n", (unsigned long)json.length] dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
-        if (json) [payload appendData:json];
-        // A clipboard failure is diagnostic data, not a reason to suppress the report.
-        BOOL sent = NO;
-        for (NSString *address in addresses) {
-            if (!json) break;
-            unsigned short base = [AccioAdresse port:address];
-            if (base <= 3) continue;
-            NSString *reply = BureauHelperRequest([AccioAdresse hote:address], base - 3,
-                host.serverCert, payload, 10);
-            if ([reply isEqualToString:@"OK"]) { sent = YES; break; }
+        // Le rapport détaillé reste réservé à une demande manuelle vers le PC associé.
+        // Aucun journal libre, nom, adresse, code d’association ou certificat en envoi automatique.
+        NSMutableDictionary *manuel = [report mutableCopy];
+        [manuel removeObjectsForKeys:@[@"host", @"ts", @"ui", @"prev"]];
+        NSDictionary *sortant = manuel;
+        if (silent) {
+            NSMutableDictionary *performances = [NSMutableDictionary dictionary];
+            for (NSString *cle in @[@"fps", @"req_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms", @"kbps"]) {
+                NSNumber *nombre = extra[cle];
+                if ([nombre isKindOfClass:NSNumber.class] && isfinite(nombre.doubleValue)) performances[cle] = nombre;
+            }
+            NSDictionary *app = report[@"app"];
+            NSDictionary *dev = report[@"dev"];
+            sortant = @{@"v": @1, @"rapport": report[@"rapport"], @"automatique": @YES, @"app": @{@"v": app[@"v"] ?: @"", @"b": app[@"b"] ?: @""},
+                        @"ios": dev[@"ios"] ?: @"", @"hz": dev[@"hz"] ?: @0, @"px": dev[@"px"] ?: @[],
+                        @"net": report[@"net"], @"performances": performances, @"erreurs": @(issues.count)};
         }
+        NSData *json = BureauDiagEncoderRapport(sortant);
+        if (!json) BureauDiagAnomaly(@"report_size", @"Le rapport dépasse la capacité du compagnon ou ne peut pas être encodé.");
+        BOOL associe = certificat.length && [certificat isEqual:host.serverCert] && BureauHostIsPaired(host);
+        BOOL sent = associe && AccioTransmettreRapport(json, certificat, addresses, silent);
+        BOOL attente = !sent && associe && AccioConserverRapport(json, certificat, silent);
 
         dispatch_async(dispatch_get_main_queue(), ^{
             BureauDiagEvent(@"report", @{@"why": reason ?: @"", @"sent": @(sent), @"issues": @(issues.count)});
@@ -11480,19 +11622,6 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             }
             NSString *title = problems == 0 ? @"Aucun problème détecté"
                 : (problems == 1 ? @"1 problème détecté" : [NSString stringWithFormat:@"%lu problèmes détectés", (unsigned long)problems]);
-            if (shaken) {
-                // Shaken: what was found was shown before sending; the card says it went to the PC
-                BureauMessageCard *done = [BureauMessageCard cardWithTitle:(sent ? @"Envoyé au PC" : @"Non envoyé au PC") message:title];
-                done.hearth = sent ? BureauFlameOnline : BureauFlameOffline;
-                [done addButton:@"Partager" style:BureauMessagePlain handler:^{
-                    [self bureauShareReport:json];
-                }];
-                [done addButton:@"OK" style:BureauMessageCancel handler:nil];
-                [AccioAccueil bureauHideBusy:busy then:^{
-                    BureauPresentMessage([self bureauTopViewController], done, 0, sent ? BureauHapticSuccess : BureauHapticNone);
-                }];
-                return;
-            }
             NSDictionary *partoutWords = @{@"ok": @"OK", @"fail": @"PC injoignable", @"login": @"non connecté"};
             NSDictionary *localWords = @{@"ok": @"OK", @"fail": @"PC injoignable", @"other_net": @"non testé (autre réseau)",
                                          @"untested": @"non testé"};
@@ -11516,8 +11645,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             BureauMessageCard *alert = [BureauMessageCard cardWithTitle:title message:nil];
             alert.hearth = flame;
             alert.rows = rows;
-            alert.note = sent ? @"Rapport envoyé au PC." : @"Rapport non envoyé au PC : partage-le si besoin.";
-            [alert addButton:@"Partager le rapport" style:BureauMessagePrimary handler:^{
+            alert.note = sent ? @"Le PC a confirmé la réception du rapport." : attente ? @"Rapport en attente. L’application réessaiera pendant 72 h au retour du réseau ou à la prochaine ouverture." : json ? @"Rapport non envoyé. Vérifie la connexion au PC ou conserve une copie." : @"Le rapport n’a pas pu être créé. Réessaie sans la capture.";
+            if (json) [alert addButton:@"Partager le rapport" style:BureauMessagePrimary handler:^{
                 [self bureauShareReport:json];
             }];
             [alert addButton:@"OK" style:BureauMessageCancel handler:nil];

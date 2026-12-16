@@ -14,6 +14,7 @@
 // session), puis la carte « Signaler un problème ». Clavier ouvert : la secousse reste
 // « annuler la frappe » d'iOS.
 @interface AccioFenetre : UIWindow
+- (NSData *)bureauCapture;
 @end
 
 @implementation AccioFenetre
@@ -51,6 +52,12 @@
 @end
 
 @implementation AccioAppli
+
++ (NSData *)captureDiagnostic {
+    UIWindow *fenetre = UIApplication.sharedApplication.delegate.window;
+    if (![fenetre isKindOfClass:AccioFenetre.class] || BureauDiagKeyboardShown()) return nil;
+    return [(AccioFenetre *)fenetre bureauCapture];
+}
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     [self bureauPreparerFenetre];
