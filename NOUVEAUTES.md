@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.20-alpha
+
+- Les réglages « Écran diffusé » et « Qualité maximale » du compagnon PC s’appliquent à l’ouverture de la prochaine session.
+
 ## 0.17.19-alpha
 
 - Quand tu choisis « Terminer la session » sur le PC, l’application revient à « Mes PC » sans afficher l’erreur -10.
