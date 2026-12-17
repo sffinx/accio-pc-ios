@@ -3,11 +3,12 @@
 #import "BureauPalette.h"
 #import "Vues.h"
 
-static void planche(CGSize size, int scale, BOOL dark) {
+static void planche(NSString *dossier, CGSize size, int scale, BOOL dark) {
     NSInteger style = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-    UITraitCollection *traits = [UITraitCollection traitCollectionWithTraitsFromCollections:@[
-        [UITraitCollection traitCollectionWithUserInterfaceStyle:style],
-        [UITraitCollection traitCollectionWithDisplayScale:scale]]];
+    UITraitCollection *traits = [UITraitCollection traitCollectionWithTraits:^(id<UIMutableTraits> t) {
+        t.userInterfaceStyle = style;
+        t.displayScale = scale;
+    }];
     [traits performAsCurrentTraitCollection:^{
         BureauGradientView *page = [[BureauGradientView alloc] initWithFrame:(CGRect){CGPointZero,size}];
         BureauDegrade *ground = (BureauDegrade *)page.layer;
@@ -62,30 +63,22 @@ static void planche(CGSize size, int scale, BOOL dark) {
                 CGContextRestoreGState(ctx.CGContext);
             }
         }];
-        NSString *nom = [NSString stringWithFormat:@"Documents/%d-%d-%d-%d.png",
+        NSString *nom = [NSString stringWithFormat:@"%d-%d-%d-%d.png",
                          (int)size.width,(int)size.height,scale,dark];
-        if (![UIImagePNGRepresentation(image) writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:nom]
+        if (![UIImagePNGRepresentation(image) writeToFile:[dossier stringByAppendingPathComponent:nom]
                                               atomically:YES]) abort();
     }];
 }
 
-@interface Banc : UIResponder <UIApplicationDelegate>
-@property (nonatomic, strong) UIWindow *window;
-@end
-@implementation Banc
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    self.window.rootViewController = [UIViewController new];
-    [self.window makeKeyAndVisible];
-    dispatch_async(dispatch_get_main_queue(), ^{
+// Les vues sont rendues hors écran. Ni SpringBoard ni un compte utilisateur ne sont nécessaires.
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
+    @autoreleasepool {
+        NSString *dossier = [NSString stringWithUTF8String:argv[1]];
         const int tailles[][3]={{375,667,2},{393,852,3},{430,932,3},{1024,1366,2}};
         for (int i=0; i<4; ++i) for (int d=0; d<2; ++d) for (int r=0; r<2; ++r) @autoreleasepool {
-            planche(CGSizeMake(tailles[i][r],tailles[i][1-r]),tailles[i][2],d);
+            planche(dossier, CGSizeMake(tailles[i][r],tailles[i][1-r]),tailles[i][2],d);
         }
-    });
-    return YES;
-}
-@end
-int main(int argc, char **argv) {
-    @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(Banc.class)); }
+    }
+    return 0;
 }

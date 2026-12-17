@@ -2,8 +2,6 @@
 from pathlib import Path
 import json
 import platform
-import plistlib
-import shutil
 import subprocess
 import tempfile
 import time
@@ -28,44 +26,39 @@ def extraire():
 
 def verifier(tmp):
     sim = ["xcrun", "simctl"]
-    app = tmp / "Banc.app"
-    app.mkdir()
-    ident = "local.accio.banc"
-    info = dict(CFBundleExecutable="Banc", CFBundleName="Banc", CFBundleIdentifier=ident,
-                CFBundleVersion="1", CFBundlePackageType="APPL", MinimumOSVersion="17.0",
-                UIDeviceFamily=[1, 2], UILaunchScreen={}, CFBundleShortVersionString="1.0")
-    (app / "Info.plist").write_bytes(plistlib.dumps(info))
+    banc = tmp / "Banc"
     (tmp / "Vues.h").write_text(extraire(), encoding="utf-8")
     sdk = sortie("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
     subprocess.run(["xcrun", "clang", "-isysroot", sdk, "-target",
                     platform.machine() + "-apple-ios17.0-simulator", "-fobjc-arc", "-fblocks",
                     "-O2", "-IAccioPC/Utility", "-I", tmp, "-framework", "UIKit",
                     "-framework", "CoreGraphics", "-framework", "QuartzCore", "-framework", "Foundation",
-                    "AccioPC/Utility/BureauDegrade.m", "BuildScripts/Tests/rendu.m", "-o", app / "Banc"], check=True)
-    subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+                    "AccioPC/Utility/BureauDegrade.m", "BuildScripts/Tests/rendu.m", "-o", banc], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", banc], check=True)
     liste = json.loads(sortie(*sim, "list", "devices", "available", "-j"))["devices"]
     appareil = next(d for k in sorted(liste, reverse=True) if ".iOS-" in k for d in liste[k]
                      if d["name"].startswith("iPhone") and d["state"] == "Shutdown")
     uid = appareil["udid"]
     print(appareil["name"], flush=True)
-    subprocess.run([*sim, "bootstatus", uid, "-b"], check=True, timeout=300)
+    # Le banc ne dépend que de launchd et des frameworks du simulateur.
+    # bootstatus attend aussi les migrations du système (CoreLocation notamment).
+    subprocess.run([*sim, "boot", uid], check=True, timeout=120)
     try:
-        subprocess.run([*sim, "install", uid, app], check=True)
-        racine = Path(sortie(*sim, "get_app_container", uid, ident, "data"))
-        subprocess.run([*sim, "launch", uid, ident], check=True)
-        for _ in range(90):
-            images = list((racine / "Documents").glob("*.png"))
-            if len(images) == 16:
-                cible = Path("build/rendu-ios")
-                cible.mkdir(exist_ok=True, parents=True)
-                for image in images:
-                    shutil.copyfile(image, cible / image.name)
-                return
+        for _ in range(60):
+            etat = json.loads(sortie(*sim, "list", "devices", "available", "-j"))["devices"]
+            if any(d["udid"] == uid and d["state"] == "Booted" for ds in etat.values() for d in ds):
+                break
             time.sleep(1)
-        raise RuntimeError(f"{len(images)}/16 rendus disponibles")
+        else:
+            raise TimeoutError("Démarrage du simulateur incomplet")
+        cible = Path("build/rendu-ios").resolve()
+        cible.mkdir(exist_ok=True, parents=True)
+        subprocess.run([*sim, "spawn", uid, banc, cible], check=True, timeout=180)
+        images = list(cible.glob("*.png"))
+        if len(images) != 16:
+            raise RuntimeError(f"{len(images)}/16 rendus disponibles")
     finally:
-        subprocess.run([*sim, "uninstall", uid, ident], check=True)
-        subprocess.run([*sim, "shutdown", uid], check=True)
+        subprocess.run([*sim, "shutdown", uid], check=True, timeout=120)
 
 
 if __name__ == "__main__":
