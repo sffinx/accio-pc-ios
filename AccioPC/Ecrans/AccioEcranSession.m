@@ -1819,6 +1819,10 @@ static id BureauSheetBlock(id block) {
     UIButton *_bureauDataButton;
     UIButton *_bureauPinButton;
     UIView *_bureauComposer;
+    NSLayoutConstraint *_bureauFabKeyboard;
+    NSLayoutConstraint *_bureauFabComposer;
+    UIView *_bureauWindowPicker;
+    NSUInteger _bureauResumeGeneration;
     UITextView *_bureauTextView;
     NSLayoutConstraint *_bureauTextHeight;
     UILabel *_bureauPlaceholder;
@@ -2269,6 +2273,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 // Centre de contrôle, appel, alerte : la session reste ouverte, l'image est floutée.
 - (void)applicationWillResignActive:(NSNotification *)notification {
+    ++_bureauResumeGeneration;
     _bureauBlurUntilPicture = NO;
     [_inactivityTimer invalidate];
     [self bureauShowPrivacyBlur];
@@ -2288,10 +2293,11 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         // Back from the background: the banked fire stays until the fresh picture is on screen
         // (premiereImage), so no black layer shows in between; 2 s at most.
         _bureauBlurUntilPicture = YES;
+        NSUInteger generation = ++_bureauResumeGeneration;
         __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             typeof(self) strongSelf = weakSelf;
-            if (strongSelf != nil && strongSelf->_bureauBlurUntilPicture) {
+            if (strongSelf && generation == strongSelf->_bureauResumeGeneration && strongSelf->_bureauBlurUntilPicture) {
                 strongSelf->_bureauBlurUntilPicture = NO;
                 BureauDiagAnomaly(@"back_none", @"Retour dans l'appli : aucune image du PC après 2 s.");
                 [strongSelf bureauHidePrivacyBlur];
@@ -2300,6 +2306,9 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     }
     if (_bureauInBackground) {
         _bureauInBackground = NO;
+        // iOS peut restaurer un ancien premier répondant sans renvoyer le cadre du clavier.
+        [self bureauResetTyping];
+        [_streamView becomeFirstResponder];
         _bureauForegroundAt = [NSDate date];
         [AccioAccueil bureauCancelResume];
         // Une seule reprise, une fois le masque prêt. La file vidéo demande son IDR.
@@ -2324,6 +2333,8 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     // another app taking the audio), the reconnection also happens on return.
     AccioTrace(AccioInfo, @"Accio PC: staying connected in the background");
     _bureauInBackground = YES;
+    [self bureauResetTyping];
+    [self bureauCloseWindowPicker];
     [AccioAccueil bureauRequestResume];
     [_inactivityTimer invalidate];
     _inactivityTimer = [NSTimer scheduledTimerWithTimeInterval:30 * 60
@@ -2351,7 +2362,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [AccioAccueil bureauUpdateQuitShortcut:YES];
         [self bureauDiagSessionStarted];
         if ([AccioAccueil bureauSessionInDataMode]) {
-            [self bureauShowToast:@"Mode données : image à 60 i/s, consommation réduite"];
+            [self bureauShowToast:@"Économie de données activée · 60 i/s"];
         }
 
         [self->_controllerSupport connexionEtablie];
@@ -2383,7 +2394,11 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [self returnToMainFrame];
         return;
     }
-    if (errorCode == 0) {
+    if (errorCode == ACCIO_FIN_NORMALE) {
+        [AccioAccueil bureauCancelResume];
+        if (_bureauFirstFrameSeen && !_bureauInBackground && self.navigationController.topViewController == self) {
+            [AccioAccueil bureauExpectLanding];
+        }
         [self returnToMainFrame];
         return;
     }
@@ -2398,7 +2413,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     }
     BureauHaptic(BureauHapticError);
     BureauMessageCard *carte = [BureauMessageCard cardWithTitle:@"Connexion interrompue"
-        message:[NSString stringWithFormat:@"La connexion au PC a été coupée. (code %@)", valeur]];
+        message:[NSString stringWithFormat:@"Le PC ne répond plus. Vérifiez la connexion, puis réessayez. Code %@", valeur]];
     carte.alwaysDark = YES;
     [carte addButton:@"Reconnecter" style:BureauMessagePrimary handler:^{
         [self bureauReconnect];
@@ -2773,7 +2788,7 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
     UIScreen *screen = self.view.window.screen ?: UIScreen.mainScreen;
     CGRect frame = [self.view convertRect:screenFrame fromCoordinateSpace:screen.coordinateSpace];
     // Shown = on screen with a real height (an undocked/floating or hidden keyboard does not count)
-    _bureauKeyboardShown = frame.size.height > 60 && CGRectGetMinY(frame) < self.view.bounds.size.height - 1
+    _bureauKeyboardShown = !_bureauInBackground && frame.size.height > 60 && CGRectGetMinY(frame) < self.view.bounds.size.height - 1
                            && CGRectGetMaxY(frame) >= self.view.bounds.size.height - 1;
     _bureauKeyboardFrame = frame;
     [self bureauWithKeyboardAnimation:notification changes:^{
@@ -2811,8 +2826,8 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
         return;
     }
     CGFloat overlap = 0;
-    if (_bureauKeyboardShown) {
-        CGFloat top = CGRectGetMinY(_bureauKeyboardFrame);
+    if (_bureauKeyboardShown || (_bureauComposer && !_bureauComposer.hidden)) {
+        CGFloat top = _bureauKeyboardShown ? CGRectGetMinY(_bureauKeyboardFrame) : CGRectGetHeight(self.view.bounds);
         if (_bureauComposer != nil && !_bureauComposer.hidden) {
             top = MIN(top, _bureauComposer.frame.origin.y);
         }
@@ -2882,9 +2897,79 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
 static const short BUREAU_VK_BACK = 0x08, BUREAU_VK_TAB = 0x09, BUREAU_VK_RETURN = 0x0D,
                    BUREAU_VK_ESCAPE = 0x1B, BUREAU_VK_LEFT = 0x25, BUREAU_VK_UP = 0x26,
                    BUREAU_VK_RIGHT = 0x27, BUREAU_VK_DOWN = 0x28, BUREAU_VK_DELETE = 0x2E,
-                   BUREAU_VK_LWIN = 0x5B, BUREAU_VK_LSHIFT = 0xA0, BUREAU_VK_LCONTROL = 0xA2,
-                   BUREAU_VK_LMENU = 0xA4, BUREAU_VK_V = 0x56, BUREAU_VK_C = 0x43;
+                   BUREAU_VK_LWIN = 0x5B, BUREAU_VK_V = 0x56, BUREAU_VK_C = 0x43;
 static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
+
+- (UIImage *)bureauWindowsGlyph {
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(18, 18)];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [UIColor.whiteColor setFill];
+        for (int i = 0; i < 4; ++i) {
+            [context fillRect:CGRectMake(10 * (i % 2), 10 * (i / 2), 8, 8)];
+        }
+    }];
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+- (void)bureauCloseWindowPicker {
+    [_bureauWindowPicker removeFromSuperview];
+    _bureauWindowPicker = nil;
+}
+
+- (void)bureauWindowKey:(UIButton *)button {
+    BureauHaptic(BureauHapticKey);
+    [self bureauSendKey:(short)button.tag modifiers:0];
+    if (button.tag == BUREAU_VK_ESCAPE || button.tag == BUREAU_VK_RETURN) {
+        [self bureauCloseWindowPicker];
+    }
+}
+
+- (void)bureauShowWindowPicker {
+    if (_bureauWindowPicker) return;
+    if (!_bureauComposer.hidden) [self bureauHideComposer];
+    if (_bureauKeyInput.isFirstResponder) [self bureauHideKeyboard];
+
+    // Le sélecteur reste ouvert côté Windows. Aucune touche ne reste enfoncée.
+    UIVisualEffectView *picker = [[UIVisualEffectView alloc] initWithEffect:
+        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterialDark]];
+    picker.translatesAutoresizingMaskIntoConstraints = NO;
+    picker.layer.cornerRadius = 24;
+    picker.clipsToBounds = YES;
+    UIStackView *row = [[UIStackView alloc] init];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.distribution = UIStackViewDistributionFillEqually;
+    [picker.contentView addSubview:row];
+    NSArray *keys = @[
+        @[@"xmark", @"Annuler", @(BUREAU_VK_ESCAPE)],
+        @[@"chevron.left", @"Fenêtre précédente", @(BUREAU_VK_LEFT)],
+        @[@"chevron.right", @"Fenêtre suivante", @(BUREAU_VK_RIGHT)],
+        @[@"checkmark", @"Ouvrir cette fenêtre", @(BUREAU_VK_RETURN)]
+    ];
+    for (NSArray *key in keys) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        [button setImage:[UIImage systemImageNamed:key[0]] forState:UIControlStateNormal];
+        button.accessibilityLabel = key[1];
+        button.tag = [key[2] intValue];
+        button.tintColor = button.tag == BUREAU_VK_RETURN ? BureauAccentOnDark() : UIColor.whiteColor;
+        [button addTarget:self action:@selector(bureauWindowKey:) forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:button];
+    }
+    [self.view addSubview:picker];
+    _bureauWindowPicker = picker;
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [picker.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [picker.bottomAnchor constraintEqualToAnchor:_bureauFab.topAnchor constant:-8],
+        [picker.widthAnchor constraintEqualToConstant:192],
+        [picker.heightAnchor constraintEqualToConstant:48],
+        [row.topAnchor constraintEqualToAnchor:picker.contentView.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:picker.contentView.bottomAnchor],
+        [row.leadingAnchor constraintEqualToAnchor:picker.contentView.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:picker.contentView.trailingAnchor],
+    ]];
+    [self bureauSendKey:BUREAU_VK_TAB modifiers:(ACCIO_MOD_CTRL | ACCIO_MOD_ALT)];
+    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, row.arrangedSubviews[1]);
+}
 
 - (UIButton *)bureauButtonWithSymbol:(NSString *)symbol title:(NSString *)title action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -2960,7 +3045,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
     } completion:nil];
     if (weak && !_bureauWeakToldOnce) {
         _bureauWeakToldOnce = YES;
-        [self bureauShowToast:@"Connexion faible" icon:@"wifi.exclamationmark" fromCenter:NO];
+        [self bureauShowToast:@"Connexion instable" icon:@"wifi.exclamationmark" fromCenter:NO];
     }
 }
 
@@ -3111,13 +3196,14 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
     [_bureauFab addTarget:self action:@selector(bureauFabPressed) forControlEvents:UIControlEventTouchDown];
     [self.view addSubview:_bureauFab];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    _bureauFabKeyboard = [_bureauFab.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12];
     _bureauFabLeft = [_bureauFab.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12];
     _bureauFabRight = [_bureauFab.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12];
     [NSLayoutConstraint activateConstraints:@[
         [_bureauFab.widthAnchor constraintEqualToConstant:44],
         [_bureauFab.heightAnchor constraintEqualToConstant:44],
         // Above the keyboard (and its key row) when it is open, else above the home bar
-        [_bureauFab.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:-12],
+        _bureauFabKeyboard,
     ]];
     [self bureauPlaceFab];
     [self bureauFabWake];
@@ -3178,7 +3264,7 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
 }
 
 - (UIButton *)bureauDisconnectButton {
-    UIButton *button = [self bureauButtonWithSymbol:@"xmark.circle.fill" title:@"Déconnecter" action:@selector(bureauDisconnect)];
+    UIButton *button = [self bureauButtonWithSymbol:@"xmark.circle.fill" title:@"Terminer la session" action:@selector(bureauDisconnect)];
     button.tintColor = UIColor.systemRedColor;
     return button;
 }
@@ -3501,9 +3587,10 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     composer.hidden = YES;
     _bureauComposer = composer;
     [self.view addSubview:_bureauComposer];
+    _bureauFabComposer = [_bureauFab.bottomAnchor constraintEqualToAnchor:composer.topAnchor constant:-8];
 
     UIButton *hideKeyboard = [self bureauButtonWithSymbol:@"keyboard.chevron.compact.down" title:@"Fermer le clavier" action:@selector(bureauHideComposer)];
-    UIButton *backspace = [self bureauButtonWithSymbol:@"delete.left" title:@"Retour arrière sur le PC" action:@selector(bureauSendBackspace)];
+    UIButton *backspace = [self bureauButtonWithSymbol:@"delete.left" title:@"Effacer le caractère précédent sur le PC" action:@selector(bureauSendBackspace)];
     UIButton *enter = [self bureauButtonWithSymbol:@"return" title:@"Envoyer puis Entrée" action:@selector(bureauSendWithEnter)];
     UIButton *send = [self bureauButtonWithSymbol:@"paperplane.fill" title:@"Envoyer" action:@selector(bureauSendText)];
     send.tintColor = BureauAccentOnDark();
@@ -3524,7 +3611,7 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
         _bureauTextView.inlinePredictionType = UITextInlinePredictionTypeNo;
     }
     _bureauPlaceholder = [[UILabel alloc] init];
-    _bureauPlaceholder.text = @"Texte à envoyer…";
+    _bureauPlaceholder.text = @"Rédiger un texte…";
     _bureauPlaceholder.textColor = [UIColor colorWithWhite:1 alpha:0.4];
     _bureauPlaceholder.font = [UIFont systemFontOfSize:16];
     _bureauPlaceholder.translatesAutoresizingMaskIntoConstraints = NO;
@@ -3604,6 +3691,11 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 
 // One icon per meaning, in the menu and in the key row: the iPhone's text to the PC, the PC's
 // text to the iPhone, the PC's clipboard, writing with correction
+- (NSString *)bureauPasteTitle {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+        ? @"Coller depuis l’iPad" : @"Coller depuis l’iPhone";
+}
+
 - (NSArray<NSString *> *)bureauSymbolToPC {
     return @[@"iphone.and.arrow.right.outward", @"iphone.and.arrow.forward"];
 }
@@ -3633,17 +3725,21 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     NSMutableArray<UIMenuElement *> *menu = [NSMutableArray array];
 
     // 1. Putting text on the PC
-    BOOL keyboardOpen = _bureauKeyInput.isFirstResponder;
+    BOOL keyboardOpen = _bureauKeyInput.isFirstResponder || _bureauTextView.isFirstResponder;
     UIMenu *text = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
         // Names that say the difference (0.1.2-alpha): every key goes to the PC at once, or a text
         // written and corrected on the iPhone, sent in one go
         [self bureauAction:(keyboardOpen ? @"Fermer le clavier" : @"Clavier direct")
                     symbol:(keyboardOpen ? @"keyboard.chevron.compact.down" : @"keyboard")
                    handler:^{ [weakSelf bureauToggleKeyboard]; }],
-        [self bureauAction:@"Rédiger…" symbol:@"square.and.pencil" handler:^{ [weakSelf bureauShowComposer]; }],
-        // Two short lines in a large button, even with large text ("Coller de" / "l'iPhone"): a
-        // longer title was cut ("Coller depuis l'iP...", 0.1.0-alpha)
-        [self bureauAction:@"Coller de l'iPhone" image:[self bureauSymbol:[self bureauSymbolToPC]]
+        [self bureauAction:(_bureauTextView.isFirstResponder ? @"Clavier direct" : @"Rédiger…")
+                    symbol:(_bureauTextView.isFirstResponder ? @"keyboard" : @"square.and.pencil")
+                   handler:^{
+            AccioEcranSession *session = weakSelf;
+            if (session && session->_bureauTextView.isFirstResponder) [session bureauShowKeyboard];
+            else [session bureauShowComposer];
+        }],
+        [self bureauAction:[self bureauPasteTitle] image:[self bureauSymbol:[self bureauSymbolToPC]]
                    handler:^{ [weakSelf bureauPasteFromPhone]; }],
     ]];
     if (@available(iOS 16.0, *)) {
@@ -3656,7 +3752,7 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
         [self bureauShortcut:@"Copier" symbol:@"doc.on.doc" key:'C' modifiers:ACCIO_MOD_CTRL],
         [self bureauShortcut:@"Coller" symbol:@"doc.on.clipboard" key:'V' modifiers:ACCIO_MOD_CTRL],
         [self bureauShortcut:@"Couper" symbol:@"scissors" key:'X' modifiers:ACCIO_MOD_CTRL],
-        [self bureauShortcut:@"Annuler" symbol:@"arrow.uturn.backward" key:'Z' modifiers:ACCIO_MOD_CTRL],
+        [self bureauShortcut:@"Annuler sur le PC" symbol:@"arrow.uturn.backward" key:'Z' modifiers:ACCIO_MOD_CTRL],
     ];
     UIMenu *editing = nil;
     if (@available(iOS 17.0, *)) {
@@ -3688,7 +3784,7 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     [menu addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:more]];
 
     // 5. The way out
-    UIAction *disconnect = [self bureauAction:@"Se déconnecter" symbol:@"xmark.circle" handler:^{ [weakSelf bureauDisconnect]; }];
+    UIAction *disconnect = [self bureauAction:@"Terminer la session" symbol:@"xmark.circle" handler:^{ [weakSelf bureauDisconnect]; }];
     disconnect.attributes = UIMenuElementAttributesDestructive;
     [menu addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[disconnect]]];
     return menu;
@@ -3696,8 +3792,11 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 
 // Windows shortcuts, one level down, grouped by what they act on: the windows, the text, the system
 - (UIMenu *)bureauShortcutsMenu {
+    __weak typeof(self) weakSelf = self;
     UIMenu *windows = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
-        [self bureauShortcut:@"Changer de fenêtre (Alt+Tab)" symbol:@"rectangle.on.rectangle" key:BUREAU_VK_TAB modifiers:ACCIO_MOD_ALT],
+        [self bureauAction:@"Choisir une fenêtre" symbol:@"rectangle.on.rectangle" handler:^{ [weakSelf bureauShowWindowPicker]; }],
+        [self bureauShortcut:@"Onglet suivant (Ctrl+Tab)" symbol:@"arrow.right.to.line" key:BUREAU_VK_TAB modifiers:ACCIO_MOD_CTRL],
+        [self bureauShortcut:@"Onglet précédent (Ctrl+Maj+Tab)" symbol:@"arrow.left.to.line" key:BUREAU_VK_TAB modifiers:(ACCIO_MOD_CTRL | ACCIO_MOD_MAJ)],
         [self bureauShortcut:@"Afficher le bureau" symbol:@"menubar.dock.rectangle" key:'D' modifiers:ACCIO_MOD_WIN],
         [self bureauShortcut:@"Fermer la fenêtre (Alt+F4)" symbol:@"xmark.square" key:0x73 modifiers:ACCIO_MOD_ALT],
     ]];
@@ -3769,7 +3868,7 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
           ]},
         @{@"h": @"Réseau",
           @"r": @[
-              @{@"t": @"Mode données", @"s": dataNote, @"k": @"switch", @"v": @(dataOn), @"close": @YES,
+              @{@"t": @"Économie de données", @"s": dataNote, @"k": @"switch", @"v": @(dataOn), @"close": @YES,
                 @"set": BureauSheetBlock(^(NSNumber *v) {
                     BOOL on = [AccioAccueil bureauSessionInDataMode];
                     if ([v boolValue] && !on) {
@@ -3827,22 +3926,30 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 
     UIButton *close = [self bureauButtonWithSymbol:@"keyboard.chevron.compact.down" title:@"Fermer le clavier" action:@selector(bureauHideKeyboard)];
     UIButton *corrected = [self bureauButtonWithSymbol:@"square.and.pencil" title:@"Rédiger" action:@selector(bureauShowComposer)];
-    UIButton *paste = [self bureauButtonWithSymbol:[self bureauSymbolName:[self bureauSymbolToPC]] title:@"Coller de l'iPhone" action:@selector(bureauPasteFromPhone)];
+    UIButton *paste = [self bureauButtonWithSymbol:[self bureauSymbolName:[self bureauSymbolToPC]] title:[self bureauPasteTitle] action:@selector(bureauPasteFromPhone)];
     NSArray *keys = @[
-        @[@"Échap", @(BUREAU_VK_ESCAPE), @0], @[@"Tab", @(BUREAU_VK_TAB), @0], @[@"⊞", @(BUREAU_VK_LWIN), @0],
-        @[@"←", @(BUREAU_VK_LEFT), @0], @[@"↑", @(BUREAU_VK_UP), @0], @[@"↓", @(BUREAU_VK_DOWN), @0], @[@"→", @(BUREAU_VK_RIGHT), @0],
-        @[@"Suppr", @(BUREAU_VK_DELETE), @0],
+        @[@"Échap", @(BUREAU_VK_ESCAPE)], @[@"Tab", @(BUREAU_VK_TAB)],
+        @[@"Windows", @(BUREAU_VK_LWIN)], @[@"Suppr", @(BUREAU_VK_DELETE)],
+        @[@"Gauche", @(BUREAU_VK_LEFT), @"arrow.left"], @[@"Haut", @(BUREAU_VK_UP), @"arrow.up"],
+        @[@"Bas", @(BUREAU_VK_DOWN), @"arrow.down"], @[@"Droite", @(BUREAU_VK_RIGHT), @"arrow.right"],
     ];
     UIStackView *keysStack = [[UIStackView alloc] init];
     keysStack.axis = UILayoutConstraintAxisHorizontal;
     keysStack.spacing = 0;
     keysStack.translatesAutoresizingMaskIntoConstraints = NO;
     for (NSArray *key in keys) {
-        UIButton *b = [self bureauButtonWithSymbol:nil title:key[0] action:@selector(bureauKeyButton:)];
-        b.tag = ([key[1] intValue] & 0xFF) | ([key[2] intValue] << 8);
+        UIButton *b = [self bureauButtonWithSymbol:(key.count > 2 ? key[2] : nil) title:key[0] action:@selector(bureauKeyButton:)];
+        b.tag = [key[1] intValue];
+        if (b.tag == BUREAU_VK_LWIN) {
+            [b setTitle:nil forState:UIControlStateNormal];
+            [b setImage:[self bureauWindowsGlyph] forState:UIControlStateNormal];
+        }
         [keysStack addArrangedSubview:b];
+        if (b.tag == BUREAU_VK_DELETE) [keysStack addArrangedSubview:paste];
     }
-    [keysStack addArrangedSubview:paste];
+    UIButton *undo = [self bureauButtonWithSymbol:@"arrow.uturn.backward" title:@"Annuler sur le PC" action:@selector(bureauKeyButton:)];
+    undo.tag = 'Z' | (ACCIO_MOD_CTRL << 8);
+    [keysStack addArrangedSubview:undo];
     UIScrollView *keysScroll = [[UIScrollView alloc] init];
     keysScroll.showsHorizontalScrollIndicator = NO;
     keysScroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -3943,8 +4050,24 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     }
 }
 
+// Laisser le brouillon en mémoire, sans le coller au retour.
+- (void)bureauResetTyping {
+    [_bureauKeyInput resignFirstResponder];
+    [_bureauTextView resignFirstResponder];
+    [_bureauComposer.layer removeAllAnimations];
+    _bureauComposer.hidden = YES;
+    _bureauKeyboardFrame = CGRectZero;
+    _bureauKeyboardShown = NO;
+    _bureauFabComposer.active = NO;
+    _bureauFabKeyboard.active = YES;
+    [self bureauUpdateKeyboardOverlap];
+    [self bureauUpdateKeyRowButton];
+}
+
 - (void)bureauToggleKeyboard {
-    if (_bureauKeyInput.isFirstResponder) {
+    if (_bureauTextView.isFirstResponder || !_bureauComposer.hidden) {
+        [self bureauHideComposer];
+    } else if (_bureauKeyInput.isFirstResponder) {
         [self bureauHideKeyboard];
     } else {
         [self bureauShowKeyboard];
@@ -3952,6 +4075,7 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 }
 
 - (void)bureauShowKeyboard {
+    [self bureauCloseWindowPicker];
     if (!_bureauComposer.hidden) {
         _bureauComposer.hidden = YES;
         [self bureauRevealFab];
@@ -4069,11 +4193,11 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 // shows the PC's app list: launching "Desktop" again starts a new session. The app stays open
 // (builds 45-52 closed it, which was confusing).
 - (void)bureauDisconnect {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Se déconnecter ?"
-                                                                    message:@"La session sur le PC se ferme. Pour y revenir, touche « Desktop »."
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Terminer la session ?"
+                                                                    message:@"La diffusion s’arrêtera. Vos applications resteront ouvertes sur le PC."
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:@"Terminer la session" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         AccioTrace(AccioInfo, @"Accio PC: disconnect, closing the PC session");
         BureauDiagEvent(@"disconnect", nil);
         [AccioAccueil bureauNoteLastHostAlive];
@@ -4097,24 +4221,11 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 // paste inserts them as new lines in a text field: they never act as Enter, so a chat app
 // does not send the message halfway. Only final line breaks are dropped.
 - (void)bureauPasteFromPhone {
-    // Nothing to paste: said without reading the clipboard (iOS then asks nothing)
-    if (!UIPasteboard.generalPasteboard.hasStrings) {
-        BureauHaptic(BureauHapticWarning);
-        [self bureauShowToast:@"Le presse-papiers de l'iPhone est vide"];
-        return;
-    }
-    NSString *text = UIPasteboard.generalPasteboard.string;
-    if (text == nil) {
-        // Text there, but iOS did not give it: refused at its question, or refused for good
-        BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Collage refusé par iOS"
-                                                           message:@"Pour coller sans que iOS le demande, choisis « Autoriser » dans « Coller depuis d'autres apps », dans les réglages d'Accio PC."];
-        card.symbol = @"doc.on.clipboard";
-        card.alwaysDark = YES;
-        [card addButton:@"Ouvrir les réglages" style:BureauMessagePrimary handler:^{
-            [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
-        }];
-        [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
-        BureauPresentMessage(self, card, 0, BureauHapticWarning);
+    UIPasteboard *clipboard = UIPasteboard.generalPasteboard;
+    // Une lecture sans résultat ne prouve pas un refus d’autorisation.
+    NSString *text = clipboard.hasStrings ? clipboard.string : nil;
+    if (!text.length) {
+        [self bureauShowToast:@"Aucun texte à coller"];
         return;
     }
     text = [[text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
@@ -4122,8 +4233,7 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     // Nothing but blanks: nothing to paste
     if ([text rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet].invertedSet].location == NSNotFound) {
         // An information, not a question: a message at the top, like an empty clipboard on the PC
-        BureauHaptic(BureauHapticWarning);
-        [self bureauShowToast:@"Le presse-papiers de l'iPhone est vide"];
+        [self bureauShowToast:@"Aucun texte à coller"];
         return;
     }
     // Final line breaks only (a final space is part of the text)
@@ -4182,7 +4292,13 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
                                    @"ms": @(round(([NSProcessInfo processInfo].systemUptime - start) * 1000))});
         if (sent) {
             usleep(50 * 1000);
-            [self bureauKeyPressSync:BUREAU_VK_V modifiers:ACCIO_MOD_CTRL];
+            if (AccioSendShortcut(BUREAU_VK_V, ACCIO_MOD_CTRL) != 0) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    pending = NO;
+                    [self bureauShowToast:@"Texte copié sur le PC. Collage interrompu."];
+                });
+                return;
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 pending = NO;
                 // Said like the copy the other way: a message at the top that stays long enough to read
@@ -4225,7 +4341,12 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
             // selected (before, its old content was taken as if it were the selection)
             long long before = BureauFetchPCClipboardSequence(targets, self.streamConfig.certificat, &via);
             targets = BureauHelperTargetsVia(targets, via);
-            [self bureauKeyPressSync:BUREAU_VK_C modifiers:ACCIO_MOD_CTRL];
+            if (AccioSendShortcut(BUREAU_VK_C, ACCIO_MOD_CTRL) != 0) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self bureauShowToast:@"Copie interrompue. Vérifiez la connexion au PC."];
+                });
+                return;
+            }
             if (before < 0) {
                 usleep(300 * 1000); // helper without the change counter
             } else {
@@ -4260,7 +4381,7 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
                 BureauPresentMessage(self, alert, 0, BureauHapticError);
             } else if (text.length == 0) {
                 BureauHaptic(BureauHapticWarning);
-                [self bureauShowToast:(copySelection ? @"Rien de sélectionné sur le PC" : @"Le presse-papiers du PC est vide")];
+                [self bureauShowToast:(copySelection ? @"Aucun nouveau texte copié sur le PC" : @"Le presse-papiers du PC est vide")];
             } else {
                 UIPasteboard.generalPasteboard.string = text;
                 BureauHaptic(BureauHapticSuccess);
@@ -4548,11 +4669,11 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     int fps = MIN([settings.framerate intValue], (int)[UIScreen mainScreen].maximumFramesPerSecond);
     double mbps = [settings.bitrate intValue] / 1000.0;
     double dataMbps = [AccioAccueil bureauDataModeBitrate] / 1000.0;
-    NSString *message = [NSString stringWithFormat:@"%d i/s, jusqu'à %.0f Go/h (%.0f en mode données).", fps, mbps * 0.45, ceil(dataMbps * 0.45)];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Désactiver le mode données ?"
+    NSString *message = [NSString stringWithFormat:@"À %d i/s, la consommation peut atteindre %.0f Go/h au lieu de %.0f Go/h.", fps, mbps * 0.45, ceil(dataMbps * 0.45)];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Désactiver l’économie de données ?"
                                                                    message:message
                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Garder le mode données" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Conserver" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Désactiver" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         [AccioAccueil bureauSetDataModeChoice:-1];
         [self bureauReconnect];
@@ -4578,10 +4699,10 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     NSInteger choice = [AccioAccueil bureauDataModeChoice];
     if (mobile && !dataMode && choice >= 0) {
         title = @"Données mobiles";
-        message = @"Passer en mode données ? La connexion redémarre.";
+        message = @"Activer l’économie de données ? La session se reconnectera.";
     } else if (!mobile && dataMode && choice == 0) {
         title = @"Wi-Fi retrouvé";
-        message = @"Repasser en pleine qualité ? La connexion redémarre.";
+        message = @"Rétablir la qualité maximale ? La session se reconnectera.";
     } else {
         return;
     }
@@ -4603,11 +4724,11 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 
 // Never a silent switch to key-by-key typing: it is slower and can mix letters up
 - (void)bureauOfferTypedPaste:(NSString *)text {
-    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"Collage d'un coup indisponible"
-                                          message:@"Le PC n'a pas répondu : son service de copier-coller n'est pas lancé. Le texte peut être tapé touche par touche, plus lentement."];
+    BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"Collage impossible"
+                                          message:@"Le presse-papiers du PC ne répond pas. Vous pouvez envoyer le texte sous forme de frappes. Cette opération est plus lente."];
     alert.symbol = @"doc.on.clipboard";
     alert.alwaysDark = YES;
-    [alert addButton:@"Taper le texte" style:BureauMessagePrimary handler:^{
+    [alert addButton:@"Simuler la saisie" style:BureauMessagePrimary handler:^{
         [self bureauSendTextToPC:text];
     }];
     [alert addButton:@"Annuler" style:BureauMessageCancel handler:nil];
@@ -4617,13 +4738,20 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 #pragma mark Composer
 
 - (void)bureauShowComposer {
-    _bureauFab.hidden = YES;
+    [self bureauCloseWindowPicker];
+    _bureauFabKeyboard.active = NO;
+    _bureauFabComposer.active = YES;
+    [self bureauFabWake];
     if (_bureauComposer.hidden) {
         _bureauComposer.alpha = 0;
     }
     _bureauComposer.hidden = NO;
     [self.view bringSubviewToFront:_bureauComposer];
-    [_bureauTextView becomeFirstResponder];
+    if (![_bureauTextView becomeFirstResponder]) {
+        [self bureauComposerGone];
+        return;
+    }
+    [self bureauUpdateKeyRowButton];
     [self.view layoutIfNeeded];
     [self bureauFitComposerHeight];
     [self.view setNeedsLayout];
@@ -4652,15 +4780,14 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
         // Not if it was opened again meanwhile
         if (self->_bureauComposer.alpha < 0.01 && !self->_bureauTextView.isFirstResponder) {
             self->_bureauComposer.hidden = YES;
+            [self bureauUpdateKeyboardOverlap];
         }
     });
 }
 
 - (void)bureauRevealFab {
-    if (_bureauFab.hidden) {
-        _bureauFab.alpha = 0;
-        _bureauFab.hidden = NO;
-    }
+    _bureauFabComposer.active = NO;
+    _bureauFabKeyboard.active = YES;
     [self bureauFabWake];
 }
 
@@ -4764,35 +4891,13 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     });
 }
 
-// Presses the modifiers, then the key, then releases everything (background thread only)
+// La connexion reste la même jusqu'au relâchement des touches. Aucun délai arbitraire.
 - (void)bureauKeyPressSync:(short)vk modifiers:(char)modifiers {
-    short modifierKeys[4] = { BUREAU_VK_LCONTROL, BUREAU_VK_LSHIFT, BUREAU_VK_LMENU, BUREAU_VK_LWIN };
-    char modifierFlags[4] = { ACCIO_MOD_CTRL, ACCIO_MOD_MAJ, ACCIO_MOD_ALT, ACCIO_MOD_WIN };
-    char held = 0;
-    for (int i = 0; i < 4; i++) {
-        if (modifiers & modifierFlags[i]) {
-            held |= modifierFlags[i];
-            AccioSendKeyboardEvent(0x8000 | modifierKeys[i], ACCIO_TOUCHE_ENFONCEE, held);
-        }
-    }
-    // Let Windows register the modifiers before the key (Ctrl+C was sometimes taken as C)
-    if (modifiers != 0) {
-        usleep(40 * 1000);
-    }
-    // A letter names its character under the PC's layout: otherwise Ctrl+A arrives as Ctrl+Q and
-    // Ctrl+Z as Ctrl+W on an AZERTY PC ("Tout sélectionner", "Annuler")
-    char flags = (vk >= 'A' && vk <= 'Z') ? ACCIO_TOUCHE_BRUTE : 0;
-    AccioSendKeyboardEvent2(0x8000 | vk, ACCIO_TOUCHE_ENFONCEE, modifiers, flags);
-    usleep(30 * 1000);
-    AccioSendKeyboardEvent2(0x8000 | vk, ACCIO_TOUCHE_RELACHEE, modifiers, flags);
-    if (modifiers != 0) {
-        usleep(40 * 1000);
-    }
-    for (int i = 3; i >= 0; i--) {
-        if (modifiers & modifierFlags[i]) {
-            held &= ~modifierFlags[i];
-            AccioSendKeyboardEvent(0x8000 | modifierKeys[i], ACCIO_TOUCHE_RELACHEE, held);
-        }
+    if (AccioSendShortcut((uint8_t)vk, (uint8_t)modifiers) != 0) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self bureauCloseWindowPicker];
+            [self bureauShowToast:@"Raccourci interrompu. Vérifiez la connexion au PC."];
+        });
     }
 }
 

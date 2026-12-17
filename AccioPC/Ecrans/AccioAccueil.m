@@ -4,6 +4,7 @@
 
 @import AVFoundation;
 @import ImageIO;
+@import LocalAuthentication;
 
 #import "AccioAccueil.h"
 #import "AccioAppli.h"
@@ -908,6 +909,15 @@ static NSInteger BureauDaysUntil(long long expiry) {
     return [calendar components:NSCalendarUnitDay fromDate:today toDate:day options:0].day;
 }
 
+static BOOL BureauRemoteReady(NSDictionary *status) {
+    if ([status[@"paused"] boolValue] || ![status[@"state"] isEqual:@"Running"]) return NO;
+    if ([status[@"forwarding"] boolValue]) return YES;
+    for (AccioHost *host in [AccioAccueil bureauPairedHosts]) {
+        if ([host usesNativeTransport] && host.uuid.length && MBTailscaleNativeReady(host.uuid.UTF8String) == 1) return YES;
+    }
+    return NO;
+}
+
 static BureauRemoteState BureauRemoteStateNow(void) {
     AccioAccueil *frame = BureauMainFrame;
     NSDictionary *ts = [frame bureauTailscaleStatus] ?: @{};
@@ -915,13 +925,11 @@ static BureauRemoteState BureauRemoteStateNow(void) {
     if ([frame bureauSigningIn]) {
         return BureauRemoteSigningIn;
     }
+    if ([ts[@"paused"] boolValue]) return BureauRemotePaused;
     if ([state isEqualToString:@"NeedsLogin"]) {
         return [[NSUserDefaults standardUserDefaults] boolForKey:BUREAU_TS_SIGNED_KEY] ? BureauRemoteRelogin : BureauRemoteSetup;
     }
-    if ([ts[@"paused"] boolValue]) {
-        return BureauRemotePaused;
-    }
-    if ([ts[@"forwarding"] boolValue]) {
+    if (BureauRemoteReady(ts)) {
         return BureauRemoteActive;
     }
     if ([state isEqualToString:@"Running"] && [frame bureauTailscaleRunningFor] > 20) {
@@ -1996,7 +2004,7 @@ static const CGFloat BureauGridGap = 12;
     _sections = @[
         @{@"r": @[
               @{@"t": @"Apparence", @"k": @"menu",
-                @"o": @[@[@"Comme l'iPhone", @0], @[@"Claire", @1], @[@"Sombre", @2]],
+                @"o": @[@[@"Système", @0], @[@"Claire", @1], @[@"Sombre", @2]],
                 @"v": @([[NSUserDefaults standardUserDefaults] integerForKey:BUREAU_APPEARANCE_KEY]),
                 @"set": BureauCopy(^(NSNumber *v) {
                     [[NSUserDefaults standardUserDefaults] setInteger:[v integerValue] forKey:BUREAU_APPEARANCE_KEY];
@@ -2025,7 +2033,7 @@ static const CGFloat BureauGridGap = 12;
         @{@"h": @"Données mobiles",
           @"f": @"60 i/s et 6 Mb/s au plus, débit adapté au réseau.",
           @"r": @[
-              @{@"t": @"Mode données", @"k": @"menu",
+              @{@"t": @"Économie de données", @"k": @"menu",
                 @"o": @[@[@"Automatique", @0], @[@"Toujours", @1], @[@"Jamais", @(-1)]],
                 @"v": @([AccioAccueil bureauDataModeChoice]),
                 @"set": BureauCopy(^(NSNumber *v) { [AccioAccueil bureauSetDataModeChoice:[v integerValue]]; })},
@@ -2039,7 +2047,7 @@ static const CGFloat BureauGridGap = 12;
           ]},
         @{@"h": @"Session",
           @"r": @[
-              @{@"t": @"Fermer la session en quittant", @"k": @"switch",
+              @{@"t": @"Terminer la session en quittant", @"k": @"switch",
                 @"v": @([[NSUserDefaults standardUserDefaults] boolForKey:AccioKeyQuitOnKill]),
                 @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:[v boolValue] forKey:AccioKeyQuitOnKill]; })},
           ]},
@@ -2047,7 +2055,7 @@ static const CGFloat BureauGridGap = 12;
           @"f": @"Par Tailscale.",
           @"r": remoteRows},
         @{@"h": @"Sécurité",
-          @"f": @"La phrase de secours rouvre vos PC sur un nouveau téléphone et retire un appareil perdu.",
+          @"f": @"Ces 12 mots permettent de récupérer l’accès à vos PC sur un nouvel appareil.",
           @"r": @[
               @{@"t": @"Phrase de secours", @"k": @"value", @"val": [AccioProprietaire phraseNotee] ? @"Notée" : @"À noter",
                 @"run": BureauCopy(^{ [BureauMainFrame bureauShowPhrase]; })},
@@ -2093,7 +2101,7 @@ static const CGFloat BureauGridGap = 12;
             return [section[@"h"] isEqualToString:@"Accès partout"];
         }];
         [sections insertObject:@{@"h": @"Mode Jeu",
-                                 @"f": @"Fréquence Bluetooth doublée : manettes et AirPods plus réactifs.",
+                                 @"f": @"Le mode Jeu peut réduire la latence des accessoires Bluetooth.",
                                  @"r": @[@{@"t": @"Mode Jeu", @"k": @"value", @"val": @"Géré par iOS",
                                            @"run": BureauCopy(^{ [weakSelf bureauExplainGameMode]; })}]}
                        atIndex:(remote == NSNotFound ? sections.count : remote)];
@@ -2103,7 +2111,7 @@ static const CGFloat BureauGridGap = 12;
 
 - (void)bureauExplainGameMode {
     BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Mode Jeu"
-        message:@"iOS l'allume à chaque ouverture. Pour jouer, garde-le : manettes et AirPods répondent plus vite. Pour le bureau seul, éteins-le : centre de contrôle, « Incrustation dans les jeux », puis Commandes › Mode Jeu. iOS retient ce choix."];
+        message:@"Pour modifier le mode Jeu, ouvrez le centre de contrôle, puis « Incrustation dans les jeux » et « Commandes »."];
     card.symbol = @"gamecontroller";
     [card addButton:@"OK" style:BureauMessageCancel handler:nil];
     BureauPresentMessage(self, card, 0, BureauHapticNone);
@@ -2131,8 +2139,8 @@ static const CGFloat BureauGridGap = 12;
     NSUserDefaults *choix = NSUserDefaults.standardUserDefaults;
     BOOL actif = [choix boolForKey:BureauDiagConsentement];
     BureauMessageCard *card = [BureauMessageCard cardWithTitle:actif ? @"Désactiver les rapports automatiques ?" : @"Autoriser les rapports automatiques ?"
-        message:actif ? @"Les prochains incidents ne seront plus transmis. Tu pourras toujours envoyer un rapport manuellement."
-                      : @"En cas d’incident, le PC associé recevra les versions, le type de réseau, les mesures de performance et le nombre d’erreurs. Si le partage est aussi activé sur ce PC, il transmettra un résumé chiffré à l’équipe Accio PC. Aucune capture ni note. Tu peux retirer ton accord à tout moment."];
+        message:actif ? @"Les prochains incidents ne seront plus transmis. L’envoi manuel reste disponible."
+                      : @"En cas d’incident, le PC associé recevra les versions, le type de réseau, les mesures de performance et le nombre d’erreurs. Si le partage est aussi activé sur ce PC, il transmettra un résumé chiffré à l’équipe Accio PC. Aucune capture ni note. Vous pouvez retirer votre accord à tout moment."];
     [card addButton:actif ? @"Désactiver" : @"Autoriser" style:BureauMessagePrimary handler:^{
         [choix setBool:!actif forKey:BureauDiagConsentement];
         if (actif) AccioPurgerRapportsAutomatiques();
@@ -3079,7 +3087,7 @@ static void BureauRingPinToBase(CALayer *layer) {
 }
 @end
 
-@interface AccioAccueil () <UINavigationControllerDelegate, UIGestureRecognizerDelegate, ASWebAuthenticationPresentationContextProviding>
+@interface AccioAccueil () <UINavigationControllerDelegate, UIGestureRecognizerDelegate, ASWebAuthenticationPresentationContextProviding, UIAdaptivePresentationControllerDelegate>
 @end
 
 #pragma mark - Accio PC: "Mes PC", one card per PC
@@ -3520,7 +3528,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
 // Alone and closed: a change made here now shows on the list (walls, bubble)
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
-    if (self.bureauAlone && self.presentedViewController == nil) {
+    if ((self.bureauAlone || self.navigationController.isBeingDismissed) && self.presentedViewController == nil) {
         [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeySettingsClosed object:nil];
     }
 }
@@ -3710,7 +3718,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
 - (NSString *)bureauRelayName {
     AccioAccueil *frame = BureauMainFrame;
     NSString *name = [frame bureauRelayPCName];
-    return (name.length == 0 || [name isEqualToString:@"un autre PC"]) ? @"Ton PC" : name;
+    return (name.length == 0 || [name isEqualToString:@"un autre PC"]) ? @"Votre PC" : name;
 }
 
 // End of this iPhone's login: a date, or how soon when it is close (red then); nil when it does not end
@@ -3760,10 +3768,11 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     NSArray *expiry = [self bureauExpiryText:ts];
     NSString *relay = [self bureauRelayName];
     BOOL direct = [ts[@"direct"] boolValue];
+    BOOL trajetConnu = [ts[@"forwarding"] boolValue] && ts[@"direct"] != nil;
     NSUInteger paired = [frame bureauPairedCount];
 
     NSString *signature = [NSString stringWithFormat:@"%ld|%@|%@|%@|%@|%d|%d|%d|%lu|%d", (long)state, goalWord ?: @"", account,
-                           expiry.firstObject ?: @"", relay, direct, slow, searching, (unsigned long)paired, self.bureauFirstLaunch];
+                           expiry.firstObject ?: @"", relay, trajetConnu ? direct : -1, slow, searching, (unsigned long)paired, self.bureauFirstLaunch];
     if ([signature isEqualToString:_signature]) {
         return;
     }
@@ -3780,34 +3789,34 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         case BureauRemoteSetup:
         case BureauRemoteSigningIn:
             flame = BureauFlameUnpaired;
-            title = @"Tes PC, de partout";
-            text = @"En 4G, au travail ou en voyage. Un réseau privé et chiffré, gratuit pour un usage perso.";
+            title = @"Accès à distance";
+            text = @"Associez les deux appareils au même compte Tailscale pour accéder au PC hors du réseau local.";
             showBy = YES;
             break;
         case BureauRemoteActive:
             flame = BureauFlameSession;
             wall = NO;
             title = @"Actif";
-            text = [NSString stringWithFormat:@"%@ est accessible partout.%@%@", relay, paired > 1 ? @" Hors du réseau, un seul PC à la fois." : @"",
-                    BureauViaCellulaire ? @" Ce Wi-Fi bloque Tailscale : il passe par les données mobiles." : @""];
+            text = [NSString stringWithFormat:@"%@ est accessible à distance.%@", relay,
+                    BureauViaCellulaire ? @" La connexion utilise les données mobiles." : @""];
             break;
         case BureauRemoteNoPC:
             flame = BureauFlameUnpaired;
             title = @"Aucun PC trouvé";
-            text = @"Cet iPhone est connecté, mais aucun PC du compte ne répond.";
+            text = @"Le compte est connecté. Vérifiez l’accès à distance sur le PC.";
             break;
         case BureauRemotePaused:
             title = @"En pause";
-            text = @"Tes PC ne sont accessibles que sur le même réseau.";
+            text = @"Seules les connexions sur le même réseau restent disponibles.";
             break;
         case BureauRemoteRelogin:
             title = @"Reconnexion nécessaire";
-            text = @"Tailscale a mis fin à la connexion de cet iPhone : au bout de 6 mois, ou depuis sa console.";
+            text = @"La connexion à Tailscale a expiré ou a été révoquée. Reconnectez-vous pour rétablir l’accès à distance.";
             break;
         default:
             wall = NO;
             title = @"Démarrage…";
-            text = slow ? @"Tailscale ne répond pas encore. Vérifie la connexion Internet." : @"";
+            text = slow ? @"Tailscale ne répond pas. Vérifiez votre connexion Internet." : @"";
             break;
     }
     if (goalWord != nil) {
@@ -3867,10 +3876,10 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         case BureauRemoteSigningIn: {
             BOOL waiting = state == BureauRemoteSigningIn;
             [sections addObject:@{@"r": @[
-                @{@"k": @"step", @"n": @1, @"t": @"Connecte cet iPhone à Tailscale",
-                  @"s": waiting ? @"En attente de Tailscale…" : @"Avec Google, Apple, Microsoft ou GitHub.", @"wait": @(waiting)},
-                @{@"k": @"step", @"n": @2, @"t": @"Connecte le PC au même compte", @"s": @"Installe Tailscale sur le PC.", @"link": @YES},
-                @{@"k": @"step", @"n": @3, @"t": @"C'est prêt", @"s": @"Accio PC trouve le PC tout seul."},
+                @{@"k": @"step", @"n": @1, @"t": @"Sur cet appareil",
+                  @"s": waiting ? @"En attente de Tailscale…" : @"Connectez-vous à Tailscale.", @"wait": @(waiting)},
+                @{@"k": @"step", @"n": @2, @"t": @"Sur le PC", @"s": @"Dans Accio PC, activez « Accès partout »."},
+                @{@"k": @"step", @"n": @3, @"t": @"Compte Tailscale", @"s": @"Utilisez le même compte sur les deux appareils."},
             ]}];
             [buttons addObject:@[@"Se connecter à Tailscale", @(BureauMessagePrimary), BureauCopy(^{ [BureauMainFrame bureauOpenFreshTailscaleLogin]; }), @(waiting)]];
             if (self.bureauFirstLaunch) {
@@ -3890,7 +3899,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
             [sections addObject:@{@"r": @[
                 switchRow,
                 @{@"k": @"value", @"t": @"PC relié", @"val": relay},
-                @{@"k": @"value", @"t": @"Liaison", @"val": direct ? @"Directe" : @"Par relais, plus lente", @"dot": @(direct ? 1 : 2)},
+                @{@"k": @"value", @"t": @"Liaison", @"val": !trajetConnu ? @"Non déterminée" : direct ? @"Directe" : @"Par relais", @"dot": @(!trajetConnu ? 0 : direct ? 1 : 2)},
             ]}];
             if (accountRows.count > 0) {
                 [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
@@ -3901,9 +3910,9 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         case BureauRemoteNoPC: {
             [sections addObject:@{@"r": @[switchRow]}];
             [sections addObject:@{@"h": @"Sur le PC", @"r": @[
-                @{@"k": @"step", @"n": @1, @"t": @"Installe Tailscale", @"s": @"tailscale.com/download", @"link": @YES},
-                @{@"k": @"step", @"n": @2, @"t": @"Connecte-le au même compte", @"s": account.length > 0 ? account : @"Celui de cet iPhone."},
-                @{@"k": @"step", @"n": @3, @"t": @"Laisse-le allumé", @"s": @"Avec Accio PC ouvert."},
+                @{@"k": @"step", @"n": @1, @"t": @"Ouvrez Accio PC", @"s": @"Vérifiez que « Accès partout » est actif."},
+                @{@"k": @"step", @"n": @2, @"t": @"Vérifiez le compte Tailscale", @"s": account.length > 0 ? account : @"Utilisez le même compte sur les deux appareils."},
+                @{@"k": @"step", @"n": @3, @"t": @"Gardez le PC allumé", @"s": @"Vérifiez sa connexion Internet."},
             ]}];
             if (accountRows.count > 0) {
                 [sections addObject:@{@"h": @"Tailscale", @"r": accountRows}];
@@ -3970,14 +3979,6 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     [BureauMainFrame bureauSearchPCAgain];
     _searchingUntil = CACurrentMediaTime() + 6;
     [self bureauRefresh:YES];
-}
-
-- (void)bureauShareLink:(UIView *)source {
-    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL URLWithString:@"https://tailscale.com/download"]]
-                                                                        applicationActivities:nil];
-    share.popoverPresentationController.sourceView = source;
-    share.popoverPresentationController.sourceRect = source.bounds;
-    [self presentViewController:share animated:YES completion:nil];
 }
 
 // The end of the logins, and "Prolonger" at any time. Until 0.9.0 this sent to Tailscale's console
@@ -4132,33 +4133,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     words.translatesAutoresizingMaskIntoConstraints = NO;
     [content addSubview:badge];
     [content addSubview:words];
-    if ([row[@"link"] boolValue]) {
-        UIButtonConfiguration *config = [UIButtonConfiguration grayButtonConfiguration];
-        config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-        config.baseForegroundColor = BureauAccent();
-        config.contentInsets = NSDirectionalEdgeInsetsMake(6, 12, 6, 12);
-        config.attributedTitle = [[NSAttributedString alloc] initWithString:@"Lien" attributes:@{
-            NSFontAttributeName: [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]],
-        }];
-        __weak typeof(self) weakSelf = self;
-        __block __weak UIButton *weakLink = nil;
-        UIButton *link = [UIButton buttonWithConfiguration:config primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *a) {
-            [weakSelf bureauShareLink:weakLink];
-        }]];
-        weakLink = link;
-        link.translatesAutoresizingMaskIntoConstraints = NO;
-        link.accessibilityLabel = @"Envoyer le lien de Tailscale au PC";
-        [link setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [link setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [content addSubview:link];
-        [NSLayoutConstraint activateConstraints:@[
-            [link.leadingAnchor constraintGreaterThanOrEqualToAnchor:words.trailingAnchor constant:10],
-            [link.trailingAnchor constraintEqualToAnchor:content.layoutMarginsGuide.trailingAnchor],
-            [link.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
-        ]];
-    } else {
-        [words.trailingAnchor constraintEqualToAnchor:content.layoutMarginsGuide.trailingAnchor].active = YES;
-    }
+    [words.trailingAnchor constraintEqualToAnchor:content.layoutMarginsGuide.trailingAnchor].active = YES;
     [NSLayoutConstraint activateConstraints:@[
         [badge.widthAnchor constraintEqualToConstant:30],
         [badge.heightAnchor constraintEqualToConstant:30],
@@ -4169,7 +4144,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         [words.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-13],
     ]];
     cell.separatorInset = UIEdgeInsetsMake(0, 60, 0, 0);
-    // VoiceOver reads the step at once; the link stays a button of its own
+    // VoiceOver lit chaque étape en une seule fois.
     words.isAccessibilityElement = YES;
     words.accessibilityLabel = [NSString stringWithFormat:@"Étape %@ : %@. %@", row[@"n"], row[@"t"], row[@"s"]];
     badge.isAccessibilityElement = NO;
@@ -5729,6 +5704,8 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     BureauGradientView *_bureauAddFade;
     UIView *_bureauRemoteBusy;                 // working box while "Accès partout" changes from the list
     NSString *_bureauModeTipGoal;              // confirmed change whose bubble opens after the walls move
+    LAContext *_bureauPhraseAuth;
+    __weak BureauMessageCard *_bureauPhraseVisible;
     BOOL _bureauModeRevealPending;             // that change waits for the settings sheet to close
     BureauRefreshRing *_bureauRefreshRing;     // pull to refresh
     BOOL _bureauRefreshArmed;
@@ -6817,9 +6794,56 @@ static NSString *BureauOwnerSeen(NSDictionary *device) {
 
 // Recovery phrase, step 1: the 12 words to write down
 - (void)bureauShowPhrase {
+    if (_bureauPhraseAuth || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    LAContext *context = [[LAContext alloc] init];
+    context.localizedCancelTitle = @"Annuler";
+    context.localizedFallbackTitle = @"";
+    NSError *error = nil;
+    if (![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&error]) {
+        [self bureauPhraseAuthFailed:error];
+        return;
+    }
+    _bureauPhraseAuth = context;
+    __weak typeof(self) weakSelf = self;
+    __weak UIViewController *source = [self activeViewController];
+    [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
+            localizedReason:@"Confirmez votre identité pour afficher votre phrase de secours."
+            reply:^(BOOL success, NSError *failure) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            AccioAccueil *owner = weakSelf;
+            if (!owner || owner->_bureauPhraseAuth != context) return;
+            owner->_bureauPhraseAuth = nil;
+            [context invalidate];
+            if (!source || [owner activeViewController] != source || !source.view.window ||
+                UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+            if (success) {
+                [owner bureauReadPhraseAfterAuthentication];
+            } else if (failure.code != LAErrorUserCancel && failure.code != LAErrorSystemCancel &&
+                       failure.code != LAErrorAppCancel) {
+                [owner bureauPhraseAuthFailed:failure];
+            }
+        });
+    }];
+}
+
+- (void)bureauPhraseAuthFailed:(NSError *)error {
+    NSString *message = @"Votre phrase reste masquée. Vérifiez que Face ID ou Touch ID est configuré et autorisé pour Accio PC.";
+    if (error.code == LAErrorBiometryLockout) {
+        message = @"Déverrouillez cet appareil avec son code pour réactiver Face ID ou Touch ID, puis réessayez.";
+    } else if (error.code == LAErrorAuthenticationFailed) {
+        message = @"Votre identité n’a pas pu être confirmée. Votre phrase reste masquée.";
+    }
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Vérification impossible" message:message];
+    card.symbol = @"lock";
+    __weak typeof(self) weakSelf = self;
+    [card addButton:@"Réessayer" style:BureauMessagePrimary handler:^{ [weakSelf bureauShowPhrase]; }];
+    [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
+    BureauPresentMessage([self activeViewController], card, 0, BureauHapticWarning);
+}
+
+- (void)bureauReadPhraseAfterAuthentication {
     NSData *entropy = [AccioProprietaire entropieOuNouvelle];
     NSArray<NSString *> *words = [[AccioProprietaire phrase:entropy] componentsSeparatedByString:@" "];
-    __weak typeof(self) weakSelf = self;
     if (words.count != 12) {
         BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Phrase indisponible"
             message:@"Le trousseau de ce téléphone ne répond pas. Déverrouillez-le, puis réessayez."];
@@ -6834,10 +6858,11 @@ static NSString *BureauOwnerSeen(NSDictionary *device) {
 - (void)bureauPresentPhrase:(NSArray<NSString *> *)words {
     __weak typeof(self) weakSelf = self;
     BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Votre phrase de secours"
-        message:@"Étape 1 sur 2. Notez ces 12 mots sur papier, dans l'ordre. Sur un nouveau téléphone, ils rouvrent vos PC, même sans iCloud."];
+        message:@"Étape 1 sur 2. Notez les 12 mots dans l’ordre et conservez-les en lieu sûr."];
     card.hideIcon = YES;
+    _bureauPhraseVisible = card;
     card.accessory = AccioSecoursGrille(words);
-    card.note = @"Ces mots ouvrent vos PC. Ne les photographiez pas et ne les donnez à personne, même au support.";
+    card.note = @"Quiconque possède ces mots peut accéder à vos PC. Ne les partagez jamais, même avec l’assistance.";
     [card addButton:@"Je les ai notés" style:BureauMessagePrimary handler:^{
         NSMutableArray<NSNumber *> *asked = [NSMutableArray array];
         while (asked.count < 3) {
@@ -6852,12 +6877,13 @@ static NSString *BureauOwnerSeen(NSDictionary *device) {
 
 // Step 2: three words of the paper, each among four (the others drawn from the list)
 - (void)bureauVerifyPhrase:(NSArray<NSString *> *)words asked:(NSArray<NSNumber *> *)asked {
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     __weak typeof(self) weakSelf = self;
     if (asked.count == 0) {
         [AccioProprietaire notePhrase];
         [[NSUserDefaults standardUserDefaults] setObject:[NSDate date] forKey:BureauPhraseOfferedKey];
         BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Phrase de secours prête"
-            message:@"Rangez ce papier chez vous. Vos PC ne connaissent que la partie publique de la clé."];
+            message:@"Conservez les 12 mots en lieu sûr. Vous en aurez besoin si vous perdez l’accès à votre appareil."];
         card.symbol = @"checkmark.shield";
         [card addButton:@"Terminer" style:BureauMessagePrimary handler:nil];
         BureauPresentMessage([self activeViewController], card, 0, BureauHapticSuccess);
@@ -6873,8 +6899,9 @@ static NSString *BureauOwnerSeen(NSDictionary *device) {
         }
     }
     for (NSUInteger i = choices.count; i > 1; i--) [choices exchangeObjectAtIndex:i - 1 withObjectAtIndex:arc4random_uniform((uint32_t)i)];
-    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Vérifions votre papier"
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Vérification de la phrase"
         message:[NSString stringWithFormat:@"Étape 2 sur 2. Quel est le mot n° %lu ?", (unsigned long)position + 1]];
+    _bureauPhraseVisible = card;
     card.hideIcon = YES;
     NSArray<NSNumber *> *rest = [asked subarrayWithRange:NSMakeRange(1, asked.count - 1)];
     for (NSString *choice in choices) {
@@ -6917,7 +6944,7 @@ static NSString *BureauOwnerSeen(NSDictionary *device) {
 - (void)bureauPresentPhraseOffer {
     __weak typeof(self) weakSelf = self;
     BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Gardez l'accès à vos PC, même sans ce téléphone"
-        message:@"Une phrase de 12 mots, à noter sur papier. Si vous changez de téléphone sans iCloud ou si vous perdez celui-ci, vous retrouvez vos PC et vous coupez l'ancien téléphone, à distance."];
+        message:@"Ces 12 mots vous permettront de retrouver vos PC sans iCloud et de retirer l’accès à un appareil perdu."];
     card.symbol = @"key";
     [card addButton:@"Créer ma phrase · 2 min" style:BureauMessagePrimary handler:^{ [weakSelf bureauShowPhrase]; }];
     [card addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
@@ -7867,7 +7894,7 @@ static BOOL BureauIsTailnetIPv4(NSString *ip) {
                     [self bureauRenewEnded];
                     BureauDiagEvent(@"ts_renew_fail", nil);
                     BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Prolongation impossible"
-                                                                       message:@"Tailscale ne répond pas. Réessaie avec du réseau."];
+                                                                       message:@"Tailscale ne répond pas. Vérifiez votre connexion Internet, puis réessayez."];
                     card.symbol = @"wifi.exclamationmark";
                     [card addButton:@"Réessayer" style:BureauMessagePrimary handler:^{ [self bureauRenewTailscale]; }];
                     [card addButton:@"Fermer" style:BureauMessageCancel handler:nil];
@@ -7918,8 +7945,8 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     [defaults setDouble:now forKey:BUREAU_RENEW_REMINDED_KEY];
     NSString *when = days <= 0 ? @"aujourd'hui" : (days == 1 ? @"demain" : [NSString stringWithFormat:@"le %@", BureauExpiryDay(expiry)]);
     BureauDiagEvent(@"ts_renew_remind", @{@"days": @(days)});
-    BureauMessageCard *card = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Accès partout s'arrête %@", when]
-                                                       message:@"Ensuite, tes PC ne seront accessibles que sur le même réseau."];
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:[NSString stringWithFormat:@"Fin de l’accès à distance %@", when]
+                                                       message:@"Après cette date, seules les connexions sur le même réseau resteront disponibles."];
     card.hearth = BureauFlameOnline;
     __weak typeof(self) weakSelf = self;
     [card addButton:@"Prolonger" style:BureauMessagePrimary handler:^{ [weakSelf bureauRenewTailscale]; }];
@@ -7977,6 +8004,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     page.bureauFirstLaunch = BureauRemoteStateNow() == BureauRemoteSetup;
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    nav.presentationController.delegate = self;
     BureauPresentMessage([self activeViewController], nav, 0, BureauHapticNone);
 }
 
@@ -8004,6 +8032,8 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
 // A change of "Accès partout" is shown as being applied until the new state is confirmed: the cards
 // keep what they show, the settings row turns a spinner, and from the list a working box shows.
 - (void)bureauBeginRemoteGoal:(NSString *)goal {
+    _bureauModeRevealPending = NO;
+    _bureauModeTipGoal = nil;
     BureauRemoteGoal = goal;
     BureauRemoteOnlineBefore = [self bureauOnlineCount];
     BureauRemoteGoalSince = CACurrentMediaTime();
@@ -8014,6 +8044,12 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     }
     [_bureauRemoteFastPoll invalidate];
     if (![goal isEqualToString:@"logout"]) {
+        // Même sans réponse valide du pont, la liste ne doit jamais rester figée.
+        CFTimeInterval debut = BureauRemoteGoalSince;
+        __weak typeof(self) weakSelf = self;
+        BureauAfter(15, ^{
+            if (BureauRemoteGoal && BureauRemoteGoalSince == debut) [weakSelf bureauEndRemoteGoal:NO];
+        });
         _bureauRemoteFastPoll = [NSTimer scheduledTimerWithTimeInterval:0.3 target:self selector:@selector(bureauPollTailscale) userInfo:nil repeats:YES];
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
@@ -8045,8 +8081,9 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     }
     NSString *state = [_bureauTailscale[@"state"] isKindOfClass:[NSString class]] ? _bureauTailscale[@"state"] : @"";
     BOOL paused = [_bureauTailscale[@"paused"] boolValue];
+    BOOL actif = BureauRemoteReady(_bureauTailscale);
     BOOL done = [goal isEqualToString:@"on"]
-        ? (!paused && ([_bureauTailscale[@"forwarding"] boolValue] || [state isEqualToString:@"NeedsLogin"]))
+        ? (!paused && (actif || [state isEqualToString:@"NeedsLogin"]))
         : (paused && ![state isEqualToString:@"Running"]);
     if (done || CACurrentMediaTime() - BureauRemoteGoalSince > 15) {
         [self bureauEndRemoteGoal:done];
@@ -8086,7 +8123,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     // then the bubble of a hearth opens by itself and says what they mean. Changed from the
     // settings sheet: the cards wait for it to close.
     _bureauModeTipGoal = confirmed ? goal : nil;
-    if ([self bureauSettingsShown]) {
+    if ([self bureauSettingsShown] || self.view.window == nil) {
         _bureauHoldGeneration++;   // the timed release of the hold waits as well
         _bureauModeRevealPending = YES;
     } else {
@@ -8095,9 +8132,13 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
     [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyRemoteChanged object:nil];
 }
 
+- (void)presentationControllerDidDismiss:(UIPresentationController *)controller {
+    [self bureauSettingsClosed];
+}
+
 - (void)bureauSettingsClosed {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_bureauModeRevealPending && ![self bureauSettingsShown]) {
+        if (self->_bureauModeRevealPending && self.view.window && ![self bureauSettingsShown]) {
             [self bureauRevealModeChange];
         }
     });
@@ -8106,6 +8147,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
 - (void)bureauRevealModeChange {
     _bureauModeRevealPending = NO;
     _bureauHoldGeneration++;
+    [_bureauQuietRows minusSet:[NSSet setWithArray:_bureauHeldRows.allKeys ?: @[]]];
     _bureauHeldRows = nil;
     [self bureauReloadList];
     if (_bureauModeTipGoal == nil) {
@@ -8145,7 +8187,7 @@ static NSString *const BUREAU_RENEW_REMINDED_KEY = AccioKeyRenewRemindedAt;
 
 - (void)bureauConfirmTailscaleLogout {
     UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Se déconnecter de Tailscale ?"
-                                                                    message:@"Pour rendre tes PC accessibles partout, il faudra te reconnecter au compte."
+                                                                    message:@"Seules les connexions sur le même réseau resteront possibles jusqu’à votre prochaine connexion à Tailscale."
                                                              preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Se déconnecter" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
@@ -8710,7 +8752,7 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
         [cover hideAfter:BureauMotionAfterFireOut];
         BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"PC non déconnecté"
             message:(answered ? @"Le PC a refusé la demande : sa session est peut-être déjà fermée."
-                              : @"Le PC ne répond pas. Vérifie qu'il est allumé et que l'accès partout est actif.")];
+                              : @"Vérifiez que le PC est allumé et connecté. À distance, vérifiez aussi « Accès partout » sur les deux appareils.")];
         [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
         // The fire said it (haptic with it); the words come once it is out
         BureauPresentMessage([self bureauTopViewController], alert, BureauMotionAfterFireOut, BureauHapticNone);
@@ -9431,6 +9473,7 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     BureauSettingsViewController *settings = [[BureauSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    nav.presentationController.delegate = self;
     [self presentViewController:nav animated:YES completion:nil];
 }
 
@@ -9520,8 +9563,10 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
         }
     }
     _bureauHeldRows = held;
-    // Never held for long, whatever happens to the answer
-    [self bureauReleaseRowsAfter:12];
+    // Une activation a son propre délai de confirmation. Ne jamais libérer
+    // silencieusement les foyers avant le retour de la feuille de réglages.
+    if (!BureauRemoteGoal) [self bureauReleaseRowsAfter:12];
+    else ++_bureauHoldGeneration;
 }
 
 // Lets the held cards go after `delay` (the latest call wins); what changed meanwhile shows quietly
@@ -11195,7 +11240,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }
 
     BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Envoyer un rapport au PC ?"
-        message:kept.length ? @"Le PC associé recevra le diagnostic et ta note. Retire la capture si elle contient des informations privées. N’indique aucun mot de passe ni code d’accès." : @"Le PC associé recevra le diagnostic et ta note. N’indique aucun mot de passe ni code d’accès."];
+        message:kept.length ? @"Le PC associé recevra le diagnostic et votre note. Retirez la capture si elle contient des informations privées. Ne saisissez aucun mot de passe ni code d’accès." : @"Le PC associé recevra le diagnostic et votre note. Ne saisissez aucun mot de passe ni code d’accès."];
     card.hideIcon = YES;
     card.accessory = well;
     card.rows = rows;
@@ -11363,7 +11408,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     report[@"ts"] = ts;
     if ([tsState isEqualToString:@"NeedsLogin"]) {
         BureauAddIssue(issues, @"ts_login", @"e", @"Accès à distance : connexion au compte Tailscale demandée.");
-    } else if ([tsState isEqualToString:@"Running"] && ![ts[@"forwarding"] boolValue]) {
+    } else if ([tsState isEqualToString:@"Running"] && !BureauRemoteReady(ts)) {
         BureauAddIssue(issues, @"ts_no_pc", @"e", @"Tailscale connecté, mais aucun PC joignable (PC éteint, accès partout ou Accio PC arrêté sur le PC).");
     }
     // Only when the PC is reached through Tailscale: on the same Wi-Fi the relay is just the
@@ -11419,7 +11464,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }
     BOOL hasRelay = relayAddress != nil;
     if (!hasRelay && [ts[@"forwarding"] boolValue]) {
-        BureauAddIssue(issues, @"no_relay", @"w", @"Le PC n'a pas l'adresse du relais Tailscale : il ne sera pas joignable hors de chez toi.");
+        BureauAddIssue(issues, @"no_relay", @"w", @"Le PC n'a pas l'adresse du relais Tailscale : il ne sera pas joignable hors du réseau local.");
     }
     report[@"live"] = extra ?: [NSNull null];
     report[@"ui"] = [BureauMainFrame bureauUISnapshot] ?: [NSNull null];
@@ -11645,7 +11690,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             BureauMessageCard *alert = [BureauMessageCard cardWithTitle:title message:nil];
             alert.hearth = flame;
             alert.rows = rows;
-            alert.note = sent ? @"Le PC a confirmé la réception du rapport." : attente ? @"Rapport en attente. L’application réessaiera pendant 72 h au retour du réseau ou à la prochaine ouverture." : json ? @"Rapport non envoyé. Vérifie la connexion au PC ou conserve une copie." : @"Le rapport n’a pas pu être créé. Réessaie sans la capture.";
+            alert.note = sent ? @"Le PC a confirmé la réception du rapport." : attente ? @"Rapport en attente. L’application réessaiera pendant 72 h au retour du réseau ou à la prochaine ouverture." : json ? @"Rapport non envoyé. Vérifiez la connexion au PC ou conservez une copie." : @"Le rapport n’a pas pu être créé. Réessayez sans la capture.";
             if (json) [alert addButton:@"Partager le rapport" style:BureauMessagePrimary handler:^{
                 [self bureauShareReport:json];
             }];
@@ -11778,6 +11823,28 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
 }
 
 // Premier plan quitté : les réponses en vol seront ignorées, la recherche s'arrête.
+- (void)bureauObservePhrase {
+    NSNotificationCenter *centre = NSNotificationCenter.defaultCenter;
+    [centre removeObserver:self name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [centre addObserver:self selector:@selector(bureauForgetPhrase) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [centre addObserver:self selector:@selector(bureauHidePhrase) name:UIApplicationWillResignActiveNotification object:nil];
+}
+
+- (void)bureauForgetPhrase {
+    [_bureauPhraseAuth invalidate];
+    _bureauPhraseAuth = nil;
+    [self bureauHidePhrase];
+}
+
+- (void)bureauHidePhrase {
+    BureauMessageCard *card = _bureauPhraseVisible;
+    _bureauPhraseVisible = nil;
+    if (card) {
+        card.view.hidden = YES;
+        if (!card.isBeingDismissed) [card dismissViewControllerAnimated:NO completion:nil];
+    }
+}
+
 - (void)handleEnterBackground {
     _background = YES;
     _catalogueGeneration++;
@@ -11862,6 +11929,8 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     navBar.translucent = YES;
     self.navigationController.view.backgroundColor = BureauPageGround();
     [self bureauReloadList];
+    // En plein écran, la fermeture peut précéder la réinscription aux notifications.
+    [self bureauSettingsClosed];
 
     [self handlePendingShortcutAction];
 
@@ -11884,6 +11953,8 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
                                                  name:AccioKeyWillTerminate object:nil];
     NSNotificationCenter *centre = NSNotificationCenter.defaultCenter;
     [centre addObserver:self selector:@selector(handleReturnToForeground) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [centre removeObserver:self name:UIApplicationWillResignActiveNotification object:nil];
+    [self bureauObservePhrase];
     [centre addObserver:self selector:@selector(handleEnterBackground) name:UIApplicationWillResignActiveNotification object:nil];
 }
 
@@ -11907,6 +11978,8 @@ static NSString *const BUREAU_RESUME_KEY = AccioKeyResumeAt;
     [super viewDidDisappear:animated];
     [_discMan arreter];
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    // Une feuille en plein écran peut masquer l’accueil pendant la consultation de la phrase.
+    [self bureauObservePhrase];
     // ...except closing the app, which matters most while streaming
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauQuitOnTerminate)
                                                  name:AccioKeyWillTerminate object:nil];

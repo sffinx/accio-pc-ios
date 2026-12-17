@@ -10,6 +10,7 @@ int AccioSendHighResScrollEvent(short amount);
 int AccioSendHighResHScrollEvent(short amount);
 int AccioSendScrollEvent(signed char clicks);
 int AccioSendHScrollEvent(signed char clicks);
+int AccioSendShortcut(uint8_t key, uint8_t modifiers);
 int AccioSendKeyboardEvent(short key, char action, char modifiers);
 int AccioSendKeyboardEvent2(short key, char action, char modifiers, char flags);
 int AccioSendUtf8TextEvent(const char *text, unsigned int length);

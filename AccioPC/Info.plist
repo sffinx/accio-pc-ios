@@ -86,6 +86,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pour trouver le PC sur le réseau local et s'y connecter.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Confirmez votre identité pour afficher les 12 mots de votre phrase de secours.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Pour lire le QR code du PC.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

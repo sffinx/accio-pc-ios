@@ -2,6 +2,14 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.21-alpha
+
+- Le foyer actualise l’état d’« Accès partout » au retour des réglages.
+- Le menu de session reste accessible pendant la rédaction. Le clavier se ferme en arrière-plan et le brouillon est conservé.
+- « Choisir une fenêtre » affiche les fenêtres du PC jusqu’à votre choix. Les raccourcis des onglets et la commande Annuler sont disponibles séparément.
+- La phrase de secours est protégée par Face ID ou Touch ID.
+- Les messages de connexion, de collage et d’envoi de diagnostics ont été clarifiés. Le partage automatique est facultatif.
+
 ## 0.17.20-alpha
 
 - Les réglages « Écran diffusé » et « Qualité maximale » du compagnon PC s’appliquent à l’ouverture de la prochaine session.

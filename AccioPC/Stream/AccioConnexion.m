@@ -128,6 +128,11 @@ int AccioSendScrollEvent(signed char clicks) {
 int AccioSendHScrollEvent(signed char clicks) {
     return RouteInput(^int(PunktfunkConnection *c) { return AccioPunktfunkScroll(c, (short)(clicks * 120), true); });
 }
+int AccioSendShortcut(uint8_t key, uint8_t modifiers) {
+    return RouteInput(^int(PunktfunkConnection *c) {
+        return AccioPunktfunkShortcut(c, key, modifiers);
+    });
+}
 int AccioSendKeyboardEvent2(short key, char action, char modifiers, char flags) {
     return RouteInput(^int(PunktfunkConnection *c) {
         return AccioPunktfunkKeyboard(c, (uint16_t)key, (uint8_t)action, (uint8_t)modifiers, (uint8_t)flags);

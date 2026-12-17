@@ -32,6 +32,8 @@ PunktfunkStatus AccioPunktfunkScroll(PunktfunkConnection *connection,
  * À utiliser uniquement avec le moteur intégré Accio. */
 PunktfunkStatus AccioPunktfunkKeyboard(PunktfunkConnection *connection, uint16_t key,
                                      uint8_t action, uint8_t modifiers, uint8_t flags);
+/* Raccourci du menu. Appel sérialisé pendant toute la séquence. */
+PunktfunkStatus AccioPunktfunkShortcut(PunktfunkConnection *connection, uint8_t key, uint8_t modifiers);
 /* Texte UTF-8 validé intégralement avant envoi, sans normalisation ni substitution. */
 PunktfunkStatus AccioPunktfunkText(PunktfunkConnection *connection,
                                  const char *text, size_t length);

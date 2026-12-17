@@ -188,6 +188,19 @@ int main(void) {
         CHECK(AccioPunktfunkKeyboard(connection, 0x8041, 0x04, 3, flags) == 0);
         expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 0x41, 0, 0, 3u | ((uint32_t)flags << 16));
     }
+    CHECK(AccioPunktfunkShortcut(connection, 'Z', 0x10) == PUNKTFUNK_STATUS_INVALID_ARG);
+    CHECK(AccioPunktfunkShortcut(connection, 'Z', 2) == 0);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_DOWN, 0xa2, 0, 0, 2);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_DOWN, 'Z', 0, 0, 0x10002);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 'Z', 0, 0, 0x10002);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 0xa2, 0, 0, 0);
+    CHECK(AccioPunktfunkShortcut(connection, 9, 6) == 0);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_DOWN, 0xa2, 0, 0, 2);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_DOWN, 0xa4, 0, 0, 6);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_DOWN, 9, 0, 0, 6);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 9, 0, 0, 6);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 0xa4, 0, 0, 2);
+    expect_input(host, PUNKTFUNK_INPUT_KIND_KEY_UP, 0xa2, 0, 0, 0);
     CHECK(AccioPunktfunkKeyboard(connection, 0x41, 0x07, 0, 0) == PUNKTFUNK_STATUS_INVALID_ARG);
     CHECK(AccioPunktfunkKeyboard(connection, 0x41, 0x03, 0, 2) == PUNKTFUNK_STATUS_INVALID_ARG);
     CHECK(AccioPunktfunkKeyboard(connection, 0x800d, 0x03, 0x10, 0) == 0);

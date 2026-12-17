@@ -83,6 +83,39 @@ PunktfunkStatus AccioPunktfunkKeyboard(PunktfunkConnection *c, uint16_t key,
     return punktfunk_connection_send_input(c, &event);
 }
 
+PunktfunkStatus AccioPunktfunkShortcut(PunktfunkConnection *c, uint8_t key, uint8_t modifiers) {
+    if (!c || !key || (modifiers & ~15u)) return PUNKTFUNK_STATUS_INVALID_ARG;
+    /* Ctrl, Maj, Alt, Windows. Le même ordre qu'au clavier, relâché en sens inverse. */
+    static const struct { uint8_t mask, vk; } mods[] = {
+        {2, 0xa2}, {1, 0xa0}, {4, 0xa4}, {8, 0x5b}
+    };
+    uint8_t held = 0;
+    PunktfunkStatus status = PUNKTFUNK_STATUS_OK;
+    const size_t count = sizeof(mods) / sizeof(mods[0]);
+    for (size_t i = 0; i < count; ++i) {
+        if (!(modifiers & mods[i].mask)) continue;
+        status = AccioPunktfunkKeyboard(c, mods[i].vk, 3, held | mods[i].mask, 0);
+        if (status != PUNKTFUNK_STATUS_OK) break;
+        held |= mods[i].mask;
+    }
+    if (status == PUNKTFUNK_STATUS_OK) {
+        /* La lettre désigne le caractère du clavier du PC, y compris Z sur AZERTY. */
+        const uint8_t semantic = key >= 'A' && key <= 'Z';
+        status = AccioPunktfunkKeyboard(c, key, 3, held, semantic);
+        if (status == PUNKTFUNK_STATUS_OK)
+            status = AccioPunktfunkKeyboard(c, key, 4, held, semantic);
+    }
+    /* Même en cas de refus, relâcher les modificateurs déjà envoyés. */
+    for (size_t i = count; i > 0; --i) {
+        const uint8_t mask = mods[i - 1].mask;
+        if (!(held & mask)) continue;
+        held &= ~mask;
+        PunktfunkStatus release = AccioPunktfunkKeyboard(c, mods[i - 1].vk, 4, held, 0);
+        if (status == PUNKTFUNK_STATUS_OK) status = release;
+    }
+    return status;
+}
+
 /* Une valeur scalaire Unicode, sans lecture après la fin du tampon. */
 static bool next_scalar(const uint8_t *text, size_t length, size_t *offset, uint32_t *scalar) {
     size_t i = *offset;
