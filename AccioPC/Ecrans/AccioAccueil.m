@@ -11160,8 +11160,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         picture.clipsToBounds = YES;
         picture.layer.cornerRadius = 14;
         picture.layer.cornerCurve = kCACornerCurveContinuous;
-        picture.layer.borderWidth = BureauHairline(picture);
-        picture.layer.borderColor = [[BureauAccent() resolvedColorWithTraitCollection:self.traitCollection] colorWithAlphaComponent:0.24].CGColor;
+        picture.layer.borderWidth = BureauHairline(top.view);
+        picture.layer.borderColor = [[BureauAccent() resolvedColorWithTraitCollection:top.traitCollection] colorWithAlphaComponent:0.24].CGColor;
         picture.translatesAutoresizingMaskIntoConstraints = NO;
         picture.isAccessibilityElement = YES;
         picture.accessibilityLabel = @"Capture d'écran";
