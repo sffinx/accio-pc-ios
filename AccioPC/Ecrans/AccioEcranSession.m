@@ -1822,6 +1822,7 @@ static id BureauSheetBlock(id block) {
     NSLayoutConstraint *_bureauFabKeyboard;
     NSLayoutConstraint *_bureauFabComposer;
     UIView *_bureauWindowPicker;
+    UITapGestureRecognizer *_bureauWindowTap;
     NSUInteger _bureauResumeGeneration;
     UITextView *_bureauTextView;
     NSLayoutConstraint *_bureauTextHeight;
@@ -2271,7 +2272,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     [self.navigationController popToRootViewControllerAnimated:YES];
 }
 
-// Centre de contrôle, appel, alerte : la session reste ouverte, l'image est floutée.
+// La session reste ouverte, le foyer masque le bureau dès que l’app devient inactive.
 - (void)applicationWillResignActive:(NSNotification *)notification {
     ++_bureauResumeGeneration;
     _bureauBlurUntilPicture = NO;
@@ -2912,6 +2913,10 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
 }
 
 - (void)bureauCloseWindowPicker {
+    if (_bureauWindowTap) {
+        [_streamView removeGestureRecognizer:_bureauWindowTap];
+        _bureauWindowTap = nil;
+    }
     [_bureauWindowPicker removeFromSuperview];
     _bureauWindowPicker = nil;
 }
@@ -2956,6 +2961,12 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
     }
     [self.view addSubview:picker];
     _bureauWindowPicker = picker;
+    // Un clic direct choisit aussi une fenêtre. Laisser le toucher parvenir au PC.
+    _bureauWindowTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(bureauCloseWindowPicker)];
+    _bureauWindowTap.cancelsTouchesInView = NO;
+    _bureauWindowTap.delaysTouchesEnded = NO;
+    _bureauWindowTap.delegate = (id<UIGestureRecognizerDelegate>)self;
+    [_streamView addGestureRecognizer:_bureauWindowTap];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [picker.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
@@ -3627,6 +3638,10 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     // Fixed height that follows the text (a scrolling text view has no height of its own:
     // between a minimum and a maximum, Auto Layout gave it the maximum)
     _bureauTextHeight = [_bureauTextView.heightAnchor constraintEqualToConstant:34];
+    // En paysage, réduire d'abord le champ multiligne pour laisser le menu accessible.
+    _bureauTextHeight.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *zoneMenu = [_bureauFab.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor];
+    zoneMenu.priority = UILayoutPriorityRequired - 1;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [_bureauComposer.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
@@ -3637,6 +3652,8 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
         [row.topAnchor constraintEqualToAnchor:composer.contentView.topAnchor constant:2],
         [row.bottomAnchor constraintEqualToAnchor:composer.contentView.bottomAnchor constant:-2],
         _bureauTextHeight,
+        [_bureauTextView.heightAnchor constraintGreaterThanOrEqualToConstant:34],
+        zoneMenu,
         [_bureauPlaceholder.leadingAnchor constraintEqualToAnchor:_bureauTextView.leadingAnchor constant:10],
         [_bureauPlaceholder.centerYAnchor constraintEqualToAnchor:_bureauTextView.topAnchor constant:17],
     ]];

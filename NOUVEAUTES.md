@@ -5,6 +5,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 ## 0.17.21-alpha
 
 - Le foyer actualise l’état d’« Accès partout » au retour des réglages.
+- Au retour dans l’app, les images ignorées en arrière-plan ne sont plus comptées comme des pertes réseau.
 - Le menu de session reste accessible pendant la rédaction. Le clavier se ferme en arrière-plan et le brouillon est conservé.
 - « Choisir une fenêtre » affiche les fenêtres du PC jusqu’à votre choix. Les raccourcis des onglets et la commande Annuler sont disponibles séparément.
 - La phrase de secours est protégée par Face ID ou Touch ID.

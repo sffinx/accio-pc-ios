@@ -383,7 +383,12 @@ static __weak AccioRenduVideo *AccioRenduActif;
                 [self reinitialiserDecodeur];
                 BureauDiagEvent(@"vreset", @{@"reprise": @(reprise), @"status": @(erreur),
                     @"bg": @(atomic_load(&_enArrierePlan))});
-                if (!atomic_load(&_enArrierePlan)) [self demanderCle:erreur ? @"decodeur" : @"retour"];
+                if (reprise) {
+                    // Les références de l'ancien décodeur ne peuvent plus servir.
+                    punktfunk_au_admission_free(admission);
+                    admission = punktfunk_au_admission_new();
+                }
+                if (!atomic_load(&_enArrierePlan)) [self demanderCle:reprise ? @"retour" : @"decodeur"];
             }
             [self mettreAJourDiagnosticNatif];
             PunktfunkFrame frame = {0};
@@ -469,7 +474,16 @@ static __weak AccioRenduVideo *AccioRenduActif;
     BureauDiagEvent(_cleAttendue ? @"key_retry" : @"key_ask", @{@"r": cause});
     _cleAttendue = YES;
     _derniereDemandeCle = maintenant;
-    if (_nativeConnection) punktfunk_connection_request_keyframe(_nativeConnection);
+    if (!_nativeConnection) return;
+    // Le flux a continué en arrière-plan sans décodage. La demande locale
+    // réinitialise la séquence attendue, sans déclarer ces images perdues.
+    PunktfunkStatus status = [cause isEqualToString:@"retour"]
+        ? punktfunk_connection_recovery_resume(_nativeConnection)
+        : punktfunk_connection_request_keyframe(_nativeConnection);
+    if (status != PUNKTFUNK_STATUS_OK) {
+        atomic_store(&_nativeStatus, status);
+        BureauDiagEvent(@"key_error", @{@"r": cause, @"status": @(status)});
+    }
 }
 
 - (CMVideoFormatDescriptionRef)descriptionParametres {

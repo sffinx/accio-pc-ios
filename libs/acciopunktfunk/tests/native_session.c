@@ -252,11 +252,26 @@ int main(void) {
     double unchanged = -1;
     CHECK(!AccioPunktfunkRttMillis(NULL, &unchanged) && unchanged == -1);
     check_pads(connection, host);
+
+    // Les images ignorées volontairement ne sont pas un trou de transport.
+    bool admit = false, hold = false;
+    uint32_t gap = 0;
+    CHECK(punktfunk_connection_recovery_on_frame(connection, 100, true, 0, &admit, &gap) == 0);
+    CHECK(admit && !gap);
+    CHECK(punktfunk_connection_recovery_reset(connection) == 0);
+    CHECK(punktfunk_connection_recovery_resume(connection) == 0);
+    CHECK(punktfunk_connection_recovery_on_frame(connection, 12101, true, 1, &admit, &gap) == 0);
+    CHECK(admit && !gap);
+    CHECK(punktfunk_connection_recovery_on_decoded(connection, PUNKTFUNK_FLAG_SOF, false,
+        PUNKTFUNK_ANCHOR_EVIDENCE_UNAVAILABLE, 2, &hold, NULL) == 0);
+    CHECK(!hold);
+    CHECK(punktfunk_connection_recovery_on_frame(connection, 12103, true, 2, &admit, &gap) == 0);
+    CHECK(admit && gap == 1);
     AccioPunktfunkClose(connection, true);
     for (size_t i = 0; i < first.len; ++i) CHECK(first.data[i] == 0x5a);
     free((void *)first.data);
     free((void *)second.data);
     punktfunk_demo_host_stop(host);
-    puts("Connexion native épinglée, refus sans identité/empreinte, souris, molette, images et RTT : OK.");
+    puts("Connexion native épinglée, refus sans identité/empreinte, souris, clavier, molette, images, reprise et RTT : OK.");
     return 0;
 }

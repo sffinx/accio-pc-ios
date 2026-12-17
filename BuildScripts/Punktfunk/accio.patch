@@ -19,7 +19,7 @@ index 1c3b313a3..a8265997d 100644
  /// mode: what the quality row shows. `0` prices the client default
  /// (`punktfunk_core::pyrowave::BPP_DEFAULT`). Pass the mode a connect would ask for and the
 diff --git a/crates/client/punktfunk-ffi/src/connection/control.rs b/crates/client/punktfunk-ffi/src/connection/control.rs
-index 99ec7f503..93018e5e5 100644
+index 99ec7f503..3b666da51 100644
 --- a/crates/client/punktfunk-ffi/src/connection/control.rs
 +++ b/crates/client/punktfunk-ffi/src/connection/control.rs
 @@ -5,6 +5,46 @@
@@ -69,6 +69,28 @@ index 99ec7f503..93018e5e5 100644
  /// Compositor the host resolved (`PUNKTFUNK_COMPOSITOR_*`; Welcome echo of
  /// [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
  /// PipeWire node carries no cursor, so the host composites one in.
+@@ -356,6 +396,21 @@ pub unsafe extern "C" fn punktfunk_connection_recovery_reset(
+     })
+ }
+ 
++/// Reprendre après une suspension volontaire du décodeur et demander une image clé.
++///
++/// # Safety
++/// `c` is a valid connection handle.
++#[cfg(feature = "quic")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn punktfunk_connection_recovery_resume(
++    c: *const PunktfunkConnection,
++) -> PunktfunkStatus {
++    with_conn!(c => {
++        c.inner.recovery_resume();
++        PunktfunkStatus::Ok
++    })
++}
++
+ /// Whether an intra-refresh wave heals the decoder in use; `true` until told otherwise.
+ /// `false` for a decoder the embedder keeps a wave's pictures off: the host then answers a
+ /// loss it cannot anchor with a keyframe. Say it for each decoder opened.
 diff --git a/crates/client/punktfunk-ffi/src/connection/diagnostic.rs b/crates/client/punktfunk-ffi/src/connection/diagnostic.rs
 new file mode 100644
 index 000000000..ad5f3a9ad
@@ -934,7 +956,7 @@ index 000000000..7f628a47c
 +    }
 +}
 diff --git a/crates/core/punktfunk-core/src/client/mod.rs b/crates/core/punktfunk-core/src/client/mod.rs
-index 8d978f8fd..3c6196aad 100644
+index 8d978f8fd..a130e0662 100644
 --- a/crates/core/punktfunk-core/src/client/mod.rs
 +++ b/crates/core/punktfunk-core/src/client/mod.rs
 @@ -30,6 +30,8 @@ use std::sync::{Arc, Mutex};
@@ -954,7 +976,25 @@ index 8d978f8fd..3c6196aad 100644
  pub use self::planes::AudioPacket;
  pub use self::probe::ProbeOutcome;
  pub use self::touch_surface::SurfaceTouch;
-@@ -1594,11 +1597,24 @@ impl NativeClient {
+@@ -1252,6 +1255,17 @@ impl NativeClient {
+         self.shared.recovery.lock().unwrap().reset();
+     }
+ 
++    /// Reprise après une suspension volontaire du décodage. La demande de clé
++    /// concerne le décodeur local. Les pertes suivantes restent comptabilisées.
++    pub fn recovery_resume(&self) {
++        self.shared
++            .recovery
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .reset_after_drain();
++        self.recovery_starved();
++    }
++
+     /// Whether an intra-refresh wave heals the decoder in use; `true` until told otherwise.
+     /// `false` for one that shows nothing built on a damaged picture, or cannot take the
+     /// wave's pictures: the host then answers a loss it cannot anchor with a keyframe, and
+@@ -1594,11 +1608,24 @@ impl NativeClient {
          self.shared.live_bitrate_kbps.load(Ordering::Relaxed)
      }
  
@@ -979,7 +1019,7 @@ index 8d978f8fd..3c6196aad 100644
              duration_ms,
              CtrlRequest::Probe(ProbeRequest {
                  target_kbps,
-@@ -1610,13 +1626,18 @@ impl NativeClient {
+@@ -1610,13 +1637,18 @@ impl NativeClient {
      /// A shaped burst ([`crate::quic::ProbeShaped`]): frame-sized bursts at line rate, or
      /// paced groups, at the same average rate. Same polling as [`Self::request_probe`].
      pub fn request_probe_shaped(&self, shape: crate::quic::ProbeShaped) -> Result<()> {
@@ -1000,7 +1040,7 @@ index 8d978f8fd..3c6196aad 100644
              ..Default::default()
          };
          let sent = self
-@@ -1729,6 +1750,11 @@ impl NativeClient {
+@@ -1729,6 +1761,11 @@ impl NativeClient {
          }
      }
  
@@ -1012,7 +1052,7 @@ index 8d978f8fd..3c6196aad 100644
      /// Next FEC-recovered AU. [`PunktfunkError::NoFrame`] on timeout, `Closed` once ended.
      /// One thread per plane; `&self` is for sharing across planes, not two consumers of one.
      pub fn next_frame(&self, timeout: Duration) -> Result<Frame> {
-@@ -1813,15 +1839,23 @@ impl NativeClient {
+@@ -1813,15 +1850,23 @@ impl NativeClient {
              .map_err(|_| PunktfunkError::Closed)
      }
  
@@ -1350,7 +1390,7 @@ index 3f2408838..77a400c5d 100644
 +    }
  }
 diff --git a/crates/core/punktfunk-core/src/client/recovery.rs b/crates/core/punktfunk-core/src/client/recovery.rs
-index 42f4ea1ef..bb987d0e2 100644
+index 42f4ea1ef..7e020e7eb 100644
 --- a/crates/core/punktfunk-core/src/client/recovery.rs
 +++ b/crates/core/punktfunk-core/src/client/recovery.rs
 @@ -241,8 +241,8 @@ pub struct Decoded {
@@ -1364,7 +1404,25 @@ index 42f4ea1ef..bb987d0e2 100644
      pub decode_order: Option<u64>,
  }
  
-@@ -509,13 +509,26 @@ impl RecoveryDriver {
+@@ -356,6 +356,17 @@ impl RecoveryDriver {
+         self.own = false;
+     }
+ 
++    /// Le décodeur a volontairement sauté des images pendant une suspension.
++    /// Oublier la chaîne abandonnée, sans raccourcir la fenêtre entre deux demandes.
++    pub(crate) fn reset_after_drain(&mut self) {
++        self.reset();
++        self.newest = None;
++        self.rfi = RfiRecovery {
++            last_req: self.rfi.last_req,
++            ..RfiRecovery::default()
++        };
++    }
++
+     /// The freeze is up.
+     pub(crate) fn holding(&self) -> bool {
+         self.gate.as_ref().is_some_and(ReanchorGate::is_holding)
+@@ -509,13 +520,26 @@ impl RecoveryDriver {
          (admit, lost, ask)
      }
  
@@ -1394,7 +1452,7 @@ index 42f4ea1ef..bb987d0e2 100644
          let local = if d.decode_order.is_some_and(|o| o <= self.arm_order) {
              LocalRecovery::NONE
          } else {
-@@ -1599,6 +1612,140 @@ mod driver_tests {
+@@ -1599,6 +1623,140 @@ mod driver_tests {
          d
      }
  
@@ -1534,6 +1592,38 @@ index 42f4ea1ef..bb987d0e2 100644
 +
      /// A loss after the anchor lifted the last one asks at once, not when the window that
      /// ask opened ends: one ask per answered ask.
+     #[test]
+@@ -1667,6 +1825,31 @@ mod driver_tests {
+         }
+     }
+ 
++    #[test]
++    fn resumed_decoder_skips_the_drain_but_reports_the_next_real_gap() {
++        let start = Instant::now();
++        let at = |ms| start + Duration::from_millis(ms);
++        let frame = |index| E::Arrived {
++            index,
++            complete: true,
++            decode_order: 0,
++        };
++        let mut d = RecoveryDriver::default();
++        for index in [100, 19_279, u32::MAX - 2, 1] {
++            d.reset_after_drain();
++            d.engage(0);
++            let request = d.step(E::Starved, at(0));
++            assert_eq!(request.ask, RecoveryAsk::StarvedKeyframe);
++            let first = d.step(frame(index), at(25));
++            assert!(first.admit && first.hold);
++            assert_eq!((first.gap, first.ask), (0, RecoveryAsk::None));
++            let next = d.step(frame(index.wrapping_add(2)), at(250));
++            assert_eq!(next.gap, 1);
++            assert_ne!(next.ask, RecoveryAsk::None);
++            d.rfi.reopen();
++        }
++    }
++
+     /// A starved decoder's ask and the backstop's re-ask of its freeze are counted apart; a
+     /// loss that re-arms the freeze makes the next ones recovery's again.
      #[test]
 diff --git a/crates/core/punktfunk-core/src/client/worker.rs b/crates/core/punktfunk-core/src/client/worker.rs
 index d6f406d81..2d748fad6 100644
@@ -3495,7 +3585,7 @@ index 6ec78ecfb..31a926a75 100644
  pub(crate) mod entry;
  // The IDD-push manager's session touch points; every other OS gets the no-op twin in `main.rs`.
 diff --git a/include/punktfunk_core.h b/include/punktfunk_core.h
-index 28f3777a3..221b8cd4b 100644
+index 28f3777a3..911980f9d 100644
 --- a/include/punktfunk_core.h
 +++ b/include/punktfunk_core.h
 @@ -471,6 +471,18 @@
@@ -3659,7 +3749,22 @@ index 28f3777a3..221b8cd4b 100644
  #if defined(PUNKTFUNK_FEATURE_QUIC)
  // Compositor the host resolved (`PUNKTFUNK_COMPOSITOR_*`; Welcome echo of
  // [`punktfunk_connect_ex`]). `AUTO` = a host that didn't say. Stock gamescope's
-@@ -4527,6 +4644,16 @@ void punktfunk_connection_disconnect_quit(PunktfunkConnection *c);
+@@ -4358,6 +4475,14 @@ PunktfunkStatus punktfunk_connection_recovery_lost(const PunktfunkConnection *c)
+ PunktfunkStatus punktfunk_connection_recovery_reset(const PunktfunkConnection *c);
+ #endif
+ 
++#if defined(PUNKTFUNK_FEATURE_QUIC)
++// Reprendre après une suspension volontaire du décodeur et demander une image clé.
++//
++// # Safety
++// `c` is a valid connection handle.
++PunktfunkStatus punktfunk_connection_recovery_resume(const PunktfunkConnection *c);
++#endif
++
+ #if defined(PUNKTFUNK_FEATURE_QUIC)
+ // Whether an intra-refresh wave heals the decoder in use; `true` until told otherwise.
+ // `false` for a decoder the embedder keeps a wave's pictures off: the host then answers a
+@@ -4527,6 +4652,16 @@ void punktfunk_connection_disconnect_quit(PunktfunkConnection *c);
  void punktfunk_connection_close(PunktfunkConnection *c);
  #endif
  
