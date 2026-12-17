@@ -5,6 +5,7 @@
 
 #import "AccioVueFlux.h"
 #import "../Utility/BureauDiag.h"
+#import "../Utility/BureauPalette.h"
 #import "../Stream/AccioConnexion.h"
 #import <AVFoundation/AVFoundation.h>
 @import GameController;
@@ -651,7 +652,7 @@ static BOOL AccioSourisGameController(void) {
 - (void)toucheBarreTouchee:(AccioToucheBarre *)touche {
     if (touche.bascule) {
         touche.enfoncee = !touche.enfoncee;
-        touche.imageView.backgroundColor = touche.enfoncee ? UIColor.lightGrayColor : UIColor.blackColor;
+        touche.imageView.backgroundColor = touche.enfoncee ? [BureauAccentOnDark() colorWithAlphaComponent:0.36] : UIColor.blackColor;
     }
     short code = touche.code;
     if (code == 0) {

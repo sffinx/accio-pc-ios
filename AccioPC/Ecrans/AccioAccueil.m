@@ -142,7 +142,15 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = AccioKeyDataModeChoice;
 @end
 @implementation BureauGradientView
 + (Class)layerClass {
-    return [CAGradientLayer class];
+    return [BureauDegrade class];
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    self.opaque = NO;
+    if (self.window && self.layer.contentsScale != self.window.screen.scale) {
+        self.layer.contentsScale = self.window.screen.scale;
+        [self.layer setNeedsDisplay];
+    }
 }
 @end
 
@@ -150,21 +158,21 @@ static NSString *const BUREAU_DATA_CHOICE_KEY = AccioKeyDataModeChoice;
 // the size of the screen, cut at the top and fading into the list over its last 16 pt. The ground is
 // lighter around the lead, so a plain colour would show a step; a blur before, grey over the dark.
 @interface BureauTopShadeView : UIView
-@property (nonatomic, readonly) CAGradientLayer *ground;
+@property (nonatomic, readonly) BureauDegrade *ground;
 @end
 
 @implementation BureauTopShadeView {
-    CAGradientLayer *_fade;
+    BureauDegrade *_fade;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
         self.clipsToBounds = YES;
-        _ground = [CAGradientLayer layer];
+        _ground = [BureauDegrade layer];
         _ground.type = kCAGradientLayerRadial;
         [self.layer addSublayer:_ground];
-        _fade = [CAGradientLayer layer];
+        _fade = [BureauDegrade layer];
         _fade.colors = @[(id)UIColor.blackColor.CGColor, (id)UIColor.clearColor.CGColor];
         self.layer.mask = _fade;
     }
@@ -278,7 +286,7 @@ static UIButton *BureauGlassButton(NSString *title, BureauMessageActionStyle sty
     UIView *_iconBox;
     NSLayoutConstraint *_iconWidth;
     NSLayoutConstraint *_iconHeight;
-    CAGradientLayer *_glow;
+    BureauDegrade *_glow;
     UILabel *_titleLabel;
     CGFloat _fit;
     BOOL _measuring;
@@ -479,7 +487,7 @@ static UIButton *BureauGlassButton(NSString *title, BureauMessageActionStyle sty
                 [light.topAnchor constraintEqualToAnchor:_iconBox.topAnchor constant:-40],
                 [light.bottomAnchor constraintEqualToAnchor:_iconBox.bottomAnchor constant:40],
             ]];
-            _glow = (CAGradientLayer *)light.layer;
+            _glow = (BureauDegrade *)light.layer;
             _glow.type = kCAGradientLayerRadial;
             _glow.startPoint = CGPointMake(0.5, 0.5);
             _glow.endPoint = CGPointMake(1, 1);
@@ -1188,13 +1196,7 @@ static void BureauSceneDesk(CGContextRef ctx, CGRect r, BOOL window, CGFloat win
     CGFloat x = r.origin.x, y = r.origin.y, w = r.size.width, h = r.size.height;
     CGContextSaveGState(ctx);
     CGContextClipToRect(ctx, r);
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    NSArray *colors = @[(id)BureauScreenWall1().CGColor, (id)BureauScreenWall2().CGColor];
-    CGGradientRef wall = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
-    CGContextDrawLinearGradient(ctx, wall, CGPointMake(x, y), CGPointMake(x + w, y + h),
-                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-    CGGradientRelease(wall);
-    CGColorSpaceRelease(space);
+    BureauPeindreDegrade(ctx, r, @[(id)BureauScreenWall1().CGColor, (id)BureauScreenWall2().CGColor], nil, NO);
     CGContextSetFillColorWithColor(ctx, [BureauScreenWall1() colorWithAlphaComponent:0.35].CGColor);
     CGContextFillEllipseInRect(ctx, CGRectMake(x + w * 0.8 - w * 0.5, y + h * 1.02 - h * 0.42, w, h * 0.84));
     if (window) {
@@ -1269,16 +1271,11 @@ static void BureauSceneOff(CGContextRef ctx, CGRect r) {
         UIColor *line = BureauScreenDeviceLine();
 
         if (self.glow) {
-            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
             UIColor *glow = BureauScreenGlow();
             NSArray *colors = @[(id)[glow colorWithAlphaComponent:0.34].CGColor, (id)[glow colorWithAlphaComponent:0.08].CGColor,
                                 (id)[glow colorWithAlphaComponent:0].CGColor];
-            const CGFloat stops[3] = {0, 0.55, 1};
-            CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, stops);
-            CGPoint centre = CGPointMake(CGRectGetMidX(phone), CGRectGetMidY(phone));
-            CGContextDrawRadialGradient(ctx, gradient, centre, 0, centre, 56, 0);
-            CGGradientRelease(gradient);
-            CGColorSpaceRelease(space);
+            BureauPeindreDegrade(ctx, CGRectMake(CGRectGetMidX(phone) - 56, CGRectGetMidY(phone) - 56, 112, 112),
+                                 colors, @[@0, @0.55, @1], YES);
         }
 
         // The PC's screen: stand, body, picture
@@ -1475,7 +1472,8 @@ static CGFloat BureauScreenTileCorner(void) {
 
 - (void)bureauApplyChosen {
     _check.image = [self bureauCheckImage];
-    self.layer.borderWidth = _chosen ? 2.5 : 0;
+    CGFloat scale = MAX(self.traitCollection.displayScale, 1.0);
+    self.layer.borderWidth = _chosen ? round(2.5 * scale) / scale : 0;
     self.layer.borderColor = [BureauAccent() resolvedColorWithTraitCollection:self.traitCollection].CGColor;
     _scene.glow = _chosen;
     [_scene setNeedsDisplay];
@@ -2764,7 +2762,7 @@ static const CFTimeInterval BureauRingOutDuration = 0.55;
     CAShapeLayer *_arc;
     CALayer *_hearth;           // the whole fire, flares when the ring is full
     CALayer *_glowHolder;       // breathes
-    CAGradientLayer *_glow;     // halo behind the flame
+    BureauDegrade *_glow;     // halo behind the flame
     CAShapeLayer *_ember;       // where the flame rises from
     CALayer *_life;             // flickers and sways around the base of the flame
     CAShapeLayer *_flame;
@@ -2793,8 +2791,8 @@ static void BureauRingPinToBase(CALayer *layer) {
         self.isAccessibilityElement = NO;
         UIBezierPath *circle = [UIBezierPath bezierPathWithArcCenter:CGPointMake(16, 16) radius:13.5
                                                           startAngle:-M_PI_2 endAngle:-M_PI_2 + 2 * M_PI clockwise:YES];
-        _track = [CAShapeLayer layer];
-        _arc = [CAShapeLayer layer];
+        _track = BureauVectorLayer();
+        _arc = BureauVectorLayer();
         for (CAShapeLayer *ring in @[_track, _arc]) {
             ring.frame = CGRectMake(0, 0, 32, 32);
             ring.path = circle.CGPath;
@@ -2811,19 +2809,19 @@ static void BureauRingPinToBase(CALayer *layer) {
         BureauRingPinToBase(_hearth);
         _glowHolder = [CALayer layer];
         _glowHolder.frame = CGRectMake(0, 0, 32, 32);
-        _glow = [CAGradientLayer layer];
+        _glow = [BureauDegrade layer];
         _glow.type = kCAGradientLayerRadial;
         _glow.frame = CGRectMake(4, 5, 24, 24);   // centred on the middle of the flame
         _glow.startPoint = CGPointMake(0.5, 0.5);
         _glow.endPoint = CGPointMake(1, 1);
         [_glowHolder addSublayer:_glow];
-        _ember = [CAShapeLayer layer];
+        _ember = BureauVectorLayer();
         BureauRingPinToBase(_ember);
         _ember.path = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(11, base.y - 1.4, 10, 3.2)].CGPath;
         _life = [CALayer layer];
         BureauRingPinToBase(_life);
-        _flame = [CAShapeLayer layer];
-        _core = [CAShapeLayer layer];
+        _flame = BureauVectorLayer();
+        _core = BureauVectorLayer();
         BureauRingPinToBase(_flame);
         BureauRingPinToBase(_core);
         _flame.path = BureauFlameAt(base, scale, NO).CGPath;
@@ -3257,13 +3255,13 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         self.userInteractionEnabled = NO;
         self.isAccessibilityElement = NO;
         self.hidden = YES;
-        _floor = [CAShapeLayer layer];
+        _floor = BureauVectorLayer();
         _floor.fillColor = nil;
         _floor.lineCap = kCALineCapRound;
         [self.layer addSublayer:_floor];
         _bricks = [NSMutableArray array];
         for (NSUInteger i = 0; i < BureauWallBricks().count; i++) {
-            CAShapeLayer *brick = [CAShapeLayer layer];
+            CAShapeLayer *brick = BureauVectorLayer();
             brick.lineJoin = kCALineJoinRound;
             [self.layer addSublayer:brick];
             [_bricks addObject:brick];
@@ -3419,7 +3417,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
     NSLayoutConstraint *_heroHeight;
     BureauRowHearthView *_heroHearth;
     BureauBrickWallView *_heroWall;
-    CAGradientLayer *_heroGlow;
+    BureauDegrade *_heroGlow;
     UILabel *_heroTitle;
     UILabel *_heroText;
     UIView *_heroBy;                // "Par Tailscale"
@@ -3556,7 +3554,7 @@ static NSArray<UIBezierPath *> *BureauWallBricks(void) {
         [light.topAnchor constraintEqualToAnchor:_heroBox.topAnchor constant:-46],
         [light.bottomAnchor constraintEqualToAnchor:_heroBox.bottomAnchor constant:46],
     ]];
-    _heroGlow = (CAGradientLayer *)light.layer;
+    _heroGlow = (BureauDegrade *)light.layer;
     _heroGlow.type = kCAGradientLayerRadial;
     _heroGlow.startPoint = CGPointMake(0.5, 0.5);
     _heroGlow.endPoint = CGPointMake(1, 1);
@@ -4197,7 +4195,7 @@ static UIColor *BureauTipColor(void) {
         self.layer.shadowOpacity = 0.22;
         self.layer.shadowRadius = 16;
         self.layer.shadowOffset = CGSizeMake(0, 8);
-        _arrow = [CAShapeLayer layer];
+        _arrow = BureauVectorLayer();
         [self.layer addSublayer:_arrow];
         _bubble = [[UIView alloc] init];
         _bubble.backgroundColor = BureauTipColor();
@@ -4395,7 +4393,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
 @property (nonatomic, readonly) UIButton *bureauCancel;
 @property (nonatomic, readonly) UIStackView *bureauButtons;
 @property (nonatomic, readonly) BureauCardStyle bureauStyle;
-@property (nonatomic, readonly) CAGradientLayer *bureauGlow;   // the light of the lead's fire, nil otherwise
+@property (nonatomic, readonly) BureauDegrade *bureauGlow;   // the light of the lead's fire, nil otherwise
 @property (nonatomic, copy) void (^onMain)(void);
 @property (nonatomic, copy) void (^onCancel)(void);
 @property (nonatomic, copy) void (^onMore)(void);
@@ -4471,7 +4469,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
     return BureauCardStyleCard;
 }
 
-- (CAGradientLayer *)bureauGlow {
+- (BureauDegrade *)bureauGlow {
     return nil;
 }
 
@@ -4659,8 +4657,8 @@ static BOOL BureauBigText(UITraitCollection *traits) {
     return BureauCardStyleHero;
 }
 
-- (CAGradientLayer *)bureauGlow {
-    return (CAGradientLayer *)_light.layer;
+- (BureauDegrade *)bureauGlow {
+    return (BureauDegrade *)_light.layer;
 }
 
 - (void)bureauArrange {
@@ -4669,7 +4667,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
     _light = [[BureauGradientView alloc] init];
     _light.translatesAutoresizingMaskIntoConstraints = NO;
     _light.userInteractionEnabled = NO;
-    CAGradientLayer *glow = (CAGradientLayer *)_light.layer;
+    BureauDegrade *glow = (BureauDegrade *)_light.layer;
     glow.type = kCAGradientLayerRadial;
     glow.startPoint = CGPointMake(0.5, 0.5);
     glow.endPoint = CGPointMake(1, 1);
@@ -4756,7 +4754,7 @@ static BOOL BureauBigText(UITraitCollection *traits) {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     UIColor *flame = dark ? BureauFlame() : BureauListFlameLight();
     CGFloat alpha = dark ? 0.20 : 0.13;
-    CAGradientLayer *glow = (CAGradientLayer *)_light.layer;
+    BureauDegrade *glow = (BureauDegrade *)_light.layer;
     glow.colors = @[(id)[flame colorWithAlphaComponent:alpha].CGColor,
                     (id)[flame colorWithAlphaComponent:alpha * 0.3].CGColor,
                     (id)[flame colorWithAlphaComponent:0].CGColor];
@@ -5221,7 +5219,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     _finder.accessibilityLabel = @"Appareil photo";
     [self.view addSubview:_finder];
 
-    _corners = [CAShapeLayer layer];
+    _corners = BureauVectorLayer();
     _corners.fillColor = nil;
     _corners.strokeColor = BureauFlame().CGColor;
     _corners.lineWidth = 5;
@@ -5741,7 +5739,6 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     NSArray *_bureauManualCandidate;           // adresse explicite, jamais une preuve d’identité
     NSUInteger _bureauAssociationGeneration;   // a cancelled association drops its late answers
     NSUInteger _bureauOwnerGeneration;         // a cancelled search of the owner's PCs drops its answers
-    CAGradientLayer* _bureauBackground;
     CGFloat _bureauHostsWidth;
 }
 static NSMutableSet *hostList;          // PC connus, partagés par tous les écrans
@@ -8548,7 +8545,7 @@ static NSString *const BUREAU_QUIT_TYPE = @"BureauQuit";
     box.translatesAutoresizingMaskIntoConstraints = NO;
     UIView *mark = [[UIView alloc] init];
     mark.translatesAutoresizingMaskIntoConstraints = NO;
-    CAShapeLayer *check = [CAShapeLayer layer];
+    CAShapeLayer *check = BureauVectorLayer();
     UIBezierPath *path = [UIBezierPath bezierPath];
     [path moveToPoint:CGPointMake(3, 11.5)];
     [path addLineToPoint:CGPointMake(8.5, 17)];
@@ -8800,7 +8797,7 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
     // The dark of the hearth, a little lighter around the lead (0.11.0-alpha): the same dark as the
     // connection screen, so the hearth that flies there leaves from its own room
     _bureauGround = [[BureauGradientView alloc] init];
-    CAGradientLayer *ground = (CAGradientLayer *)_bureauGround.layer;
+    BureauDegrade *ground = (BureauDegrade *)_bureauGround.layer;
     ground.type = kCAGradientLayerRadial;
     ground.startPoint = CGPointMake(0.5, 0.3);
     ground.endPoint = CGPointMake(1.15, 1.0);
@@ -9192,7 +9189,7 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
     shade.userInteractionEnabled = NO;
     shade.alpha = 0;
     shade.layer.zPosition = 50;
-    CAGradientLayer *pageGround = (CAGradientLayer *)_bureauGround.layer;
+    BureauDegrade *pageGround = (BureauDegrade *)_bureauGround.layer;
     shade.ground.startPoint = pageGround.startPoint;
     shade.ground.endPoint = pageGround.endPoint;
     [cv addSubview:shade];
@@ -9269,13 +9266,13 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
 
 - (void)bureauApplyBarColors {
     UIColor *ground = [BureauPageGround() resolvedColorWithTraitCollection:self.traitCollection];
-    CAGradientLayer *gradient = (CAGradientLayer *)_bureauAddFade.layer;
+    BureauDegrade *gradient = (BureauDegrade *)_bureauAddFade.layer;
     gradient.colors = @[(id)[ground colorWithAlphaComponent:0].CGColor, (id)ground.CGColor];
     if (_bureauGround != nil) {
         BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
         // oklch(0.23 0.012 158) #18201C in the dark, a breath lighter than the list grey in the light
         UIColor *middle = dark ? BureauSRGB(0.0941, 0.1255, 0.1098) : BureauSRGB(0.9686, 0.9725, 0.9686);
-        ((CAGradientLayer *)_bureauGround.layer).colors = @[(id)middle.CGColor, (id)ground.CGColor];
+        ((BureauDegrade *)_bureauGround.layer).colors = @[(id)middle.CGColor, (id)ground.CGColor];
         _bureauTopShade.ground.colors = @[(id)middle.CGColor, (id)ground.CGColor];
     }
 }
@@ -10214,7 +10211,7 @@ static BOOL BureauHostCanWake(AccioHost *host) {
 // is looked for, out with an ember. It opens with the halo (0.45 s), lowers in 0.3 s, goes out in
 // 0.45 s. "Réduire les animations": it simply changes.
 - (void)bureauSetGlowOf:(BureauPCCardCell *)cell model:(BureauCardModel *)m animated:(BOOL)animated {
-    CAGradientLayer *glow = cell.bureauGlow;
+    BureauDegrade *glow = cell.bureauGlow;
     if (glow == nil) {
         return;
     }
@@ -11163,8 +11160,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
         picture.clipsToBounds = YES;
         picture.layer.cornerRadius = 14;
         picture.layer.cornerCurve = kCACornerCurveContinuous;
-        picture.layer.borderWidth = 1;
-        picture.layer.borderColor = [UIColor.labelColor colorWithAlphaComponent:0.14].CGColor;
+        picture.layer.borderWidth = BureauHairline(picture);
+        picture.layer.borderColor = [[BureauAccent() resolvedColorWithTraitCollection:self.traitCollection] colorWithAlphaComponent:0.24].CGColor;
         picture.translatesAutoresizingMaskIntoConstraints = NO;
         picture.isAccessibilityElement = YES;
         picture.accessibilityLabel = @"Capture d'écran";

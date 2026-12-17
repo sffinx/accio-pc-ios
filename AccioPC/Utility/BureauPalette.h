@@ -28,6 +28,16 @@ static inline UIColor *BureauAccentOnDark(void) {
     return BureauSRGB(0.2614, 0.8371, 0.5616);
 }
 
+// Un liseré d’un pixel physique, y compris à 3×. Les contours de sélection restent plus épais.
+static inline CGFloat BureauHairline(UIView *view) {
+    CGFloat scale = view.traitCollection.displayScale;
+    return 1.0 / (scale > 0 ? scale : [UIGraphicsImageRendererFormat preferredFormat].scale);
+}
+
+static inline UIColor *BureauGlassEdge(void) {
+    return [BureauSRGB(0.65, 0.88, 0.76) colorWithAlphaComponent:0.23];
+}
+
 // Accent of the interface (buttons, menus, switches, selection).
 // Light oklch(0.515 0.118 158) #097B4C: 5.3:1 on white, 4.75:1 on the grouped grey.
 // Dark  oklch(0.78 0.16 158)   #43D58F: 9.1:1 on #1C1C1E.

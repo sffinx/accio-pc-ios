@@ -151,6 +151,10 @@
 			isa = PBXBuildFile;
 			fileRef = 4184791E2322895154317AC8 /* AccioSession.m */;
 		};
+		BD2B399D75A45AF6DC6CFC36 /* BureauDegrade.m in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 813A8C8096EB193F324A7A02 /* BureauDegrade.m */;
+		};
 		BEAF02E1EB5E6A73ACEDA347 /* AccioReveil.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 74496BCA769B2D239BC71580 /* AccioReveil.m */;
@@ -381,6 +385,13 @@
 			path = AccioSession.m;
 			sourceTree = "<group>";
 		};
+		42B1930D27FC2BB42E476365 /* BureauTrame.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = BureauTrame.h;
+			sourceTree = "<group>";
+		};
 		43A5A977F7EEA1670158C116 /* AccioCatalogue.h */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -540,6 +551,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = BureauMotion.h;
+			sourceTree = "<group>";
+		};
+		813A8C8096EB193F324A7A02 /* BureauDegrade.m */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.objc;
+			path = BureauDegrade.m;
 			sourceTree = "<group>";
 		};
 		818C852448C702FC3E0CE8F3 /* AccioVueFlux.h */ = {
@@ -869,6 +887,13 @@
 			path = TailscaleBridge.h;
 			sourceTree = "<group>";
 		};
+		EC14FC583E7DB502A13D538E /* BureauDegrade.h */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.c.h;
+			path = BureauDegrade.h;
+			sourceTree = "<group>";
+		};
 		ED4AE0958CC5A6914B2842EA /* accio_punktfunk.c */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -978,12 +1003,15 @@
 				2B9FD2D3F0D68D57C38177F9 /* AccioTraceVideo.h */,
 				0953773F758D51D9A3F52C22 /* BureauAssociation.h */,
 				A6F522CD82FAB546C81401D3 /* BureauCanal.h */,
+				EC14FC583E7DB502A13D538E /* BureauDegrade.h */,
+				813A8C8096EB193F324A7A02 /* BureauDegrade.m */,
 				AE9BF7EF00A2D46ACD4E81D0 /* BureauDiag.h */,
 				87C804BFACBEF8F6F89A116E /* BureauFire.h */,
 				9396D6554AC330C19091D603 /* BureauMessageCard.h */,
 				80A4116DCD961E8F72F38BCD /* BureauMotion.h */,
 				638F4487D4044FCAA47E2315 /* BureauPalette.h */,
 				2C97BC58D7EA215F55D697D8 /* BureauServices.m */,
+				42B1930D27FC2BB42E476365 /* BureauTrame.h */,
 				8EC7C910FC2B6FA8B0E0394D /* Journal.h */,
 				CABE3EC986DE1AFF8B31D110 /* Journal.m */,
 			);
@@ -1262,6 +1290,7 @@
 				AC49D3582963DA8BC0DF3AFC /* AccioSession.m in sources */,
 				BF778CCFBF9F41230184AE49 /* AccioSon.m in sources */,
 				1F4CBF57A1C03511961A55F8 /* AccioOutils.m in sources */,
+				BD2B399D75A45AF6DC6CFC36 /* BureauDegrade.m in sources */,
 				CB60035E2E15516C77AF3F65 /* BureauServices.m in sources */,
 				363CA277EAFCC7387FCC4B0F /* Journal.m in sources */,
 				82005AE5F254F5944C1992AC /* accio_punktfunk.c in sources */,

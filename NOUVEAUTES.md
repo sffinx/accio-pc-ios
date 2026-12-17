@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.23-alpha
+
+- Dégradés plus réguliers sur l’accueil, les illustrations et les animations de connexion.
+- Contours et commandes de session ajustés à la densité de l’écran.
+
 ## 0.17.22-alpha
 
 - Le clavier et la rédaction restent ouverts au retour dans l’app. L’image se recadre selon la place disponible.

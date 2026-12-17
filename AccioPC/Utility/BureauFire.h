@@ -15,6 +15,13 @@
 
 #import <UIKit/UIKit.h>
 #import "BureauPalette.h"
+#import "BureauDegrade.h"
+
+static inline CAShapeLayer *BureauVectorLayer(void) {
+    CAShapeLayer *layer = [CAShapeLayer layer];
+    layer.contentsScale = [UIGraphicsImageRendererFormat preferredFormat].scale;
+    return layer;
+}
 
 #pragma mark Shared drawing
 
@@ -32,13 +39,9 @@ static inline UIImage *BureauSparkImage(void) {
         format.opaque = NO;
         UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(16, 16) format:format];
         image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-            CGFloat components[8] = {1, 1, 1, 1, 1, 1, 1, 0};
-            CGFloat locations[2] = {0, 1};
-            CGGradientRef gradient = CGGradientCreateWithColorComponents(space, components, locations, 2);
-            CGContextDrawRadialGradient(ctx.CGContext, gradient, CGPointMake(8, 8), 0, CGPointMake(8, 8), 8, 0);
-            CGGradientRelease(gradient);
-            CGColorSpaceRelease(space);
+            UIColor *white = UIColor.whiteColor;
+            BureauPeindreDegrade(ctx.CGContext, CGRectMake(0, 0, 16, 16),
+                                 @[(id)white.CGColor, (id)[white colorWithAlphaComponent:0].CGColor], nil, YES);
         }];
     });
     return image;
@@ -68,7 +71,7 @@ static inline void BureauSmokeWisp(CALayer *layer, CGPoint base, CGFloat height,
     if (layer == nil || UIAccessibilityIsReduceMotionEnabled() || height < 2) {
         return;
     }
-    CAShapeLayer *wisp = [CAShapeLayer layer];
+    CAShapeLayer *wisp = BureauVectorLayer();
     UIBezierPath *path = [UIBezierPath bezierPath];
     [path moveToPoint:base];
     [path addCurveToPoint:CGPointMake(base.x + height * 0.08, base.y - height * 0.5)

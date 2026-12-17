@@ -234,8 +234,8 @@ static UIButton *AccioSecoursBouton(NSString *titre, BOOL principal) {
     fond.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
     fond.layer.cornerRadius = 12;
     fond.layer.cornerCurve = kCACornerCurveContinuous;
-    fond.layer.borderWidth = 1;
-    fond.layer.borderColor = UIColor.separatorColor.CGColor;
+    fond.layer.borderWidth = BureauHairline(fond);
+    fond.layer.borderColor = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection].CGColor;
     UILabel *rang = AccioSecoursTexte([NSString stringWithFormat:@"%lu", (unsigned long)indice + 1],
                                       [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1], UIColor.secondaryLabelColor);
     rang.textAlignment = NSTextAlignmentRight;
@@ -292,7 +292,7 @@ static UIButton *AccioSecoursBouton(NSString *titre, BOOL principal) {
     NSString *plie = AccioSecoursPlie(champ.text);
     BOOL trouve = AccioSecoursMot(champ.text) != nil;
     BOOL faux = plie.length > 0 && [AccioProprietaire suggestions:plie nombre:1].count == 0;
-    fond.layer.borderWidth = trouve || faux ? 2 : 1;
+    fond.layer.borderWidth = trouve || faux ? 2 : BureauHairline(fond);
     UIColor *couleur = trouve ? BureauAccent() : (faux ? BureauFailFlame() : UIColor.separatorColor);
     fond.layer.borderColor = [couleur resolvedColorWithTraitCollection:self.traitCollection].CGColor;
 }

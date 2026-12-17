@@ -220,8 +220,8 @@ static void BureauLayerFade(CALayer *layer, float from, float to, CFTimeInterval
 
 // Hearth of the connection screen. Same drawing and colours as the app icon.
 @implementation BureauHearthView {
-    CAGradientLayer *_whirl;    // long wait: slow green vortex (the whirl of the journey)
-    CAGradientLayer *_glow;     // light of the fire on the stones
+    BureauDegrade *_whirl;    // long wait: slow green vortex (the whirl of the journey)
+    BureauDegrade *_glow;     // light of the fire on the stones
     CAShapeLayer *_arch;
     CAShapeLayer *_ember;
     CALayer *_fire;
@@ -240,36 +240,36 @@ static void BureauLayerFade(CALayer *layer, float from, float to, CFTimeInterval
         UIColor *flame = BureauFlame();
         UIColor *arm = [flame colorWithAlphaComponent:0.16];
         UIColor *none = [flame colorWithAlphaComponent:0];
-        _whirl = [CAGradientLayer layer];
+        _whirl = [BureauDegrade layer];
         _whirl.type = kCAGradientLayerConic;
         _whirl.colors = @[(id)none.CGColor, (id)arm.CGColor, (id)none.CGColor, (id)arm.CGColor,
                           (id)none.CGColor, (id)arm.CGColor, (id)none.CGColor];
         _whirl.startPoint = CGPointMake(0.5, 0.5);
         _whirl.endPoint = CGPointMake(0.5, 0);
         _whirl.opacity = 0;
-        CAGradientLayer *fadeOut = [CAGradientLayer layer];
+        BureauDegrade *fadeOut = [BureauDegrade layer];
         fadeOut.type = kCAGradientLayerRadial;
         fadeOut.colors = @[(id)UIColor.blackColor.CGColor, (id)UIColor.clearColor.CGColor];
         fadeOut.startPoint = CGPointMake(0.5, 0.5);
         fadeOut.endPoint = CGPointMake(1, 1);
         _whirl.mask = fadeOut;
-        _glow = [CAGradientLayer layer];
+        _glow = [BureauDegrade layer];
         _glow.type = kCAGradientLayerRadial;
         _glow.startPoint = CGPointMake(0.5, 0.5);
         _glow.endPoint = CGPointMake(1, 1);
         _glow.opacity = 0.8;
         [self bureauSetGlowColor:flame];
-        _arch = [CAShapeLayer layer];
+        _arch = BureauVectorLayer();
         _arch.fillColor = nil;
         _arch.strokeColor = BureauStone().CGColor;
         _arch.lineCap = kCALineCapRound;
-        _ember = [CAShapeLayer layer];
+        _ember = BureauVectorLayer();
         _ember.fillColor = BureauListEmberDark().CGColor;
         _ember.opacity = 0;
         _fire = [CALayer layer];
-        _flame = [CAShapeLayer layer];
+        _flame = BureauVectorLayer();
         _flame.fillColor = flame.CGColor;
-        _core = [CAShapeLayer layer];
+        _core = BureauVectorLayer();
         _core.fillColor = BureauCore().CGColor;
         [self.layer addSublayer:_whirl];
         [self.layer addSublayer:_glow];
@@ -711,7 +711,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     CALayer *_fire;
     CAShapeLayer *_flame;
     CAShapeLayer *_core;
-    CAGradientLayer *_halo;          // light around the hearth when it lights up
+    BureauDegrade *_halo;          // light around the hearth when it lights up
     BureauFlameState _bureauState;
     BOOL _bureauWaking;
     BOOL _bureauClosing;
@@ -723,14 +723,14 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     if (self) {
         self.userInteractionEnabled = NO;
         self.isAccessibilityElement = NO;
-        _arch = [CAShapeLayer layer];
+        _arch = BureauVectorLayer();
         _arch.fillColor = nil;
         _arch.lineCap = kCALineCapRound;
-        _ember = [CAShapeLayer layer];
+        _ember = BureauVectorLayer();
         _fire = [CALayer layer];
-        _flame = [CAShapeLayer layer];
-        _core = [CAShapeLayer layer];
-        _halo = [CAGradientLayer layer];
+        _flame = BureauVectorLayer();
+        _core = BureauVectorLayer();
+        _halo = [BureauDegrade layer];
         _halo.type = kCAGradientLayerRadial;
         _halo.startPoint = CGPointMake(0.5, 0.5);
         _halo.endPoint = CGPointMake(1, 1);
@@ -1199,7 +1199,7 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
 
 // Luminous edge: a light line with an emerald glow around it
 + (CAShapeLayer *)bureauRimWithFrame:(CGRect)frame {
-    CAShapeLayer *rim = [CAShapeLayer layer];
+    CAShapeLayer *rim = BureauVectorLayer();
     rim.frame = frame;
     rim.fillColor = nil;
     rim.strokeColor = BureauCore().CGColor;
@@ -1239,17 +1239,17 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
     NSArray *holes = [self bureauFrames:NO smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:bounds times:&times];
     NSArray *shapes = [self bureauFrames:NO smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:CGRectNull times:NULL];
     NSArray *hearts = [self bureauFrames:YES smallBase:base smallScale:scale bigBase:bigBase bigScale:big hole:CGRectNull times:NULL];
-    CAShapeLayer *mask = [CAShapeLayer layer];
+    CAShapeLayer *mask = BureauVectorLayer();
     mask.frame = bounds;
     mask.fillRule = kCAFillRuleEvenOdd;
     mask.path = (__bridge CGPathRef)holes.lastObject;
     // Under the veil, in the hole: the flame of the hearth (colour and core), fading as it opens
-    CAShapeLayer *fill = [CAShapeLayer layer];
+    CAShapeLayer *fill = BureauVectorLayer();
     fill.frame = veil.frame;
     fill.fillColor = BureauFlame().CGColor;
     fill.path = (__bridge CGPathRef)shapes.lastObject;
     fill.opacity = 0;
-    CAShapeLayer *heart = [CAShapeLayer layer];
+    CAShapeLayer *heart = BureauVectorLayer();
     heart.frame = veil.frame;
     heart.fillColor = BureauCore().CGColor;
     heart.path = (__bridge CGPathRef)hearts.lastObject;
@@ -1299,8 +1299,8 @@ static CGFloat BureauRowFireScale(BureauFlameState state) {
         self.accessibilityLabel = @"En cours";
         self.accessibilityTraits = UIAccessibilityTraitUpdatesFrequently;
         _fire = [CALayer layer];
-        _flame = [CAShapeLayer layer];
-        _core = [CAShapeLayer layer];
+        _flame = BureauVectorLayer();
+        _core = BureauVectorLayer();
         [self.layer addSublayer:_fire];
         [_fire addSublayer:_flame];
         [_fire addSublayer:_core];
@@ -3214,10 +3214,10 @@ static NSString *const BUREAU_KEYROW_FOLDED_KEY = AccioKeyKeyRowFolded;
     // Accio PC: the flame of the icon instead of the three dots
     [_bureauFab setImage:BureauFlameGlyph(22, 1) forState:UIControlStateNormal];
     _bureauFab.tintColor = UIColor.whiteColor;
-    _bureauFab.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.55];
+    _bureauFab.backgroundColor = [BureauSRGB(0.059, 0.082, 0.071) colorWithAlphaComponent:0.55];
     _bureauFab.layer.cornerRadius = 22;
-    _bureauFab.layer.borderWidth = 0.5;
-    _bureauFab.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
+    _bureauFab.layer.borderWidth = BureauHairline(self.view);
+    _bureauFab.layer.borderColor = BureauGlassEdge().CGColor;
     _bureauFab.accessibilityLabel = @"Menu";
     __weak typeof(self) weakSelf = self;
     // Built at each opening, so every title says the current state
@@ -4037,10 +4037,10 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold];
     [_bureauKeyRowButton setImage:[UIImage systemImageNamed:@"chevron.up" withConfiguration:config] forState:UIControlStateNormal];
     _bureauKeyRowButton.tintColor = UIColor.whiteColor;
-    _bureauKeyRowButton.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.55];
+    _bureauKeyRowButton.backgroundColor = [BureauSRGB(0.059, 0.082, 0.071) colorWithAlphaComponent:0.55];
     _bureauKeyRowButton.layer.cornerRadius = 18;
-    _bureauKeyRowButton.layer.borderWidth = 0.5;
-    _bureauKeyRowButton.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
+    _bureauKeyRowButton.layer.borderWidth = BureauHairline(self.view);
+    _bureauKeyRowButton.layer.borderColor = BureauGlassEdge().CGColor;
     _bureauKeyRowButton.accessibilityLabel = @"Afficher la barre de touches";
     _bureauKeyRowButton.hidden = YES;
     [_bureauKeyRowButton addTarget:self action:@selector(bureauUnfoldKeyRow) forControlEvents:UIControlEventTouchUpInside];

@@ -90,6 +90,24 @@ jobs:
         run: |
           xcodebuild -downloadPlatform iOS || echo "::warning::xcodebuild -downloadPlatform iOS a échoué (simulateur seulement), compilation iphoneos poursuivie"
 
+      - name: Précision et stabilité des dégradés
+        run: |
+          xcrun clang -O2 -Wall -Werror BuildScripts/Tests/trame.c -o "$RUNNER_TEMP/trame"
+          "$RUNNER_TEMP/trame"
+
+      - name: Rendus UIKit sur simulateur
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 BuildScripts/test-rendu.py
+
+      - name: Planches des composants iOS
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rendu-ios
+          path: build/rendu-ios/*.png
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Canal Accio (TLS local, certificats éphémères)
         run: python3 BuildScripts/test-canal.py
 
