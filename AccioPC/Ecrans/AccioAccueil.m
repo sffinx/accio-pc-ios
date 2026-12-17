@@ -11195,7 +11195,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
     }
 
     BureauMessageCard *card = [BureauMessageCard cardWithTitle:@"Envoyer un rapport au PC ?"
-        message:kept.length ? @"Vérifie la capture. Retire-la si elle contient des informations privées." : @"Le PC associé recevra le diagnostic et ta note."];
+        message:kept.length ? @"Le PC associé recevra le diagnostic et ta note. Retire la capture si elle contient des informations privées. N’indique aucun mot de passe ni code d’accès." : @"Le PC associé recevra le diagnostic et ta note. N’indique aucun mot de passe ni code d’accès."];
     card.hideIcon = YES;
     card.accessory = well;
     card.rows = rows;
@@ -11579,9 +11579,7 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
 
         // Le rapport détaillé reste réservé à une demande manuelle vers le PC associé.
         // Aucun journal libre, nom, adresse, code d’association ou certificat en envoi automatique.
-        NSMutableDictionary *manuel = [report mutableCopy];
-        [manuel removeObjectsForKeys:@[@"host", @"ts", @"ui", @"prev"]];
-        NSDictionary *sortant = manuel;
+        NSDictionary *sortant;
         if (silent) {
             NSMutableDictionary *performances = [NSMutableDictionary dictionary];
             for (NSString *cle in @[@"fps", @"req_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms", @"kbps", @"video_w", @"video_h"]) {
@@ -11593,6 +11591,8 @@ static void BureauAddIssue(NSMutableArray *issues, NSString *code, NSString *sev
             sortant = @{@"v": @1, @"rapport": report[@"rapport"], @"automatique": @YES, @"partager_mesures": @YES, @"app": @{@"v": app[@"v"] ?: @"", @"b": app[@"b"] ?: @""},
                         @"ios": dev[@"ios"] ?: @"", @"hz": dev[@"hz"] ?: @0, @"px": dev[@"px"] ?: @[],
                         @"net": report[@"net"], @"performances": performances, @"erreurs": @(issues.count)};
+        } else {
+            sortant = BureauDiagRapportManuel(report);
         }
         NSData *json = BureauDiagEncoderRapport(sortant);
         if (!json) BureauDiagAnomaly(@"report_size", @"Le rapport dépasse la capacité du compagnon ou ne peut pas être encodé.");

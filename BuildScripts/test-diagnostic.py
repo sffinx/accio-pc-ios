@@ -115,6 +115,7 @@ int main(void) {
             "void BureauDiagVideoWindow(", "void BureauDiagVideoFrame(",
             "static NSArray *BureauDiagVideoSamples(", "NSDictionary *BureauDiagSnapshot(",
             "static void BureauDiagConserverInterruption(", "static NSDictionary *BureauDiagLirePrecedent(",
+            "static NSDictionary *BureauDiagValeurs(", "NSDictionary *BureauDiagRapportManuel(",
             "NSData *BureauDiagEncoderRapport(",
         ))
         (work / "diagnostic-under-test.inc").write_text(declarations + functions, encoding="utf-8")

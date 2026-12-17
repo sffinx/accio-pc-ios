@@ -18,6 +18,18 @@ static void checkJSON(NSDictionary *snapshot) {
 int main(void) {
     @autoreleasepool {
         bureauDiagStart = NSProcessInfo.processInfo.systemUptime;
+        NSDictionary *manuel = BureauDiagRapportManuel(@{
+            @"v": @1, @"note": @"choix", @"host": @"secret", @"prev": @"secret", @"inconnu": @"secret",
+            @"tests": @{@"si": @[@{@"a": @"secret", @"game": @"secret", @"ms": @[@5, @"secret"]}]},
+            @"live": @{@"fps": @60, @"token": @"secret", @"rtt": @"secret"},
+            @"diag": @{@"an": @{@"code": @{@"d": @"secret", @"n": @2}},
+                       @"ev": @[@[@10, @"step", @{@"ms": @4, @"adresse": @"secret"}]]},
+            @"issues": @[@{@"c": @"err", @"s": @"e", @"d": @"secret"}]
+        });
+        checkJSON(manuel);
+        NSCAssert(![manuel.description containsString:@"secret"] &&
+                  [manuel[@"note"] isEqual:@"choix"] && [manuel[@"live"][@"fps"] isEqual:@60] &&
+                  [manuel[@"diag"][@"ev"][0][2][@"ms"] isEqual:@4], @"Filtrage du rapport manuel incorrect");
         BureauDiagReset();
         for (unsigned i = 0; i < 2000; i++) BureauDiagStat(@"serie", i < 1000 ? 0 : 10);
         BureauDiagStat(@"serie", NAN);

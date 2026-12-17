@@ -282,6 +282,84 @@ NSDictionary *BureauDiagSnapshot(void) {
     return [snapshot copy];
 }
 
+// Les codes d’événement proviennent des points de mesure du client. Ne jamais copier les
+// textes d’erreur du système, les adresses des sondes ou les paramètres d’une requête.
+static NSDictionary *BureauDiagValeurs(NSDictionary *mesures, NSArray<NSString *> *cles) {
+    NSMutableDictionary *resultat = [NSMutableDictionary dictionary];
+    if (![mesures isKindOfClass:NSDictionary.class]) return resultat;
+    for (NSString *cle in cles) {
+        id v = mesures[cle];
+        if ([v isKindOfClass:NSNumber.class] && isfinite([v doubleValue])) resultat[cle] = v;
+    }
+    return resultat;
+}
+
+NSDictionary *BureauDiagRapportManuel(NSDictionary *rapport) {
+    NSMutableDictionary *r = [NSMutableDictionary dictionary];
+    // Les seules données libres sont la note et la capture choisies dans l’aperçu.
+    for (NSString *cle in @[@"v", @"rapport", @"t", @"t0", @"note", @"capture"]) {
+        if (rapport[cle]) r[cle] = rapport[cle];
+    }
+    r[@"why"] = @"manuel";
+    NSDictionary *app = rapport[@"app"];
+    r[@"app"] = @{@"v": app[@"v"] ?: @"", @"b": app[@"b"] ?: @"", @"c": app[@"c"] ?: @""};
+    NSDictionary *dev = rapport[@"dev"];
+    NSMutableDictionary *materiel = [BureauDiagValeurs(dev, @[@"sc", @"hz", @"lowpow", @"heat", @"batt", @"mem_mb"]) mutableCopy];
+    for (NSString *cle in @[@"ios", @"m", @"px", @"safe", @"win"]) {
+        if (dev[cle]) materiel[cle] = dev[cle];
+    }
+    r[@"dev"] = materiel;
+    r[@"net"] = BureauDiagValeurs(rapport[@"net"], @[@"wifi", @"cell", @"mob", @"exp", @"con"]);
+    r[@"set"] = BureauDiagValeurs(rapport[@"set"], @[@"w", @"h", @"fps", @"kbps", @"codec", @"legacy_pacing"]);
+    r[@"live"] = BureauDiagValeurs(rapport[@"live"], @[@"fps", @"req_fps", @"drop_pct", @"rtt", @"rtt_var", @"host_ms", @"kbps", @"video_w", @"video_h", @"zoom", @"audio_ms"]);
+
+    NSDictionary *tests = rapport[@"tests"];
+    NSMutableArray *latences = [NSMutableArray array];
+    for (NSDictionary *sonde in tests[@"si"]) {
+        NSMutableDictionary *etape = [BureauDiagValeurs(sonde, @[@"ok", @"st"]) mutableCopy];
+        NSMutableArray *temps = [NSMutableArray array];
+        for (id ms in sonde[@"ms"]) {
+            if ([ms isKindOfClass:NSNumber.class] && isfinite([ms doubleValue])) [temps addObject:ms];
+        }
+        etape[@"ms"] = temps;
+        [latences addObject:etape];
+    }
+    NSMutableDictionary *chemins = [NSMutableDictionary dictionary];
+    for (NSString *type in @[@"partout", @"local"]) {
+        NSDictionary *voie = tests[@"paths"][type];
+        NSMutableDictionary *etat = [BureauDiagValeurs(voie, @[@"si", @"helper", @"hms"]) mutableCopy];
+        if (voie[@"r"] && [@[@"ok", @"fail", @"login", @"untested", @"other_net"] containsObject:voie[@"r"]]) etat[@"r"] = voie[@"r"];
+        chemins[type] = etat;
+    }
+    r[@"tests"] = @{@"si": latences, @"paths": chemins, @"helper": BureauDiagValeurs(tests[@"helper"], @[@"ok", @"ms"])};
+    NSDictionary *journal = rapport[@"diag"];
+    NSMutableDictionary *propre = [NSMutableDictionary dictionary];
+    // Les fenêtres, échantillons et statistiques ne contiennent que des mesures numériques.
+    for (NSString *cle in @[@"video_schema", @"video", @"video_frames", @"st"]) {
+        if (journal[cle]) propre[cle] = journal[cle];
+    }
+    NSMutableDictionary *anomalies = [NSMutableDictionary dictionary];
+    for (NSString *cle in journal[@"an"]) {
+        anomalies[cle] = BureauDiagValeurs(journal[@"an"][cle], @[@"n", @"t"]);
+    }
+    propre[@"an"] = anomalies;
+    NSMutableArray *evenements = [NSMutableArray array];
+    for (NSArray *ev in journal[@"ev"]) {
+        if (ev.count < 2) continue;
+        NSDictionary *mesures = BureauDiagValeurs(ev.count > 2 ? ev[2] : nil,
+            @[@"ms", @"ok", @"fps", @"kbps", @"w", @"h", @"code", @"status", @"err", @"drop", @"delay", @"rtt"]);
+        [evenements addObject:mesures.count ? @[ev[0], ev[1], mesures] : @[ev[0], ev[1]]];
+    }
+    propre[@"ev"] = evenements;
+    r[@"diag"] = propre;
+    NSMutableArray *incidents = [NSMutableArray array];
+    for (NSDictionary *i in rapport[@"issues"]) {
+        if (i[@"c"] && i[@"s"]) [incidents addObject:@{@"c": i[@"c"], @"s": i[@"s"]}];
+    }
+    r[@"issues"] = incidents;
+    return r;
+}
+
 NSData *BureauDiagEncoderRapport(NSDictionary *rapport) {
     // MBDIAG1 limite le corps JSON à 4 Mio. Ne sacrifier ni les mesures courantes
     // ni le journal d’origine pour faire de la place à un rapport antérieur.

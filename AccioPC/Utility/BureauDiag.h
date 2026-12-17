@@ -55,6 +55,8 @@ void BureauDiagVideoFrame(AccioTraceVideo image);
 // { "ev": [[ms, code, data?]...], "an": {code: {n, d, t}}, "st": {code: [n, min, max, avg, last]},
 //   "video_schema": 2, "video": [{t_ms, seq, ...}], "video_frames": [{t_ms, seq, ...}] }
 NSDictionary *BureauDiagSnapshot(void);
+// Accord manuel vers le PC associé. Exclut les détails libres produits par les composants.
+NSDictionary *BureauDiagRapportManuel(NSDictionary *rapport);
 // Encodage MBDIAG1 borné à la capacité du compagnon. Conserver le journal courant.
 NSData *BureauDiagEncoderRapport(NSDictionary *rapport);
 void BureauDiagReset(void);
