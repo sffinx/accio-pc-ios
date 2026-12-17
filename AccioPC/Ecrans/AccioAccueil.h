@@ -53,6 +53,7 @@
 - (void)bureauSearchPCAgain;
 // Vibration légère quand la session fermée revient dans sa ligne (déconnexion choisie).
 + (void)bureauExpectLanding;
++ (void)bureauSessionEndedByPC;
 // Petite confirmation avec une coche qui se dessine.
 + (void)bureauShowDone:(NSString *)text;
 + (UIView *)bureauShowBusy:(NSString *)text;

@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.22-alpha
+
+- Le clavier et la rédaction restent ouverts au retour dans l’app. L’image se recadre selon la place disponible.
+- Quand vous terminez une session depuis le PC, l’iPhone confirme sa fermeture par le même retour haptique que lors d’une déconnexion depuis l’app.
+- Le réglage des rapports automatiques précise ce que reçoit le développeur et comment arrêter le partage.
+
 ## 0.17.21-alpha
 
 - Le foyer actualise l’état d’« Accès partout » au retour des réglages.

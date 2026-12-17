@@ -632,6 +632,11 @@ cleanup:
         [_delegue vibrationManette:pad basse:0 haute:0];
         [_delegue vibrationGachettes:pad gauche:0 droite:0];
     }
+    // Le motif est publié par le transport avant sa fermeture. La fin normale
+    // peut animer le retour sans attendre le drainage du son ni la libération QUIC.
+    BOOL finConfirmee = !atomic_load(&_nativeStop) && status == PUNKTFUNK_STATUS_CLOSED &&
+        StatutFinSession(connection, status, videoStarted) == PUNKTFUNK_STATUS_OK;
+    if (finConfirmee) [_delegue sessionFermee:PUNKTFUNK_STATUS_OK];
     if (videoStarted) {
         // Arrêt et attente des callbacks VT hors main, avant libération du transport.
         [rendu arreter];
@@ -640,9 +645,8 @@ cleanup:
     [son fermer];
     // Transport loss keeps the PC session available, as with the existing engine.
     // An explicit disconnect uses the companion's authenticated quit command.
-    if (!atomic_load(&_nativeStop)) status = StatutFinSession(connection, status, videoStarted);
     AccioPunktfunkClose(connection, false);
-    if (!atomic_load(&_nativeStop)) [_delegue sessionFermee:status];
+    if (!finConfirmee && !atomic_load(&_nativeStop)) [_delegue sessionFermee:status];
 }
 
 @end

@@ -5,6 +5,7 @@ import tempfile
 
 root = Path(__file__).resolve().parent.parent
 view = (root / "AccioPC/Input/AccioVueFlux.m").read_text(encoding="utf-8")
+session = (root / "AccioPC/Ecrans/AccioEcranSession.m").read_text(encoding="utf-8")
 renderer = (root / "AccioPC/Stream/AccioRenduVideo.m").read_text(encoding="utf-8")
 
 
@@ -22,6 +23,8 @@ with tempfile.TemporaryDirectory(prefix="accio-video-geometry-") as temporary:
     ]), encoding="utf-8")
     (work / "renderer-under-test.inc").write_text(
         method(renderer, "- (void)bureauApplyNativeVideoGeometry"), encoding="utf-8")
+    (work / "keyboard-under-test.inc").write_text(
+        method(session, "static BOOL BureauClavierAncre("), encoding="utf-8")
     executable = work / "test-video-geometry"
     subprocess.run(["clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
                     "-framework", "Foundation", "-framework", "CoreMedia", "-framework", "QuartzCore",

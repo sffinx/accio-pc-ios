@@ -85,8 +85,19 @@ static void checkArea(AccioVueFlux *view, CGSize expected) {
     near(last.x, expected.width); near(last.y, expected.height);
 }
 
+#include "keyboard-under-test.inc"
+
 int main(void) {
     @autoreleasepool {
+        CGSize sizes[] = {CGSizeMake(390, 844), CGSizeMake(844, 390), CGSizeMake(1024, 1366)};
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+            CGSize s = sizes[i];
+            CGRect zone = CGRectMake(0, 0, s.width, s.height);
+            NSCAssert(BureauClavierAncre(CGRectMake(0, s.height - 230, s.width, 230), zone, 34), @"Clavier ancré ignoré");
+            NSCAssert(!BureauClavierAncre(CGRectMake(0, s.height - 34, s.width, 34), zone, 34), @"Barre d’accueil confondue avec le clavier");
+            NSCAssert(!BureauClavierAncre(CGRectMake(0, s.height, s.width, 230), zone, 0), @"Clavier hors de la fenêtre");
+            NSCAssert(!BureauClavierAncre(CGRectMake(50, 40, 260, 180), zone, 0), @"Clavier flottant");
+        }
         AccioVueFlux *view = [AccioVueFlux new];
         view.bounds = CGRectMake(0, 0, 814, 410);
         view.layer = [CALayer layer];

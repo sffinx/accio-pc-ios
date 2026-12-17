@@ -2069,7 +2069,7 @@ static const CGFloat BureauGridGap = 12;
               @{@"t": @"Secouer pour signaler", @"k": @"switch",
                 @"v": @(![[NSUserDefaults standardUserDefaults] boolForKey:BureauDiagShakeOffKey]),
                 @"set": BureauCopy(^(NSNumber *v) { [[NSUserDefaults standardUserDefaults] setBool:![v boolValue] forKey:BureauDiagShakeOffKey]; })},
-              @{@"t": @"Rapports automatiques au PC associé", @"k": @"value",
+              @{@"t": @"Rapports automatiques", @"k": @"value",
                 @"val": [[NSUserDefaults standardUserDefaults] boolForKey:BureauDiagConsentement] ? @"Activés" : @"Désactivés",
                 @"run": BureauCopy(^{ [weakSelf bureauConsentementDiagnostic]; })},
               @{@"t": @"Envoyer un rapport au PC…", @"k": @"action",
@@ -2140,7 +2140,7 @@ static const CGFloat BureauGridGap = 12;
     BOOL actif = [choix boolForKey:BureauDiagConsentement];
     BureauMessageCard *card = [BureauMessageCard cardWithTitle:actif ? @"Désactiver les rapports automatiques ?" : @"Autoriser les rapports automatiques ?"
         message:actif ? @"Les prochains incidents ne seront plus transmis. L’envoi manuel reste disponible."
-                      : @"En cas d’incident, le PC associé recevra les versions, le type de réseau, les mesures de performance et le nombre d’erreurs. Si le partage est aussi activé sur ce PC, il transmettra un résumé chiffré à l’équipe Accio PC. Aucune capture ni note. Vous pouvez retirer votre accord à tout moment."];
+                      : @"En cas de problème, le PC associé reçoit les versions, les erreurs et les mesures de connexion. Si vous l’autorisez aussi sur le PC, il transmet un résumé au développeur d’Accio PC, sans capture ni note. Vous pouvez désactiver cet envoi à tout moment."];
     [card addButton:actif ? @"Désactiver" : @"Autoriser" style:BureauMessagePrimary handler:^{
         [choix setBool:!actif forKey:BureauDiagConsentement];
         if (actif) AccioPurgerRapportsAutomatiques();
@@ -8679,6 +8679,32 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
     BureauNoteAlive(uuid);
 }
 
+// L’hôte a déjà confirmé la fermeture. Ne pas lui envoyer une seconde commande.
++ (void)bureauSessionEndedByPC {
+    AccioAccueil *list = BureauMainFrame;
+    NSString *uuid = list ? list->_bureauSessionHostUUID : nil;
+    [self bureauUpdateQuitShortcut:NO];
+    BureauAfterLanding(^{
+        if (!list || list.navigationController.topViewController != list) return;
+        if (uuid.length > 0) {
+            [self bureauMarkSessionClosed:uuid];
+            [BureauMainFrame bureauReloadList];
+        }
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+            BureauHaptic(BureauHapticSuccess);
+            BureauDiagEvent(@"quit_host_feedback", nil);
+        }
+    });
+}
+
++ (void)bureauMarkSessionClosed:(NSString *)uuid {
+    @synchronized (hostList) {
+        for (AccioHost *h in hostList) {
+            if ([h.uuid isEqualToString:uuid]) h.currentGame = @"0";
+        }
+    }
+}
+
 + (void)bureauCloseSessionOnPC {
     NSString *uuid = [[NSUserDefaults standardUserDefaults] stringForKey:AccioKeyLastHost];
     AccioAccueil *list = BureauMainFrame;
@@ -8697,14 +8723,7 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
             if (answered) {
                 [self bureauHideBusy:busy];
                 if (closed && uuid != nil) {
-                    // The PC said so: the row shows it at once, the next search confirms it
-                    @synchronized (hostList) {
-                        for (AccioHost *h in hostList) {
-                            if ([h.uuid isEqualToString:uuid]) {
-                                h.currentGame = @"0";
-                            }
-                        }
-                    }
+                    [self bureauMarkSessionClosed:uuid];
                 }
                 BureauHaptic(BureauHapticSuccess);
                 [BureauMainFrame bureauReloadList];
@@ -8712,7 +8731,7 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
             }
             [BureauMainFrame bureauReloadList];
             BureauMessageCard *alert = [BureauMessageCard cardWithTitle:@"PC injoignable"
-                message:@"L'image est coupée, mais le PC n'a pas répondu : sa session est peut-être encore ouverte. Elle se fermera à la prochaine connexion, ou avec « Déconnecter le PC » (appui long sur l'icône)."];
+                message:@"La diffusion est arrêtée. Le PC n’a pas confirmé la fermeture de la session. Une fois la connexion rétablie, choisissez « Déconnecter le PC » dans son menu."];
             [alert addButton:@"OK" style:BureauMessageCancel handler:nil];
             [self bureauHideBusy:busy then:^{
                 BureauPresentMessage([self bureauTopViewController], alert, 0, BureauHapticError);

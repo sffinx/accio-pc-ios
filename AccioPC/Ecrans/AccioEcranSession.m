@@ -1785,6 +1785,13 @@ static id BureauSheetBlock(id block) {
 
 #define BUREAU_TRAIL_MAX 128
 
+// Le guide UIKit ne représente que la zone sûre quand le clavier est absent ou flottant.
+static BOOL BureauClavierAncre(CGRect frame, CGRect bounds, CGFloat bottomInset) {
+    CGRect visible = CGRectIntersection(frame, bounds);
+    return !CGRectIsEmpty(visible) && CGRectGetHeight(visible) > bottomInset + 1 &&
+           CGRectGetMaxY(visible) >= CGRectGetMaxY(bounds) - 1;
+}
+
 @implementation AccioEcranSession {
     AccioManettes *_controllerSupport;
     AccioSession *_streamMan;
@@ -1843,6 +1850,7 @@ static id BureauSheetBlock(id block) {
     CGPoint _bureauZoomAnchor;
     BOOL _bureauZoomAnchored;
     BOOL _bureauInBackground;
+    __weak UIView *_bureauTypingBeforePause;
     BOOL _bureauBlurUntilPicture;
     NSDate *_bureauForegroundAt;
     CGFloat _bureauKeyboardOverlap; // height of the desktop hidden by the keyboard (+ composer)
@@ -2274,6 +2282,8 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
 // La session reste ouverte, le foyer masque le bureau dès que l’app devient inactive.
 - (void)applicationWillResignActive:(NSNotification *)notification {
+    _bureauTypingBeforePause = _bureauTextView.isFirstResponder ? _bureauTextView :
+        (_bureauKeyInput.isFirstResponder ? _bureauKeyInput : nil);
     ++_bureauResumeGeneration;
     _bureauBlurUntilPicture = NO;
     [_inactivityTimer invalidate];
@@ -2307,15 +2317,26 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     }
     if (_bureauInBackground) {
         _bureauInBackground = NO;
-        // iOS peut restaurer un ancien premier répondant sans renvoyer le cadre du clavier.
-        [self bureauResetTyping];
-        [_streamView becomeFirstResponder];
+        if (!_bureauTypingBeforePause) [_streamView becomeFirstResponder];
         _bureauForegroundAt = [NSDate date];
         [AccioAccueil bureauCancelResume];
         // Une seule reprise, une fois le masque prêt. La file vidéo demande son IDR.
         [[NSNotificationCenter defaultCenter] postNotificationName:AccioKeyVideoReset object:nil];
         // Someone may have moved the mouse on the PC meanwhile
         [self bureauSyncCursorSoon];
+    }
+    UIView *input = _bureauTypingBeforePause;
+    _bureauTypingBeforePause = nil;
+    if (input && self.view.window && self.navigationController.topViewController == self) {
+        if (input == _bureauTextView) {
+            [self bureauShowComposer];
+        } else {
+            [self bureauShowKeyboard];
+        }
+        // Un clavier restauré ne renvoie pas toujours UIKeyboardWillChangeFrame.
+        [self.view setNeedsLayout];
+        [self.view layoutIfNeeded];
+        [self bureauCenterOnCursor];
     }
     // Revenue à temps : plus de fermeture programmée.
     if (_inactivityTimer != nil) {
@@ -2334,7 +2355,8 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     // another app taking the audio), the reconnection also happens on return.
     AccioTrace(AccioInfo, @"Accio PC: staying connected in the background");
     _bureauInBackground = YES;
-    [self bureauResetTyping];
+    _bureauKeyboardShown = NO;
+    _bureauKeyboardFrame = CGRectZero;
     [self bureauCloseWindowPicker];
     [AccioAccueil bureauRequestResume];
     [_inactivityTimer invalidate];
@@ -2386,6 +2408,8 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 // Une coupure en arrière-plan (ou juste au retour) reconnecte sans message ; une fin normale
 // ramène à « Mes PC » ; sinon le feu s'éteint et le message propose de reconnecter.
 - (void)bureauSessionFermee:(int)errorCode {
+    // Une sortie demandée sur le téléphone a pu gagner la course avec la fermeture distante.
+    if (self.navigationController.topViewController != self) return;
     // L'écran peut de nouveau se mettre en veille.
     UIApplication.sharedApplication.idleTimerDisabled = NO;
     BOOL justBack = self->_bureauForegroundAt != nil && -[self->_bureauForegroundAt timeIntervalSinceNow] < 20;
@@ -2397,8 +2421,11 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     }
     if (errorCode == ACCIO_FIN_NORMALE) {
         [AccioAccueil bureauCancelResume];
-        if (_bureauFirstFrameSeen && !_bureauInBackground && self.navigationController.topViewController == self) {
+        if (_bureauFirstFrameSeen && !_bureauInBackground) {
             [AccioAccueil bureauExpectLanding];
+            [self returnToMainFrame];
+            [AccioAccueil bureauSessionEndedByPC];
+            return;
         }
         [self returnToMainFrame];
         return;
@@ -2780,6 +2807,14 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self bureauFitStreamView];
+    if (_bureauInBackground || _bureauTypingBeforePause) return;
+    if (_bureauKeyInput.isFirstResponder || _bureauTextView.isFirstResponder) {
+        CGRect guide = self.view.keyboardLayoutGuide.layoutFrame;
+        if (BureauClavierAncre(guide, self.view.bounds, self.view.safeAreaInsets.bottom)) {
+            _bureauKeyboardFrame = guide;
+            _bureauKeyboardShown = YES;
+        }
+    }
     [self bureauUpdateKeyboardOverlap];
 }
 
@@ -2789,8 +2824,8 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
     UIScreen *screen = self.view.window.screen ?: UIScreen.mainScreen;
     CGRect frame = [self.view convertRect:screenFrame fromCoordinateSpace:screen.coordinateSpace];
     // Shown = on screen with a real height (an undocked/floating or hidden keyboard does not count)
-    _bureauKeyboardShown = !_bureauInBackground && frame.size.height > 60 && CGRectGetMinY(frame) < self.view.bounds.size.height - 1
-                           && CGRectGetMaxY(frame) >= self.view.bounds.size.height - 1;
+    if (_bureauInBackground || _bureauTypingBeforePause) return;
+    _bureauKeyboardShown = BureauClavierAncre(frame, self.view.bounds, self.view.safeAreaInsets.bottom);
     _bureauKeyboardFrame = frame;
     [self bureauWithKeyboardAnimation:notification changes:^{
         [self bureauUpdateKeyboardOverlap];
@@ -2814,6 +2849,7 @@ static NSString *const BUREAU_ORIENTATION_LOCK_KEY = AccioKeyOrientationLock;
 }
 
 - (void)bureauKeyboardHidden:(NSNotification *)notification {
+    if (_bureauInBackground || _bureauTypingBeforePause) return;
     [self bureauUpdateKeyRowButton];
     _bureauKeyboardShown = NO;
     [self bureauWithKeyboardAnimation:notification changes:^{
@@ -4067,20 +4103,6 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
     }
 }
 
-// Laisser le brouillon en mémoire, sans le coller au retour.
-- (void)bureauResetTyping {
-    [_bureauKeyInput resignFirstResponder];
-    [_bureauTextView resignFirstResponder];
-    [_bureauComposer.layer removeAllAnimations];
-    _bureauComposer.hidden = YES;
-    _bureauKeyboardFrame = CGRectZero;
-    _bureauKeyboardShown = NO;
-    _bureauFabComposer.active = NO;
-    _bureauFabKeyboard.active = YES;
-    [self bureauUpdateKeyboardOverlap];
-    [self bureauUpdateKeyRowButton];
-}
-
 - (void)bureauToggleKeyboard {
     if (_bureauTextView.isFirstResponder || !_bureauComposer.hidden) {
         [self bureauHideComposer];
@@ -4810,6 +4832,7 @@ static CGFloat BureauTouchDistance(UIGestureRecognizer *g) {
 
 // Keyboard closed by any means (swipe, other app...): hide the composer too
 - (void)textViewDidEndEditing:(UITextView *)textView {
+    if (_bureauTypingBeforePause == textView) return;
     if (textView == _bureauTextView && !_bureauTextView.isFirstResponder) {
         [self bureauComposerGone];
     }
