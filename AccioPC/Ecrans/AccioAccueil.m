@@ -5318,10 +5318,14 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     _unavailableLabel.numberOfLines = 0;
     [_unavailable addSubview:_unavailableLabel];
     __weak typeof(self) weakSelf = self;
-    _allow = BureauGlassButton(@"Ouvrir Réglages", BureauMessagePrimary, self.traitCollection, ^{
+    _allow = BureauGlassButton(@"Ouvrir les réglages", BureauMessagePrimary, self.traitCollection, ^{
         [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
     });
     _allow.hidden = YES;
+    _allow.titleLabel.numberOfLines = 0;
+    UIButtonConfiguration *allowStyle = _allow.configuration;
+    allowStyle.titleLineBreakMode = NSLineBreakByWordWrapping;
+    _allow.configuration = allowStyle;
     [_unavailable addSubview:_allow];
     [_finder addSubview:_unavailable];
 
@@ -5655,7 +5659,9 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
         CGFloat inner = MAX(1, buttonsWidth - 40);
         CGFloat label = [_unavailableLabel sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height;
         CGFloat allow = _allow.hidden ? 0 : 18 + MAX(50, [_allow sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height);
-        minimum = MIN(buttonsWidth, MAX(minimum, 76 + label + allow));
+        // La caméra reste carrée. En son absence, mesurer le message à la
+        // largeur réellement affichée et laisser défiler les grandes tailles.
+        minimum = MAX(minimum, ceil(56 + label + allow) + 2 * margin);
     }
     safe.size.height = MAX(safe.size.height, wide ? MAX(minimum, buttonsHeight) + 2 * margin : minimum + 4 * margin + buttonsHeight);
     _scannerContent.contentSize = safe.size;
@@ -5663,18 +5669,21 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     CGRect finder;
     CGFloat buttonsX, buttonsY;
     if (wide) {
-        side = MAX(minimum, MIN(safe.size.height - 2 * margin, safe.size.width - buttonsWidth - 3 * margin));
+        side = MIN(safe.size.height - 2 * margin, safe.size.width - buttonsWidth - 3 * margin);
+        if (!_unavailable.hidden) side = MAX(side, buttonsWidth);
         CGFloat total = side + margin + buttonsWidth;
         CGFloat x = safe.origin.x + (safe.size.width - total) / 2;
-        finder = CGRectMake(x, safe.origin.y + (safe.size.height - side) / 2, side, side);
+        CGFloat height = MAX(minimum, MIN(side, safe.size.height - 2 * margin));
+        finder = CGRectMake(x, safe.origin.y + (safe.size.height - height) / 2, side, height);
         buttonsX = x + side + margin;
         buttonsY = safe.origin.y + (safe.size.height - buttonsHeight) / 2;
     } else {
         CGFloat room = safe.size.height - 2 * margin - 2 * margin - buttonsHeight;
-        side = MAX(minimum, MIN(buttonsWidth, room));
-        CGFloat total = side + 2 * margin + buttonsHeight;
+        CGFloat height = MAX(minimum, MIN(buttonsWidth, room));
+        side = _unavailable.hidden ? height : buttonsWidth;
+        CGFloat total = height + 2 * margin + buttonsHeight;
         CGFloat top = safe.origin.y + MAX(margin, (safe.size.height - total) / 2 - margin);
-        finder = CGRectMake(safe.origin.x + (safe.size.width - side) / 2, top, side, side);
+        finder = CGRectMake(safe.origin.x + (safe.size.width - side) / 2, top, side, height);
         buttonsX = safe.origin.x + (safe.size.width - buttonsWidth) / 2;
         buttonsY = CGRectGetMaxY(finder) + 2 * margin;
     }
@@ -5695,7 +5704,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     // No camera: the symbol, the text and the button, centred
     _unavailable.frame = inside;
     UIView *symbol = [_unavailable viewWithTag:1];
-    CGFloat width = inside.size.width - 2 * 20;
+    CGFloat width = MAX(1, inside.size.width - 2 * margin);
     CGSize labelSize = [_unavailableLabel sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)];
     CGSize allowSize = _allow.hidden ? CGSizeZero : [_allow sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)];
     CGFloat block = 44 + 12 + labelSize.height + (_allow.hidden ? 0 : 18 + MAX(50, allowSize.height));
