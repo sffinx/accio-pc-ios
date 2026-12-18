@@ -85,11 +85,11 @@
 		<string>audio</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Pour trouver le PC sur le réseau local et s'y connecter.</string>
+	<string>Accio PC utilise votre réseau local pour trouver votre ordinateur et s’y connecter.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Confirmez votre identité pour afficher les 12 mots de votre phrase de secours.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Pour lire le QR code du PC.</string>
+	<string>La caméra permet de scanner le QR code affiché sur votre PC. Vous pouvez aussi saisir le code manuellement.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Pour utiliser une souris Citrix X1.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>

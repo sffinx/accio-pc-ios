@@ -7,6 +7,14 @@
 
 int main(void) {
     @autoreleasepool {
+        NSUInteger count = 0;
+        CHECK([BureauFormatManualCode(nil, &count) isEqual:@""] && count == 0);
+        CHECK([BureauFormatManualCode(@"abcde", &count) isEqual:@"ABCD-E"] && count == 5);
+        CHECK([BureauFormatManualCode(@" abcd-Efgh\u00a0jkLm ", &count) isEqual:@"ABCD-EFGH-JKLM"] && count == 12);
+        for (NSString *invalid in @[@"ABCDEFGHJKLM2", @"ABCDEFGHJKLMNPQRSTUVWXYZ23",
+                                     @"ABCDEFGH0JKLM", @"ABCD_EFGH_JKLM", @"ABCD-EFGH-JKLß"]) {
+            CHECK([BureauFormatManualCode(invalid, &count) isEqual:invalid] && count == NSNotFound);
+        }
         CHECK(([BureauManualCodeCandidate(@" 192.0.2.10 ") isEqual:@[@"192.0.2.10", @48989]]));
         CHECK(([BureauManualCodeCandidate(@"100.64.0.10:52989") isEqual:@[@"100.64.0.10", @52989]]));
         CHECK(([BureauManualCodeCandidate(@"[2001:db8::1]:52989") isEqual:@[@"2001:db8::1", @52989]]));

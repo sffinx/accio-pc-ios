@@ -2,6 +2,12 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.24-alpha
+
+- Dès le premier écran, scannez le QR code du PC ou saisissez son code à 12 caractères sans utiliser la caméra.
+- Une fois le PC associé, connectez-vous immédiatement ou retrouvez-le plus tard dans « Mes PC ».
+- Si la connexion est interrompue après l’association, vous pouvez réessayer sans saisir de nouveau code.
+
 ## 0.17.23-alpha
 
 - Dégradés plus réguliers sur l’accueil, les illustrations et les animations de connexion.

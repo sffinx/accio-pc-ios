@@ -4768,64 +4768,135 @@ static BOOL BureauBigText(UITraitCollection *traits) {
 }
 @end
 
-// No PC at all: a large hearth whose ember glows very slowly
+// Premier accès. Les deux choix restent dans le contenu défilant, y compris en paysage
+// et en très grand texte. Aucun accès à la caméra avant le choix explicite du QR code.
 @interface BureauEmptyCell : UICollectionViewCell
+@property (nonatomic, copy) void (^scan)(void);
+@property (nonatomic, copy) void (^manual)(void);
+@property (nonatomic, copy) void (^recover)(void);
+@property (nonatomic, copy) void (^address)(void);
 + (CGFloat)bureauNeededHeightForWidth:(CGFloat)width;
+- (CGFloat)arrange:(CGFloat)width;
 @end
 
-@implementation BureauEmptyCell
+@implementation BureauEmptyCell {
+    UIStackView *_content;
+    UIStackView *_intro;
+    UIStackView *_choices;
+}
 
-static NSString *const BureauEmptyDetail = @"Les PC du même réseau qui ont Accio PC apparaissent ici.";
+static NSString *const BureauEmptyDetail = @"Ouvrez Accio PC sur votre ordinateur et choisissez « Associer un appareil ». Les deux appareils doivent être sur le même réseau.";
 
-// Height the message needs at this width (hearth, title, text, and its 20 pt lift above the middle)
 + (CGFloat)bureauNeededHeightForWidth:(CGFloat)width {
-    UIFont *titleFont = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[UIFont systemFontOfSize:22 weight:UIFontWeightSemibold]];
-    UIFont *detailFont = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-    CGFloat textWidth = MAX(100, MIN(320, width - 40));
-    CGRect detail = [BureauEmptyDetail boundingRectWithSize:CGSizeMake(textWidth, CGFLOAT_MAX)
-                                                    options:NSStringDrawingUsesLineFragmentOrigin
-                                                 attributes:@{NSFontAttributeName: detailFont} context:nil];
-    CGFloat stack = 108 + 16 + ceil(titleFont.lineHeight) + 10 + ceil(detail.size.height);
-    return ceil(stack + 2 * 20 + 24);
+    // Mesurer les mêmes composants que ceux affichés. La cellule de mesure ne rejoint
+    // jamais une fenêtre. Pas de calcul de hauteur à partir du nombre de caractères.
+    static BureauEmptyCell *sizing;
+    static UIContentSizeCategory category;
+    static CGFloat lastWidth, height;
+    UIContentSizeCategory current = UIApplication.sharedApplication.preferredContentSizeCategory;
+    if (!sizing || ![category isEqualToString:current]) {
+        category = current;
+        sizing = [[self alloc] initWithFrame:CGRectZero];
+        lastWidth = 0;
+    }
+    if (lastWidth != width || height <= 0) {
+        lastWidth = width;
+        CGFloat inner = [sizing arrange:width];
+        CGSize size = [sizing->_content systemLayoutSizeFittingSize:CGSizeMake(inner, UILayoutFittingCompressedSize.height)
+            withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        height = ceil(size.height) + 32;
+    }
+    return height;
+}
+
+- (CGFloat)arrange:(CGFloat)width {
+    BOOL wide = width >= 580 && !BureauBigText(self.traitCollection);
+    _content.axis = wide ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+    _content.alignment = wide ? UIStackViewAlignmentCenter : UIStackViewAlignmentFill;
+    _content.distribution = wide ? UIStackViewDistributionFillEqually : UIStackViewDistributionFill;
+    return MAX(1, MIN(wide ? 704 : 340, width - 24));
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect bounds = self.contentView.bounds;
+    CGFloat width = [self arrange:bounds.size.width];
+    CGSize size = [_content systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
+        withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    _content.frame = CGRectIntegral(CGRectMake((bounds.size.width - width) / 2, MAX(0, (bounds.size.height - size.height) / 2), width, size.height));
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
         BureauRowHearthView *hearth = [[BureauRowHearthView alloc] initWithFrame:CGRectMake(0, 0, 108, 108)];
-        hearth.translatesAutoresizingMaskIntoConstraints = NO;
         hearth.dormant = YES;
         UILabel *title = [[UILabel alloc] init];
-        title.text = @"Aucun PC";
+        title.text = @"Votre PC à distance";
         title.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[UIFont systemFontOfSize:22 weight:UIFontWeightSemibold]];
-        title.adjustsFontForContentSizeCategory = YES;
-        title.textAlignment = NSTextAlignmentCenter;
+        title.accessibilityTraits |= UIAccessibilityTraitHeader;
         UILabel *detail = [[UILabel alloc] init];
         detail.text = BureauEmptyDetail;
         detail.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-        detail.adjustsFontForContentSizeCategory = YES;
         detail.textColor = UIColor.secondaryLabelColor;
-        detail.textAlignment = NSTextAlignmentCenter;
-        detail.numberOfLines = 0;
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[hearth, title, detail]];
-        stack.axis = UILayoutConstraintAxisVertical;
-        stack.alignment = UIStackViewAlignmentCenter;
-        stack.spacing = 10;
-        [stack setCustomSpacing:16 afterView:hearth];
-        stack.translatesAutoresizingMaskIntoConstraints = NO;
-        [self.contentView addSubview:stack];
+        for (UILabel *label in @[title, detail]) {
+            label.adjustsFontForContentSizeCategory = YES;
+            label.textAlignment = NSTextAlignmentCenter;
+            label.numberOfLines = 0;
+        }
+        // Un conteneur pleine largeur laisse aux libellés toute la place pour revenir à la ligne.
+        UIView *art = [[UIView alloc] init];
+        hearth.translatesAutoresizingMaskIntoConstraints = NO;
+        [art addSubview:hearth];
         [NSLayoutConstraint activateConstraints:@[
+            [hearth.centerXAnchor constraintEqualToAnchor:art.centerXAnchor],
+            [hearth.topAnchor constraintEqualToAnchor:art.topAnchor],
+            [hearth.bottomAnchor constraintEqualToAnchor:art.bottomAnchor],
             [hearth.widthAnchor constraintEqualToConstant:108],
-            [hearth.heightAnchor constraintEqualToConstant:108],
-            [stack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor constant:-20],
-            [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.leadingAnchor constant:20],
-            [stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.trailingAnchor constant:-20],
-            [stack.centerXAnchor constraintEqualToAnchor:self.contentView.centerXAnchor],
-            [detail.widthAnchor constraintLessThanOrEqualToConstant:320],
+            [hearth.heightAnchor constraintEqualToConstant:108]
         ]];
-        self.isAccessibilityElement = YES;
-        self.accessibilityLabel = @"Aucun PC. Les PC du même réseau qui ont Accio PC apparaissent ici.";
-        self.accessibilityTraits = UIAccessibilityTraitStaticText;
+        _intro = [[UIStackView alloc] initWithArrangedSubviews:@[art, title, detail]];
+        _intro.axis = UILayoutConstraintAxisVertical;
+        _intro.spacing = 10;
+        __weak typeof(self) weakSelf = self;
+        UIButton *scan = BureauGlassButton(@"Scanner le QR code", BureauMessagePrimary, self.traitCollection, ^{
+            void (^run)(void) = weakSelf.scan;
+            if (run) run();
+        });
+        UIButton *manual = BureauGlassButton(@"Saisir le code", BureauMessagePlain, self.traitCollection, ^{
+            void (^run)(void) = weakSelf.manual;
+            if (run) run();
+        });
+        for (UIButton *button in @[scan, manual]) {
+            button.titleLabel.numberOfLines = 0;
+            button.titleLabel.adjustsFontForContentSizeCategory = YES;
+            UIButtonConfiguration *style = button.configuration;
+            style.titleLineBreakMode = NSLineBreakByWordWrapping;
+            button.configuration = style;
+        }
+        UIButtonConfiguration *options = [UIButtonConfiguration plainButtonConfiguration];
+        options.title = @"Autres options";
+        options.baseForegroundColor = BureauAccent();
+        options.titleLineBreakMode = NSLineBreakByWordWrapping;
+        UIButton *more = [UIButton buttonWithConfiguration:options primaryAction:nil];
+        [more.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+        more.showsMenuAsPrimaryAction = YES;
+        more.menu = [UIMenu menuWithChildren:@[
+            [UIAction actionWithTitle:@"Retrouver mes PC" image:[UIImage systemImageNamed:@"key"] identifier:nil handler:^(__kindof UIAction *a) {
+                void (^run)(void) = weakSelf.recover;
+                if (run) run();
+            }],
+            [UIAction actionWithTitle:@"Saisir une adresse" image:[UIImage systemImageNamed:@"network"] identifier:nil handler:^(__kindof UIAction *a) {
+                void (^run)(void) = weakSelf.address;
+                if (run) run();
+            }]
+        ]];
+        _choices = [[UIStackView alloc] initWithArrangedSubviews:@[scan, manual, more]];
+        _choices.axis = UILayoutConstraintAxisVertical;
+        _choices.spacing = 10;
+        _content = [[UIStackView alloc] initWithArrangedSubviews:@[_intro, _choices]];
+        _content.spacing = 32;
+        [self.contentView addSubview:_content];
     }
     return self;
 }
@@ -5177,6 +5248,7 @@ static BOOL BureauAllCharacters(NSString *text, NSString *allowed) {
 @end
 
 @implementation BureauScannerViewController {
+    UIScrollView *_scannerContent;
     UIView *_finder;                       // the camera, in a rounded square
     CAShapeLayer *_corners;                // emerald corners over it
     UIView *_unavailable;                  // instead of the picture: no camera, or refused
@@ -5203,11 +5275,14 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Ajouter un PC";
+    self.title = @"Scanner le QR code";
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
                                                                                            target:self action:@selector(bureauClose)];
     _sessionQueue = dispatch_queue_create("accio.scanner", DISPATCH_QUEUE_SERIAL);
+    _scannerContent = [[UIScrollView alloc] init];
+    _scannerContent.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [self.view addSubview:_scannerContent];
 
     _finder = [[UIView alloc] init];
     _finder.backgroundColor = BureauHearth();
@@ -5217,7 +5292,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     // The camera is dark whatever the phone: its texts and buttons too
     _finder.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _finder.accessibilityLabel = @"Appareil photo";
-    [self.view addSubview:_finder];
+    [_scannerContent addSubview:_finder];
 
     _corners = BureauVectorLayer();
     _corners.fillColor = nil;
@@ -5243,7 +5318,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     _unavailableLabel.numberOfLines = 0;
     [_unavailable addSubview:_unavailableLabel];
     __weak typeof(self) weakSelf = self;
-    _allow = BureauGlassButton(@"Autoriser", BureauMessagePrimary, self.traitCollection, ^{
+    _allow = BureauGlassButton(@"Ouvrir Réglages", BureauMessagePrimary, self.traitCollection, ^{
         [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
     });
     _allow.hidden = YES;
@@ -5278,7 +5353,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
             }
         }];
     });
-    _recover = BureauGlassButton(@"J'ai changé de téléphone", BureauMessagePlain, self.traitCollection, ^{
+    _recover = BureauGlassButton(@"Retrouver mes PC", BureauMessagePlain, self.traitCollection, ^{
         [weakSelf bureauLeave:^(BureauScannerViewController *s) {
             if (s.onRecover != nil) {
                 s.onRecover();
@@ -5287,7 +5362,11 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
     });
     for (UIButton *button in @[_code, _address, _recover]) {
         button.translatesAutoresizingMaskIntoConstraints = YES;
-        [self.view addSubview:button];
+        button.titleLabel.numberOfLines = 0;
+        UIButtonConfiguration *style = button.configuration;
+        style.titleLineBreakMode = NSLineBreakByWordWrapping;
+        button.configuration = style;
+        [_scannerContent addSubview:button];
     }
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(bureauStartCamera)
@@ -5318,6 +5397,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
 }
 
 - (void)bureauClose {
+    _done = YES;
     [self.navigationController dismissViewControllerAnimated:YES completion:nil];
 }
 
@@ -5335,7 +5415,12 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
 #pragma mark Camera
 
 - (void)bureauStartCamera {
+    if (_done || !self.isViewLoaded || self.navigationController.isBeingDismissed) return;
 #if DEBUG
+    if ([[NSProcessInfo processInfo].arguments containsObject:@"camera-refusee"]) {
+        [self bureauShowUnavailable:@"Accès à la caméra désactivé" allow:YES];
+        return;
+    }
     if (_sample) {
         [self bureauShowSample];
         return;
@@ -5368,14 +5453,17 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
                     if (granted) {
                         [weakSelf bureauConfigure:camera];
                     } else {
-                        [weakSelf bureauShowUnavailable:@"Appareil photo refusé" allow:YES];
+                        [weakSelf bureauShowUnavailable:@"Accès à la caméra désactivé" allow:YES];
                     }
                 });
             }];
             break;
         }
+        case AVAuthorizationStatusRestricted:
+            [self bureauShowUnavailable:@"Accès à la caméra limité" allow:NO];
+            break;
         default:
-            [self bureauShowUnavailable:@"Appareil photo refusé" allow:YES];
+            [self bureauShowUnavailable:@"Accès à la caméra désactivé" allow:YES];
             break;
     }
 }
@@ -5492,8 +5580,8 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
         if (![text isEqualToString:_lastSeen]) {
             _lastSeen = text;
             BureauHaptic(BureauHapticWarning);
-            [self bureauHint:newer ? @"Mets à jour Accio PC sur l'iPhone"
-                : [BureauAssociation isOlderQRCode:text] ? @"Mets à jour Accio PC sur le PC" : @"Ce n'est pas le code d'un PC"];
+            [self bureauHint:newer ? @"Mettez à jour l’app sur cet appareil."
+                : [BureauAssociation isOlderQRCode:text] ? @"Mettez à jour Accio PC sur l’ordinateur." : @"Ce QR code ne permet pas d’associer un PC."];
         }
         return;
     }
@@ -5552,20 +5640,30 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIEdgeInsets insets = self.view.safeAreaInsets;
-    CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, insets);
-    CGFloat margin = 24;
+    _scannerContent.frame = UIEdgeInsetsInsetRect(self.view.bounds, insets);
+    CGRect safe = (CGRect){CGPointZero, _scannerContent.bounds.size};
+    CGFloat margin = 20;
     CGFloat gap = 12;
-    BOOL wide = safe.size.width > safe.size.height;
-    CGFloat buttonsWidth = wide ? MIN(360, (safe.size.width - 3 * margin) / 2) : MIN(420, safe.size.width - 2 * margin);
+    BOOL wide = safe.size.width >= 540 && safe.size.width > safe.size.height && !BureauBigText(self.traitCollection);
+    CGFloat buttonsWidth = MAX(1, wide ? MIN(360, (safe.size.width - 3 * margin) / 2) : MIN(420, safe.size.width - 2 * margin));
     CGFloat codeHeight = MAX(50, [_code sizeThatFits:CGSizeMake(buttonsWidth, CGFLOAT_MAX)].height);
     CGFloat addressHeight = MAX(50, [_address sizeThatFits:CGSizeMake(buttonsWidth, CGFLOAT_MAX)].height);
     CGFloat recoverHeight = MAX(50, [_recover sizeThatFits:CGSizeMake(buttonsWidth, CGFLOAT_MAX)].height);
     CGFloat buttonsHeight = codeHeight + gap + addressHeight + gap + recoverHeight;
+    CGFloat minimum = MIN(176, buttonsWidth);
+    if (!_unavailable.hidden) {
+        CGFloat inner = MAX(1, buttonsWidth - 40);
+        CGFloat label = [_unavailableLabel sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height;
+        CGFloat allow = _allow.hidden ? 0 : 18 + MAX(50, [_allow sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height);
+        minimum = MIN(buttonsWidth, MAX(minimum, 76 + label + allow));
+    }
+    safe.size.height = MAX(safe.size.height, wide ? MAX(minimum, buttonsHeight) + 2 * margin : minimum + 4 * margin + buttonsHeight);
+    _scannerContent.contentSize = safe.size;
     CGFloat side;
     CGRect finder;
     CGFloat buttonsX, buttonsY;
     if (wide) {
-        side = MAX(120, MIN(safe.size.height - 2 * margin, safe.size.width - buttonsWidth - 3 * margin));
+        side = MAX(minimum, MIN(safe.size.height - 2 * margin, safe.size.width - buttonsWidth - 3 * margin));
         CGFloat total = side + margin + buttonsWidth;
         CGFloat x = safe.origin.x + (safe.size.width - total) / 2;
         finder = CGRectMake(x, safe.origin.y + (safe.size.height - side) / 2, side, side);
@@ -5573,7 +5671,7 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
         buttonsY = safe.origin.y + (safe.size.height - buttonsHeight) / 2;
     } else {
         CGFloat room = safe.size.height - 2 * margin - 2 * margin - buttonsHeight;
-        side = MAX(120, MIN(buttonsWidth, room));
+        side = MAX(minimum, MIN(buttonsWidth, room));
         CGFloat total = side + 2 * margin + buttonsHeight;
         CGFloat top = safe.origin.y + MAX(margin, (safe.size.height - total) / 2 - margin);
         finder = CGRectMake(safe.origin.x + (safe.size.width - side) / 2, top, side, side);
@@ -5743,27 +5841,45 @@ static void *BureauScannerRotationContext = &BureauScannerRotationContext;
 }
 static NSMutableSet *hostList;          // PC connus, partagés par tous les écrans
 
-// Association acceptée par le PC.
-- (void)pairSuccessful:(NSData *)serverCert {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self bureauPCAssocie:serverCert];
-    });
+- (void)bureauProposerConnexion:(AccioHost *)host pret:(BOOL)ready {
+    if (_background || !self.view.window || self.presentedViewController ||
+        self.navigationController.topViewController != self || host.pairState != PairStatePaired) return;
+    BureauMessageCard *card = [BureauMessageCard cardWithTitle:BureauDisplayName(host)
+        message:ready ? @"PC associé" : @"Ce PC est associé, mais il ne répond plus. Vérifiez sa connexion au réseau."];
+    card.hearth = ready ? BureauFlameOnline : BureauFlameUnpaired;
+    __weak typeof(self) weakSelf = self;
+    [card addButton:ready ? @"Se connecter" : @"Réessayer" style:BureauMessagePrimary handler:^{
+        AccioAccueil *me = weakSelf;
+        if (!me || me->_background || host.pairState != PairStatePaired) return;
+        @synchronized (hostList) {
+            if (![hostList containsObject:host]) return;
+        }
+        [me bureauOpenHost:host view:nil];
+    }];
+    [card addButton:@"Plus tard" style:BureauMessageCancel handler:nil];
+    [self presentViewController:card animated:YES completion:nil];
 }
 
-// Certificat retenu, carte d'attente fermée, recherche relancée, puis applis demandées.
-- (void)bureauPCAssocie:(NSData *)certificat {
-    _selectedHost.serverCert = certificat;
-    BureauHaptic(BureauHapticSuccess);
-    if (_bureauAssociation != nil) {
-        BureauDiagEvent(@"assoc_ok", @{@"manual": @(_bureauAssociation.manual)});
-        _bureauAssociation = nil;
-        _bureauAssociationGeneration++;
-    }
+// La preuve et le canal du PC choisi sont confirmés. L’association seule
+// n’autorise pas le démarrage du bureau ni un changement d’écran sur le PC.
+- (void)bureauPCAssocie:(AccioHost *)host pret:(BOOL)ready {
+    if (!_bureauAssociation || host != _selectedHost) return;
+    BureauHaptic(ready ? BureauHapticSuccess : BureauHapticWarning);
+    BureauDiagEvent(@"assoc_ok", @{@"manual": @(_bureauAssociation.manual), @"canal": @(ready)});
+    _bureauAssociation = nil;
+    NSUInteger generation = ++_bureauAssociationGeneration;
+    _bureauAutoLaunchUntil = nil;
+    _bureauPendingFetch = NO;
+    _bureauManualCandidate = nil;
     UIViewController *carte = _pairAlert;
     _pairAlert = nil;
-    [carte dismissViewControllerAnimated:YES completion:nil];
     [_discMan demarrer];
-    [self alreadyPaired];
+    [self bureauReloadList];
+    [carte dismissViewControllerAnimated:YES completion:^{
+        if (generation == self->_bureauAssociationGeneration && host == self->_selectedHost) {
+            [self bureauProposerConnexion:host pret:ready];
+        }
+    }];
 }
 
 - (void)updateTitle {
@@ -5980,33 +6096,34 @@ static NSMutableSet *hostList;          // PC connus, partagés par tous les éc
     [[self activeViewController] presentViewController:nav animated:YES completion:nil];
 }
 
-// The code as the PC shows it: capitals of its alphabet only, in groups of 4 (ABCD-EFGH-JKLM)
+// Le PC accepte les minuscules ASCII, les espaces et les tirets. Ne jamais fabriquer une
+// tentative avec le début d’une licence collée ou en supprimant un caractère ambigu.
 static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     NSString *alphabet = @"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    NSMutableString *code = [NSMutableString string];
-    NSString *upper = text.uppercaseString ?: @"";
-    for (NSUInteger i = 0; i < upper.length && code.length < 12; i++) {
-        NSString *c = [upper substringWithRange:NSMakeRange(i, 1)];
-        if ([alphabet containsString:c]) {
-            [code appendString:c];
-        }
-    }
-    if (count != NULL) {
-        *count = code.length;
-    }
+    NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
     NSMutableString *shown = [NSMutableString string];
-    for (NSUInteger i = 0; i < code.length; i++) {
-        if (i > 0 && i % 4 == 0) {
-            [shown appendString:@"-"];
+    NSUInteger n = 0;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c == '-' || [spaces characterIsMember:c]) continue;
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        NSString *character = [NSString stringWithCharacters:&c length:1];
+        if (n == 12 || ![alphabet containsString:character]) {
+            if (count) *count = NSNotFound;
+            return text;
         }
-        [shown appendString:[code substringWithRange:NSMakeRange(i, 1)]];
+        if (n > 0 && n % 4 == 0) [shown appendString:@"-"];
+        [shown appendString:character];
+        n++;
     }
+    if (count) *count = n;
     return shown;
 }
 
 // « Saisir le code »: the 12 characters shown beside the QR code on the PC
 - (void)bureauAskManualCode:(NSString *)prefill {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Code du PC" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    NSString *help = @"Saisissez les 12 caractères affichés avec le QR code sur votre PC.";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Code d’association" message:help preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Annuler" style:UIAlertActionStyleCancel handler:nil]];
     __weak UIAlertController *weakAlert = alert;
     UIAlertAction *associate = [UIAlertAction actionWithTitle:@"Associer" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -6020,6 +6137,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.text = start;
         field.placeholder = @"ABCD-EFGH-JKLM";
+        field.accessibilityLabel = @"Code d’association, 12 caractères";
         field.font = [UIFont monospacedSystemFontOfSize:[UIFont preferredFontForTextStyle:UIFontTextStyleBody].pointSize weight:UIFontWeightMedium];
         field.textAlignment = NSTextAlignmentCenter;
         field.keyboardType = UIKeyboardTypeASCIICapable;
@@ -6034,6 +6152,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
             UITextField *f = weakField;
             NSUInteger count = 0;
             NSString *shown = BureauFormatManualCode(f.text, &count);
+            weakAlert.message = count == NSNotFound ? @"Vérifiez les 12 caractères affichés sur le PC. Le code de licence ne convient pas ici." : help;
             if (![shown isEqualToString:f.text]) {
                 f.text = shown;
             }
@@ -6066,7 +6185,7 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     void (^show)(void) = ^{
         BureauMessageCard *card = [BureauMessageCard cardWithTitle:title message:message];
         card.hearth = BureauFlameUnpaired;
-        [card addButton:(manual ? @"Corriger le code" : @"Recommencer") style:BureauMessagePrimary handler:^{
+        [card addButton:(manual ? (code.length ? @"Vérifier le code" : @"Saisir un code") : @"Scanner à nouveau") style:BureauMessagePrimary handler:^{
             if (manual) {
                 [self bureauAskManualCode:code];
             } else {
@@ -6189,15 +6308,15 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
                                            manual:YES code:typed];
                     break;
                 case BureauCodeCancelled:
-                    [self bureauAssociationFailed:@"Code annulé" message:@"Trop d'essais. Affiche un nouveau code sur le PC."
+                    [self bureauAssociationFailed:@"Code annulé" message:@"Trop de tentatives. Choisissez « Nouveau code » sur le PC."
                                            manual:YES code:nil];
                     break;
                 case BureauCodeWrongPC:
-                    [self bureauAssociationFailed:@"Association refusée" message:@"Un autre appareil a répondu à la place du PC. Rien n'a été gardé."
+                    [self bureauAssociationFailed:@"PC non reconnu" message:@"L’identité du PC ne correspond pas au code. Vérifiez le code sur l’ordinateur que vous souhaitez associer."
                                            manual:YES code:typed];
                     break;
                 default:
-                    [self bureauAssociationFailed:@"Aucun PC trouvé" message:@"Aucun PC de ce réseau n'attend ce code."
+                    [self bureauAssociationFailed:@"Aucun PC trouvé" message:@"Vérifiez que les deux appareils sont sur le même réseau et que le code est encore affiché sur le PC."
                                            manual:YES code:typed];
                     break;
             }
@@ -6212,11 +6331,13 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
     if (_bureauAssociationGeneration != generation) return;
     if ([[BureauCanal shared] activeAddress:host.uuid].length && host.nativeServerPin.length == 32 && host.nativePort) {
         [AccioStore.shared saveHost:host];
-        [self pairSuccessful:host.serverCert];
+        [self bureauPCAssocie:host pret:YES];
         return;
     }
     if (attempts == 0) {
-        [self bureauAssociationFailed:@"PC injoignable" message:@"Le compagnon ne répond pas." manual:_bureauAssociation.manual code:nil];
+        // La preuve a réussi. Le code est consommé. Ne jamais le redemander pour
+        // une panne temporaire du canal après l’enregistrement du PC.
+        [self bureauPCAssocie:host pret:NO];
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -6288,8 +6409,10 @@ static NSString *BureauFormatManualCode(NSString *text, NSUInteger *count) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self->_bureauAssociationGeneration != generation) return;
             if (!certificate.length) {
-                [self bureauAssociationFailed:(pinned ? @"Association impossible" : @"PC non reconnu")
-                    message:(pinned ? @"Relance l’association depuis le compagnon." : @"Le PC ne correspond pas au code scanné ou ne répond pas.")
+                BOOL unreachable = status != PUNKTFUNK_STATUS_OK;
+                [self bureauAssociationFailed:(unreachable ? @"PC injoignable" : pinned ? @"Association impossible" : @"PC non reconnu")
+                    message:(unreachable ? @"Vérifiez que le PC est allumé et sur le même réseau que cet appareil." :
+                        pinned ? @"Vérifiez que le code est toujours visible sur le PC, puis réessayez." : @"L’identité du PC ne correspond pas au code. Vérifiez le code sur votre ordinateur.")
                     manual:association.manual code:nil];
                 return;
             }
@@ -6992,7 +7115,7 @@ static NSString *BureauOwnerSeen(NSDictionary *device) {
         return;
     }
     [self bureauAssociationFailed:@"Association indisponible"
-        message:@"Mets à jour le compagnon Accio PC." manual:association.manual code:nil];
+        message:@"Mettez à jour Accio PC sur votre ordinateur, puis réessayez." manual:association.manual code:nil];
 }
 
 // Pairing over (done, or already paired): the waiting card of the association leaves
@@ -7009,7 +7132,16 @@ static NSString *BureauOwnerSeen(NSDictionary *device) {
 }
 
 - (void)addHostClicked {
-    [self bureauShowScanner];
+    if (self.presentedViewController) return;
+    _bureauManualCandidate = nil;
+    __weak typeof(self) weakSelf = self;
+    BureauMessageCard *choice = [BureauMessageCard cardWithTitle:@"Ajouter un PC"
+        message:@"Sur votre ordinateur, ouvrez Accio PC et choisissez « Associer un appareil »."];
+    choice.hearth = BureauFlameUnpaired;
+    [choice addButton:@"Scanner le QR code" style:BureauMessagePrimary handler:^{ [weakSelf bureauShowScanner]; }];
+    [choice addButton:@"Saisir le code" style:BureauMessagePlain handler:^{ [weakSelf bureauAskManualCode:nil]; }];
+    [choice addButton:@"Annuler" style:BureauMessageCancel handler:nil];
+    [self presentViewController:choice animated:YES completion:nil];
 }
 
 // "Ajouter un PC". After "PC introuvable", "Modifier l'adresse" comes back here with the address typed.
@@ -8884,7 +9016,7 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
         return @"Hors ligne";
     }
     if ([sid isEqualToString:BureauSectionUnpaired]) {
-        return @"À appairer";
+        return @"À associer";
     }
     return @"";
 }
@@ -8906,7 +9038,18 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
         return cell;
     }
     if ([key isEqualToString:BureauItemEmpty]) {
-        return [cv dequeueReusableCellWithReuseIdentifier:@"BureauEmpty" forIndexPath:indexPath];
+        BureauEmptyCell *cell = [cv dequeueReusableCellWithReuseIdentifier:@"BureauEmpty" forIndexPath:indexPath];
+        __weak typeof(self) weakSelf = self;
+        cell.scan = ^{ [weakSelf bureauShowScanner]; };
+        cell.manual = ^{
+            AccioAccueil *me = weakSelf;
+            if (!me || me.presentedViewController) return;
+            me->_bureauManualCandidate = nil;
+            [me bureauAskManualCode:nil];
+        };
+        cell.recover = ^{ [weakSelf bureauShowRecovery]; };
+        cell.address = ^{ [weakSelf bureauAddHostWithAddress:nil]; };
+        return cell;
     }
     BureauPCCardCell *cell = [cv dequeueReusableCellWithReuseIdentifier:(BureauBigText(self.traitCollection) ? @"BureauCard" : @"BureauRow")
                                                           forIndexPath:indexPath];
@@ -9289,10 +9432,10 @@ static NSString *BureauQuitNativeHost(AccioHost *host, NSString *address) {
     // the text size) and the gap between two cards: in landscape the list is longer than the screen,
     // and with 64 pt its last card stopped partly under the bar (0.4.3-alpha and before)
     CGFloat button = MAX(52, ceil(_bureauAddButton.intrinsicContentSize.height));
-    CGFloat room = 20 + button + 4 + 12;
+    CGFloat room = _bureauAddBar.hidden ? 0 : 20 + button + 4 + 12;
     if (fabs(cv.contentInset.bottom - room) > 0.5) {
         cv.contentInset = UIEdgeInsetsMake(cv.contentInset.top, 0, room, 0);
-        cv.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0, 0, room - 12, 0);
+        cv.verticalScrollIndicatorInsets = UIEdgeInsetsMake(0, 0, MAX(0, room - 12), 0);
         [cv.collectionViewLayout invalidateLayout];
     }
     // Touches follow the order of the subviews (not zPosition): above any card the list adds
@@ -9546,6 +9689,19 @@ static const CGFloat BureauRefreshHold = 60;   // room kept open while the PCs a
     }
     __weak typeof(self) weakSelf = self;
     BureauAfter(1.0, ^{
+        if ([what isEqualToString:@"premier"]) return;
+        if ([what isEqualToString:@"manuel"]) {
+            [weakSelf bureauAskManualCode:nil];
+            return;
+        }
+        if ([what isEqualToString:@"camera-refusee"]) {
+            [weakSelf bureauShowScanner];
+            return;
+        }
+        if ([what isEqualToString:@"associe"] || [what isEqualToString:@"associe-hors-ligne"]) {
+            [weakSelf bureauProposerConnexion:hosts[1] pret:[what isEqualToString:@"associe"]];
+            return;
+        }
         [weakSelf bureauShowSettings];
         if (page == nil) {
             return;
@@ -9813,7 +9969,7 @@ static BOOL BureauHostCanWake(AccioHost *host) {
         m.section = BureauSectionAvailable;
         m.button = BureauCardButtonBusy;
     } else if (online && host.pairState != PairStatePaired) {
-        m.status = @"Non appairé";
+        m.status = @"Non associé";
         m.flame = BureauFlameUnpaired;
         m.section = BureauSectionUnpaired;
         m.button = BureauCardButtonPair;
@@ -9886,6 +10042,10 @@ static BOOL BureauHostCanWake(AccioHost *host) {
         return [BureauDisplayName(a) localizedStandardCompare:BureauDisplayName(b)];
     }];
     _bureauHostRows = hosts;
+    if (_bureauAddBar.hidden != (hosts.count == 0)) {
+        _bureauAddBar.hidden = hosts.count == 0;
+        [self bureauLayoutBars];
+    }
     [self bureauTidyPending];
 
     NSMutableDictionary<NSString *, BureauCardModel *> *models = [NSMutableDictionary dictionary];
@@ -10062,7 +10222,7 @@ static BOOL BureauHostCanWake(AccioHost *host) {
             symbol = @"power";
             break;
         case BureauCardButtonPair:
-            title = @"Appairer";
+            title = @"Associer";
             break;
         case BureauCardButtonNone:
             break;
@@ -10126,7 +10286,7 @@ static BOOL BureauHostCanWake(AccioHost *host) {
             symbol = @"power";
             break;
         case BureauCardButtonPair:
-            title = @"Appairer";
+            title = @"Associer";
             break;
         case BureauCardButtonNone:
             break;
@@ -10399,11 +10559,9 @@ static BOOL BureauHostCanWake(AccioHost *host) {
 // it connects by itself (✕ stops waiting).
 - (void)bureauOpenHost:(AccioHost *)host view:(UIView *)view {
     if (host.state == StateOnline && host.pairState != PairStatePaired) {
-        // Pairing (only from a touch), then it connects by itself; the pairing fetches the apps
+        // L’utilisateur choisit comment associer le PC avant tout accès à la caméra.
         BureauHaptic(BureauHapticTap);
-        _bureauAutoLaunchUntil = [NSDate dateWithTimeIntervalSinceNow:180];
-        _bureauPendingFetch = YES;
-        [self hostClicked:host view:view ?: self.view];
+        [self addHostClicked];
         return;
     }
     if (host.state != StateOnline) {

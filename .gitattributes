@@ -1,2 +1,3 @@
 BuildScripts/Punktfunk/* text eol=lf
 BuildScripts/Punktfunk/*.patch -whitespace
+libs/acciocode/src/donnees/bip39-francais.txt text eol=lf

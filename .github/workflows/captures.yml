@@ -144,6 +144,9 @@ jobs:
           plain = sorted([n for n in names if re.fullmatch(r"iPhone \d+", n)], key=model)
           pick = {"se": se[-1] if se else names[0], "courant": plain[-1] if plain else names[len(names) // 2],
                   "max": pm[-1] if pm else names[-1]}
+          tablets = [name for name in byname if name.startswith("iPad")]
+          if tablets:
+              pick["ipad"] = next((name for name in tablets if "mini" in name), tablets[0])
           print("RUNTIME=%s" % r["identifier"])
           print("RUNTIME_NAME=\"%s\"" % r["name"])
           for k, v in pick.items():
@@ -163,7 +166,12 @@ jobs:
             done
             xcrun simctl terminate "$udid" "$BUNDLE" || true
           }
-          for label in se courant max; do
+          devices=(se courant max)
+          if [ -n "${TYPE_ipad:-}" ]; then
+            devices+=(ipad)
+            echo "$NAME_ipad (ipad)" >> captures/appareils.txt
+          fi
+          for label in "${devices[@]}"; do
             TYPE_VAR="TYPE_$label"
             UDID=$(xcrun simctl create "capture-$label" "${!TYPE_VAR}" "$RUNTIME")
             xcrun simctl boot "$UDID"
