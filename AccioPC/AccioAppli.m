@@ -1,5 +1,5 @@
 #include "Compatibility/InstallationIdentity.h"
-// Accio PC — délégué de l'appli. La fenêtre est construite ici (aucun storyboard) et n'apparaît
+// Accio PC, délégué de l’appli. La fenêtre est construite ici (aucun storyboard) et n’apparaît
 // qu'à la fin du lancement : services et raccourci sont prêts quand « Mes PC » se charge.
 
 #import "AccioAppli.h"
@@ -7,6 +7,7 @@
 #import "Ecrans/AccioNavigation.h"
 #import "Stream/TailscaleBridge.h"
 #import "Utility/BureauDiag.h"
+#import "Utility/BureauAssociation.h"
 #import "Utility/BureauPalette.h"
 #import "Stream/AccioRenduVideo.h"
 
@@ -30,6 +31,16 @@
 
 // JPEG of 1600 px at most on the long side: readable, a few hundred kilobytes
 - (NSData *)bureauCapture {
+    // Un clavier physique peut laisser le code visible sans clavier à l’écran.
+    // Le rapport reste disponible, sans photo ni contenu des champs de saisie.
+    for (UIViewController *page = self.rootViewController; page; page = page.presentedViewController) {
+        UIViewController *contenu = [page isKindOfClass:UINavigationController.class]
+            ? ((UINavigationController *)page).visibleViewController : page;
+        if ([contenu isKindOfClass:BureauScannerViewController.class] ||
+            ([contenu isKindOfClass:UIAlertController.class] && ((UIAlertController *)contenu).textFields.count)) {
+            return nil;
+        }
+    }
     UIImage *image = [AccioRenduVideo imageAffichee];
     if (image == nil) {
         UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:self.bounds];

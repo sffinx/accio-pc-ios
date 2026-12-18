@@ -2,6 +2,7 @@
 #import "AccioVueFlux.h"
 #import "AccioMesuresVideo.h"
 #import "../Utility/BureauDiag.h"
+#import <TargetConditionals.h>
 @import CoreImage;
 @import CoreVideo;
 @import Metal;
@@ -237,7 +238,8 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [NSRunLoop.mainRunLoop addTimer:_mesures forMode:NSRunLoopCommonModes];
     BureauDiagEvent(@"renderer", @{@"path":@"vt_metal_ci", @"clock":@"CADisplayLink",
         @"texture_cache_status":_etatCache ?: (id)NSNull.null,
-        @"metric":@"presentedTime", @"schema":@3, @"drawable_count":@(_couche.maximumDrawableCount)});
+        @"metric":TARGET_OS_SIMULATOR ? @"unavailable_simulator" : @"presentedTime",
+        @"schema":@3, @"drawable_count":@(_couche.maximumDrawableCount)});
 }
 
 // CADisplayLink garde seul la cadence. Ce lien passif n’ajoute ni boucle
@@ -738,7 +740,9 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
                  generation:image->generation];
         return 0;
     }
+#if !TARGET_OS_SIMULATOR
     CFTimeInterval coutCPU = CACurrentMediaTime() - debut;
+#endif
     // CADisplayLink ne fournit qu'une cible de rafraîchissement. Mesurer
     // séparément les retards de soumission et l'instant réellement affiché.
     CFTimeInterval echeance = cible;
@@ -747,10 +751,14 @@ static BOOL AccioObjetsEgaux(id a, id b) { return a == b || [a isEqual:b]; }
     [_verrou unlock];
     if (!valide) { [self remettreEnAttente:image]; return 0; }
     __weak AccioPresentationVideo *faible = self;
+#if !TARGET_OS_SIMULATOR
+    // Le simulateur ne fournit pas l’instant d’affichage. La fin de la
+    // commande GPU ne prouve pas qu’une image a été présentée à l’écran.
     [drawable addPresentedHandler:^(id<MTLDrawable> affiche) {
         [faible presentationConfirmee:image a:affiche.presentedTime cible:cible
             echeance:echeance marge:coutCPU periode:periode];
     }];
+#endif
     [commande addCompletedHandler:^(id<MTLCommandBuffer> fin) {
         // La capture retient image->pixels jusqu'au dernier accès GPU, même après arreter.
         AccioPresentationVideo *fort = faible;

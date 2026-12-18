@@ -49,10 +49,11 @@ jobs:
       - name: Moteur Punktfunk épinglé (simulateur)
         run: |
           set -euo pipefail
-          rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios-sim,x86_64-apple-ios
+          # Même architecture que le simulateur Xcode et la bibliothèque d’association ci-dessous.
+          rustup toolchain install 1.96.0 --profile minimal --target aarch64-apple-ios-sim
           python3 BuildScripts/Punktfunk/prepare.py "$RUNNER_TEMP/accio-punktfunk"
           export PUNKTFUNK_SOURCE_DIR="$RUNNER_TEMP/accio-punktfunk"
-          export SRCROOT="$GITHUB_WORKSPACE" PLATFORM_NAME="iphonesimulator" ARCHS="arm64 x86_64"
+          export SRCROOT="$GITHUB_WORKSPACE" PLATFORM_NAME="iphonesimulator" ARCHS=arm64
           export DERIVED_FILE_DIR="$RUNNER_TEMP/accio-native-build"
           /bin/bash BuildScripts/Punktfunk/build.sh
 
@@ -94,11 +95,8 @@ jobs:
           int MBTailscaleNativeFinishProbe(const char *key, int localBase, int authenticated) { return 0; }
           C
           SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          for ARCH in arm64 x86_64; do
-            xcrun --sdk iphonesimulator clang -arch "$ARCH" -isysroot "$SDK" -mios-simulator-version-min=17.0 \
-              -I AccioPC/Stream -c build-sim/stub/tsbridge_stub.c -o "build-sim/stub/tsbridge_stub_$ARCH.o"
-          done
-          xcrun lipo -create build-sim/stub/tsbridge_stub_arm64.o build-sim/stub/tsbridge_stub_x86_64.o -output build-sim/stub/tsbridge_stub.o
+          xcrun --sdk iphonesimulator clang -arch arm64 -isysroot "$SDK" -mios-simulator-version-min=17.0 \
+            -I AccioPC/Stream -c build-sim/stub/tsbridge_stub.c -o build-sim/stub/tsbridge_stub.o
           mkdir -p libs/tsbridge/lib/iOS-Sim
           xcrun libtool -static -o libs/tsbridge/lib/iOS-Sim/libtsbridge.a build-sim/stub/tsbridge_stub.o
 
