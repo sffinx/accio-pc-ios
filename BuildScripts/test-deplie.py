@@ -78,17 +78,16 @@ def executer(tmp):
     Path("captures").mkdir(exist_ok=True)
     banc = projet(tmp)
     ilot["construire"](tmp)
-    # Une seconde activité distincte pour contrôler le partage géré par iOS.
-    app = tmp / "seconde.app"
-    ext = app / "PlugIns/ActiviteAccio.appex"
-    import platform
-    sdk = ilot["lancer"]("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
-    ilot["lancer"]("xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk, "-target",
-                  platform.machine() + "-apple-ios17.0-simulator", "-swift-version", "5",
-                  "-parse-as-library", "-application-extension", "AccioPC/Utility/SessionAccio.swift",
-                  "BuildScripts/Tests/Autre.swift", "-o", ext / "ActiviteAccio")
-    ilot["lancer"]("codesign", "--force", "--sign", "-", ext)
-    ilot["lancer"]("codesign", "--force", "--sign", "-", app)
+    # Xcode crée également les métadonnées et le point d’entrée de l’autre extension.
+    vue = Path("ActiviteAccio/ActiviteAccio.swift")
+    originale = vue.read_bytes()
+    autre = tmp / "lecture"
+    autre.mkdir()
+    try:
+        vue.write_bytes(Path("BuildScripts/Tests/Autre.swift").read_bytes())
+        ilot["construire"](autre)
+    finally:
+        vue.write_bytes(originale)
     runtimes = json.loads(sim("list", "runtimes", "-j"))["runtimes"]
     ios = max((r for r in runtimes if r["isAvailable"] and r["platform"] == "iOS"),
               key=lambda r: tuple(map(int, r["version"].split("."))))
@@ -99,7 +98,7 @@ def executer(tmp):
         sim("boot", uid)
         ilot["lancer"]("xcrun", "simctl", "bootstatus", uid, "-b", delai=500)
         sim("install", uid, tmp / "session.app")
-        sim("install", uid, tmp / "seconde.app")
+        sim("install", uid, autre / "seconde.app")
         subprocess.run(["xcodebuild", "test", "-quiet", "-project", banc, "-scheme", "Fond",
                         "-destination", f"platform=iOS Simulator,id={uid}", "-parallel-testing-enabled", "NO",
                         "-resultBundlePath", resultat], check=True, timeout=800)
