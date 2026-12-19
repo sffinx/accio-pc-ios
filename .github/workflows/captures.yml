@@ -12,14 +12,36 @@ on:
   workflow_dispatch:
     inputs:
       pages:
-        description: "Pages, séparées par des espaces (voir bureauCaptureIfAsked)"
+        description: "Pages séparées par des espaces, ou activite pour tester uniquement l’activité en direct"
         default: "reglages reglages-1 ecran-1 ecran-salon ecran-portable ecran-grenier"
 
 permissions:
   contents: read
 
 jobs:
+  activite:
+    if: inputs.pages == 'activite'
+    name: Activité en direct sur simulateur
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Deux applications, une session et une installation sans extension
+        run: |
+          if ! xcrun simctl list runtimes available | grep -q '^iOS '; then
+            xcodebuild -downloadPlatform iOS
+          fi
+          python3 BuildScripts/test-ilot.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: activite-simulateur
+          path: captures/
+          retention-days: 7
   captures:
+    if: inputs.pages != 'activite'
     name: Captures simulateur
     runs-on: macos-latest
     timeout-minutes: 60
