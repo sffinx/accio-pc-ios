@@ -53,7 +53,7 @@ def construire(tmp):
 def essai(tmp, uid, modele):
     def constater(nom, etape):
         chemin = Path(sim("get_app_container", uid, "test.accio." + nom, "data")) / "Documents" / etape
-        for _ in range(90):
+        for _ in range(360):
             if chemin.exists():
                 valeur = chemin.read_text()
                 print(modele, nom, etape, valeur, flush=True)

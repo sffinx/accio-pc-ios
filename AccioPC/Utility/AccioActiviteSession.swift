@@ -49,6 +49,11 @@ struct CycleActivite {
     } ?? false
 
     @MainActor private static var derniere: Task<Void, Never>?
+    #if targetEnvironment(simulator)
+    @MainActor static func attendreOperationsDeTest() async {
+        await derniere?.value
+    }
+    #endif
     @MainActor private var cycle = CycleActivite()
     private let session = SessionAccio(ouverture: Date())
     // Accès uniquement dans la suite d’opérations ci-dessous.
