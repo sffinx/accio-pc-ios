@@ -2,17 +2,23 @@
 import ActivityKit
 import UIKit
 
+private final class EcranRotation: UIViewController {
+    var cible: UIInterfaceOrientationMask = .allButUpsideDown
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { cible }
+}
+
 @main @MainActor
 final class Sonde: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
     private let session = AccioActiviteSession()
+    private var rotationDemandee = false
     private var retour = false
     private var avecExtension: Bool { Bundle.main.bundleIdentifier != "test.accio.sans" }
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let fenetre = UIWindow(frame: UIScreen.main.bounds)
-        let controleur = UIViewController()
+        let controleur = EcranRotation()
         controleur.view.backgroundColor = UIColor(red: 0.06, green: 0.08, blue: 0.07, alpha: 1)
         fenetre.rootViewController = controleur
         fenetre.makeKeyAndVisible()
@@ -44,17 +50,25 @@ final class Sonde: UIResponder, UIApplicationDelegate {
 
     private func tourner(_ cible: UIInterfaceOrientationMask, nom: String) async {
         let resultat = URL.documentsDirectory.appendingPathComponent(nom)
-        guard let scene = window?.windowScene else {
+        guard let scene = window?.windowScene, let ecran = window?.rootViewController as? EcranRotation else {
             try? Data("Scène absente".utf8).write(to: resultat, options: .atomic)
             return
         }
+        ecran.cible = cible
+        ecran.setNeedsUpdateOfSupportedInterfaceOrientations()
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: cible)) { erreur in
-            try? Data(erreur.localizedDescription.utf8).write(to: resultat, options: .atomic)
+            // Le système peut encore signaler une erreur après avoir redimensionné la fenêtre.
+            try? Data(erreur.localizedDescription.utf8).write(to: resultat.appendingPathExtension("erreur"), options: .atomic)
         }
+        var derniere = CGSize.zero
         for _ in 0..<120 {
             try? await Task.sleep(nanoseconds: 250_000_000)
             let taille = scene.coordinateSpace.bounds.size
-            if (cible == .portrait ? taille.height > taille.width : taille.width > taille.height) {
+            defer { derniere = taille }
+            if taille == derniere, ecran.transitionCoordinator == nil,
+               (cible == .portrait ? taille.height > taille.width : taille.width > taille.height) {
+                let dimensions = "\(taille.width) × \(taille.height) pt"
+                try? Data(dimensions.utf8).write(to: resultat.appendingPathExtension("taille"), options: .atomic)
                 try? Data("ok".utf8).write(to: resultat, options: .atomic)
                 return
             }
@@ -70,6 +84,8 @@ final class Sonde: UIResponder, UIApplicationDelegate {
                 $0.activityState == .active && $0.content.state.deconnexion == nil && $0.content.staleDate == nil
             }
             if !avecExtension && !retour {
+                guard !rotationDemandee else { return }
+                rotationDemandee = true
                 await tourner(.landscapeRight, nom: "paysage")
                 await tournerApresCapture()
             } else if retour {

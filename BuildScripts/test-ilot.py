@@ -80,12 +80,14 @@ def essai(tmp, uid, modele):
     (documents / "redresser").touch()
     constater("sans", "portrait")
     capture("portrait")
-    resultat = [(documents / etape).read_text() for etape in ("paysage", "portrait")]
-    Path(f"captures/{modele}.txt").write_text("\n".join(resultat))
     sim("launch", uid, "test.accio.session")
     constater("session", "retour")
     constater("session", "fin")
-    return resultat == ["ok", "ok"]
+    etapes = ("paysage", "portrait")
+    rapport = {p.name: p.read_text() for p in documents.glob("*") if p.stem in etapes and p.is_file()}
+    print(rapport, flush=True)
+    Path(f"captures/{modele}.txt").write_text(json.dumps(rapport, ensure_ascii=False))
+    return all(rapport.get(e) == "ok" and e + ".taille" in rapport and e + ".erreur" not in rapport for e in etapes)
 
 
 def verifier(tmp):
@@ -96,12 +98,12 @@ def verifier(tmp):
               key=lambda r: tuple(map(int, r["version"].split("."))))
     types = ios["supportedDeviceTypes"]
     echecs = []
-    for modele, recherche in [("telephone", "iPhone 15 Pro Max"), ("petit", "iPhone SE"), ("tablette", "iPad mini")]:
+    formats = [("telephone", "iPhone 15 Pro Max"), ("petit", "iPhone SE"), ("tablette", "iPad mini")]
+    for modele, recherche in formats:
         candidats = [t for t in types if t["name"].startswith(recherche.split()[0])]
         appareil = next((t for t in candidats if t["name"].startswith(recherche)), None)
         if not appareil:
-            print("Modèle absent de ce simulateur", recherche)
-            continue
+            raise RuntimeError(f"Modèle absent de ce simulateur, {recherche}")
         print(ios["version"], appareil["name"], flush=True)
         uid = sim("create", "Essai-Accio-" + modele, appareil["identifier"], ios["identifier"])
         try:
