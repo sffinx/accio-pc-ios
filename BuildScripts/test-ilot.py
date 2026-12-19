@@ -90,6 +90,9 @@ def essai(tmp, uid, modele):
     sim("launch", uid, "test.accio.sans")
     constater("sans", "debut")
     capture("fin")
+    sim("launch", uid, "com.apple.Preferences")
+    constater("sans", "absence")
+    constater("sans", "fin")
 
 
 def verifier(tmp):

@@ -1,6 +1,7 @@
 import ActivityKit
 import SwiftUI
 import UIKit
+import UserNotifications
 
 @main
 struct EssaiActivite {
@@ -26,16 +27,19 @@ struct EssaiActivite {
         precondition(retour.terminer() == .fin)
         precondition(retour.premierPlan() == nil)
 
-        let session = SessionAccio(ouverture: date)
+        let session = SessionAccio()
         let fin = date.addingTimeInterval(1800)
         let absence = SessionAccio.contenu(deconnexion: fin)
         let active = SessionAccio.contenu(deconnexion: nil)
         precondition(absence.staleDate == fin && active.staleDate == nil)
         func vue(_ contenu: ActivityContent<SessionAccio.ContentState>, _ perime: Bool, _ maintenant: Date) -> AffichageSession {
-            AffichageSession(session: session, etat: contenu.state, perime: perime, maintenant: maintenant)
+            AffichageSession(etat: contenu.state, perime: perime, maintenant: maintenant)
         }
-        precondition(vue(active, false, date) == .ouverte(date))
-        precondition(vue(absence, false, date) == .enArrierePlan(fin))
+        precondition(vue(active, false, date) == .ouverte)
+        precondition(vue(active, false, date.addingTimeInterval(448)) == .ouverte)
+        precondition(vue(absence, false, date) == .ouverte)
+        precondition(vue(absence, false, fin.addingTimeInterval(-1)) == .ouverte)
+        precondition(AffichageSession.ouverte.symbole == "display" && AffichageSession.ouverte.titre == "Session ouverte")
         precondition(vue(absence, false, fin) == .incertain)
         precondition(vue(absence, true, date) == .incertain)
         precondition(vue(active, true, date) == .incertain)
@@ -43,10 +47,25 @@ struct EssaiActivite {
         let donnees = try encodeur.encode(session)
         let etat = try encodeur.encode(absence.state)
         precondition(donnees.count + etat.count < 4096)
-        for (objet, cle) in [(donnees, "ouverture"), (etat, "deconnexion")] {
-            let champs = try JSONSerialization.jsonObject(with: objet) as? [String: Any]
-            precondition(champs?.count == 1 && champs?[cle] is NSNumber)
+        let attributs = try JSONSerialization.jsonObject(with: donnees) as? [String: Any]
+        let champs = try JSONSerialization.jsonObject(with: etat) as? [String: Any]
+        precondition(attributs?.isEmpty == true)
+        precondition(champs?.count == 1 && champs?["deconnexion"] is NSNumber)
+
+        for retard in [0.0, 0.6, 125.0, 1499.0] {
+            let instant = date.addingTimeInterval(retard)
+            guard let rappel = RappelSession.demande(fin: fin, maintenant: instant),
+                  let alarme = rappel.trigger as? UNTimeIntervalNotificationTrigger else {
+                fatalError("Rappel manquant")
+            }
+            precondition(!alarme.repeats && rappel.identifier == RappelSession.identifiant)
+            precondition(abs(alarme.timeInterval + retard - 1500) < 0.001)
+            precondition(rappel.content.userInfo.isEmpty && !rappel.content.title.isEmpty)
         }
+        for retard in [1500.0, 1740.0, 1800.0] {
+            precondition(RappelSession.demande(fin: fin, maintenant: date.addingTimeInterval(retard)) == nil)
+        }
+        print("Rappel unique à cinq minutes de la fermeture, sans envoi tardif.")
     }
 
     @MainActor static func planche(_ etat: AffichageSession, taille: DynamicTypeSize) -> some View {
@@ -101,30 +120,29 @@ struct EssaiActivite {
         print("Flamme \(echelle)×, bornes \(gauche)...\(droite) et \(haut)...\(bas) dans \(largeur) × \(hauteur) pixels.")
     }
 
-    // Mesurer le bas de l’encre des deux textes sur l’unique ligne.
-    // L’arrondi des glyphes peut dépasser légèrement la ligne de base.
-    @MainActor static func ecart(_ etat: AffichageSession, largeur: CGFloat,
-                                 taille: DynamicTypeSize, echelle: CGFloat) -> CGFloat {
-        let vue = BasIlotSession(etat: etat).environment(\.dynamicTypeSize, taille).frame(width: largeur)
-        let rendu = ImageRenderer(content: vue)
-        rendu.scale = echelle
-        guard let image = rendu.cgImage else { fatalError("Détails indisponibles") }
-        let rgba = pixels(image)
-        var titre = -1, temps = -1
-        for y in 0..<image.height {
-            for x in 0..<image.width {
-                let i = (y * image.width + x) * 4
-                if rgba[i+3] < 128 { continue }
-                precondition(x >= Int(5 * echelle) && x < image.width - Int(5 * echelle), "Marge latérale perdue")
-                if rgba[i+1] > rgba[i] {
-                    temps = y
-                } else {
-                    titre = y
+    @MainActor static func verifierStabilite(_ etats: [AffichageSession], largeur: CGFloat,
+                                             taille: DynamicTypeSize, echelle: CGFloat) {
+        func dessin(_ etat: AffichageSession) -> [UInt8] {
+            let contenu = VStack {
+                SymboleSession(etat: etat)
+                BasIlotSession(etat: etat)
+                CarteSession(etat: etat)
+            }.environment(\.dynamicTypeSize, taille).frame(width: largeur)
+            let rendu = ImageRenderer(content: contenu)
+            rendu.scale = echelle
+            guard let image = rendu.cgImage else { fatalError("Détails indisponibles") }
+            let rgba = pixels(image)
+            var encre = false
+            for y in 0..<image.height {
+                for x in 0..<image.width where rgba[(y * image.width + x) * 4 + 3] >= 128 {
+                    precondition(x >= Int(5 * echelle) && x < image.width - Int(5 * echelle), "Marge latérale perdue")
+                    encre = true
                 }
             }
+            precondition(encre)
+            return rgba
         }
-        precondition(titre >= 0 && temps >= 0, "Texte ou temps absent")
-        return CGFloat(abs(titre - temps)) / echelle
+        precondition(dessin(etats[0]) == dessin(etats[1]), "Transition parasite au passage en arrière-plan")
     }
 
     @MainActor static func main() throws {
@@ -133,22 +151,18 @@ struct EssaiActivite {
         let maintenant = Date()
         try verifierCycle(maintenant)
         let cible = URL(fileURLWithPath: CommandLine.arguments[1])
-        let etats: [AffichageSession] = [.ouverte(maintenant.addingTimeInterval(-28425)),
-                                       .enArrierePlan(maintenant.addingTimeInterval(1476)), .incertain]
+        let etats = [nil, maintenant.addingTimeInterval(1800), maintenant].map {
+            AffichageSession(etat: .init(deconnexion: $0), perime: false, maintenant: maintenant)
+        }
+        precondition(etats == [.ouverte, .ouverte, .incertain])
         var maximum: CGFloat = 0
-        var ecartMax: CGFloat = 0
         var horsLimites = 0
         for (index, etat) in etats.enumerated() {
             for taille: DynamicTypeSize in [.small, .large, .xxxLarge, .accessibility5] {
-                if etat != .incertain {
+                if index == 0 {
                     for largeur: CGFloat in [228, 268, 300, 344, 370] {
                         for echelle: CGFloat in [2, 3] {
-                            let distance = ecart(etat, largeur: largeur, taille: taille, echelle: echelle)
-                            ecartMax = max(ecartMax, distance)
-                            if distance > 1 {
-                                let detail = "Écart \(distance) pt à \(largeur) pt, \(taille), \(echelle)×\n"
-                                FileHandle.standardError.write(Data(detail.utf8))
-                            }
+                            verifierStabilite(etats, largeur: largeur, taille: taille, echelle: echelle)
                         }
                     }
                 }
@@ -175,8 +189,7 @@ struct EssaiActivite {
             try png.write(to: cible.appendingPathComponent("activite-\(index).png"))
         }
         precondition(horsLimites == 0, "\(horsLimites) cartes hors limites")
-        precondition(ecartMax <= 1, "Compteur décalé de \(ecartMax) points")
-        print("80 alignements, écart maximal \(ecartMax) pt.")
+        print("40 comparaisons identiques au pixel près entre premier plan et arrière-plan.")
         print("Cycle, confidentialité, 96 cartes et 3 planches de l’activité vérifiés. Hauteur maximale \(maximum) pt.")
     }
 }

@@ -60,64 +60,15 @@ struct DetailsSession: View {
     @Environment(\.accessibilityReduceMotion) private var reduire
     @Environment(\.isLuminanceReduced) private var veille
 
-    // Le système fait avancer les chiffres, même lorsque l’app est suspendue.
-    @ViewBuilder private var compteur: some View {
-        switch etat {
-        case .ouverte(let ouverture):
-            Text(timerInterval: ouverture...Date.distantFuture, countsDown: false)
-                .accessibilityLabel("Durée de la session")
-        case .enArrierePlan(let fin):
-            Text(timerInterval: min(Date(), fin)...fin, countsDown: true, showsHours: false)
-                .accessibilityLabel("Temps avant la déconnexion")
-        case .incertain:
-            EmptyView()
-        }
-    }
-
-    private var temps: some View {
-        // Réserver la largeur en chiffres tabulaires évite un déplacement à 59:59.
-        Text(etat.avecHeures ? "0:00:00" : "00:00")
-            .hidden()
-            .overlay { compteur.multilineTextAlignment(.trailing) }
-            .font(.title3.weight(.semibold).monospacedDigit())
-            .foregroundStyle(CouleurSession.accent)
-            .fixedSize()
-    }
-
-    private func ligne(_ libelle: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text(libelle).font(.headline).foregroundStyle(.white)
-                .fixedSize().accessibilityLabel(etat.titre)
-            Spacer(minLength: 8)
-            temps
-        }
-    }
-
     var body: some View {
-        Group {
-            if etat == .incertain {
-                Text(etat.titre).font(.headline).foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                // Préserver la ligne de base et le compteur, même en largeur réduite.
-                ViewThatFits(in: .horizontal) {
-                    ligne(etat.titre)
-                    ligne(etat.avecHeures ? "Durée" : "Fin dans")
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                }
-            }
-        }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .contentTransition(reduire || veille ? .identity : .opacity)
-        .animation(reduire || veille ? nil : .easeOut(duration: 0.2), value: etat.titre)
-    }
-}
-
-private extension AffichageSession {
-    var avecHeures: Bool {
-        if case .ouverte = self { return true }
-        return false
+        Text(etat.titre)
+            .font(.headline)
+            .foregroundStyle(.white)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .contentTransition(reduire || veille ? .identity : .opacity)
+            .animation(reduire || veille ? nil : .easeOut(duration: 0.2), value: etat)
     }
 }
 
@@ -126,7 +77,7 @@ struct BasIlotSession: View {
 
     var body: some View {
         // Le masque intérieur de la capsule remonte dans les deux coins.
-        // Garder les pieds des lettres et des chiffres dans sa partie droite.
+        // Garder les pieds des lettres dans sa partie droite.
         DetailsSession(etat: etat)
             .padding(.horizontal, 6)
             .padding(.vertical, 4)

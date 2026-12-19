@@ -3,7 +3,7 @@ import SwiftUI
 import WidgetKit
 
 private func affichage(_ contexte: ActivityViewContext<SessionAccio>) -> AffichageSession {
-    AffichageSession(session: contexte.attributes, etat: contexte.state, perime: contexte.isStale)
+    AffichageSession(etat: contexte.state, perime: contexte.isStale)
 }
 
 @main

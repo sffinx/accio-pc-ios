@@ -1,10 +1,9 @@
 import ActivityKit
 import Foundation
 
-// Seules ces deux dates peuvent quitter l’app pour l’écran verrouillé.
+// Seule l’échéance permet de ne plus annoncer une session ouverte si l’app
+// a été suspendue. La durée de la session n’est pas transmise au widget.
 struct SessionAccio: ActivityAttributes {
-    let ouverture: Date
-
     struct ContentState: Codable, Hashable {
         let deconnexion: Date?
     }
@@ -15,24 +14,17 @@ struct SessionAccio: ActivityAttributes {
 }
 
 enum AffichageSession: Equatable {
-    case ouverte(Date)
-    case enArrierePlan(Date)
+    case ouverte
     case incertain
 
-    init(session: SessionAccio, etat: SessionAccio.ContentState, perime: Bool, maintenant: Date = Date()) {
-        if perime {
-            self = .incertain
-        } else if let fin = etat.deconnexion {
-            self = fin > maintenant ? .enArrierePlan(fin) : .incertain
-        } else {
-            self = .ouverte(session.ouverture)
-        }
+    init(etat: SessionAccio.ContentState, perime: Bool, maintenant: Date = Date()) {
+        let echue = etat.deconnexion.map { $0 <= maintenant } ?? false
+        self = perime || echue ? .incertain : .ouverte
     }
 
     var titre: String {
         switch self {
         case .ouverte: return "Session ouverte"
-        case .enArrierePlan: return "Déconnexion dans"
         case .incertain: return "État à vérifier"
         }
     }
@@ -40,7 +32,6 @@ enum AffichageSession: Equatable {
     var symbole: String {
         switch self {
         case .ouverte: return "display"
-        case .enArrierePlan: return "clock"
         case .incertain: return "questionmark.circle"
         }
     }
@@ -48,7 +39,6 @@ enum AffichageSession: Equatable {
     var descriptionCourte: String {
         switch self {
         case .ouverte: return "Accio PC, session ouverte"
-        case .enArrierePlan: return "Accio PC, déconnexion programmée"
         case .incertain: return "Accio PC, état à vérifier"
         }
     }
