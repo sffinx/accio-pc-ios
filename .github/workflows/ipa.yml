@@ -84,11 +84,20 @@ jobs:
           print(f"Version {version} (publiée avant : {published or 'aucune'})")
           PY
 
-      - name: Download iOS platform
-        # Only the simulator runtime is downloaded here; a device (iphoneos) build uses the
-        # SDK bundled with Xcode. It fails at times ("Unable to connect to simulator").
+      - name: Vérifier les vues et l’extension pour iOS 17
         run: |
-          xcodebuild -downloadPlatform iOS || echo "::warning::xcodebuild -downloadPlatform iOS a échoué (simulateur seulement), compilation iphoneos poursuivie"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun swiftc -typecheck -parse-as-library -application-extension -sdk "$SDK" -target arm64-apple-ios17.0 \
+            AccioPC/Utility/SessionAccio.swift ActiviteAccio/*.swift
+          xcrun swiftc -typecheck -parse-as-library -sdk "$SDK" -target arm64-apple-ios17.0 \
+            AccioPC/Utility/{SessionAccio,AccioActiviteSession}.swift ActiviteAccio/VuesSession.swift BuildScripts/Tests/activite.swift
+
+      - name: Préparer le simulateur des rendus
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if ! xcrun simctl list runtimes available | grep '^iOS '; then
+            xcodebuild -downloadPlatform iOS
+          fi
 
       - name: Précision et stabilité des dégradés
         run: |
