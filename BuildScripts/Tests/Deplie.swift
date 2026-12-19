@@ -17,14 +17,8 @@ final class Deplie: XCTestCase {
         fond.launch()
         sleep(15)
         photo("compact")
-        for (i, position) in [0.327, 0.673].enumerated() {
-            let origine = fond.coordinate(withNormalizedOffset: .zero)
-            let point = origine.withOffset(CGVector(dx: fond.frame.width * position, dy: 30))
-            point.press(forDuration: 1.15)
-            sleep(1)
-            photo("appui-\(i)")
-            sleep(6)
-        }
+        // Capturer la carte avant le premier appui. L’îlot déplié peut
+        // rester ouvert et un second appui lancerait déjà la session.
         let debut = fond.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.005))
         let fin = fond.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.92))
         debut.press(forDuration: 0.15, thenDragTo: fin)
@@ -45,9 +39,7 @@ final class Deplie: XCTestCase {
         origine.withOffset(CGVector(dx: fond.frame.width * 0.327, dy: 30)).press(forDuration: 1.15)
         sleep(1)
         photo("avant-retour")
-        let systeme = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let point = systeme.coordinate(withNormalizedOffset: .zero)
-        point.withOffset(CGVector(dx: fond.frame.width - 53, dy: 86)).tap()
+        origine.withOffset(CGVector(dx: fond.frame.width - 53, dy: 86)).tap()
         sleep(4)
         photo("retour")
         XCTAssertTrue(session.wait(for: .runningForeground, timeout: 10))
