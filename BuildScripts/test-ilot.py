@@ -19,12 +19,15 @@ def sim(*args):
 
 def construire(tmp):
     sdk = lancer("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
-    swift = ["xcrun", "swiftc", "-sdk", sdk, "-target", platform.machine() + "-apple-ios17.0-simulator",
+    swift = ["xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk, "-target", platform.machine() + "-apple-ios17.0-simulator",
              "-swift-version", "5", "-parse-as-library", "AccioPC/Utility/SessionAccio.swift"]
     lancer(*swift, "AccioPC/Utility/AccioActiviteSession.swift", "BuildScripts/Tests/sonde-ilot.swift",
            "-o", tmp / "Sonde")
-    lancer(*swift, "-application-extension", "ActiviteAccio/VuesSession.swift", "ActiviteAccio/ActiviteAccio.swift",
-           "-o", tmp / "ActiviteAccio")
+    # Utiliser l’extension assemblée par la vraie cible, métadonnées comprises.
+    subprocess.run(["xcodebuild", "-quiet", "-project", "AccioPC.xcodeproj", "-target", "ActiviteAccio",
+                    "-configuration", "Release", "-sdk", "iphonesimulator", "ARCHS=" + platform.machine(),
+                    "CONFIGURATION_BUILD_DIR=" + str(tmp), "CODE_SIGNING_ALLOWED=NO", "DEVELOPMENT_TEAM=",
+                    "build"], check=True, timeout=360)
     for nom in ("session", "seconde", "sans"):
         app = tmp / f"{nom}.app"
         app.mkdir()
@@ -39,14 +42,10 @@ def construire(tmp):
         shutil.copy2(tmp / "Sonde", app / "Sonde")
         if nom != "sans":
             ext = app / "PlugIns/ActiviteAccio.appex"
-            ext.mkdir(parents=True)
-            widget = plistlib.loads(Path("ActiviteAccio/Info.plist").read_bytes())
-            widget.update(CFBundleExecutable="ActiviteAccio", CFBundleName="ActiviteAccio",
-                          CFBundleIdentifier=identifiant + ".activite", CFBundleVersion="1",
-                          CFBundleShortVersionString="1.0", MinimumOSVersion="17.0", UIDeviceFamily=[1, 2],
-                          CFBundleSupportedPlatforms=["iPhoneSimulator"])
+            shutil.copytree(tmp / "ActiviteAccio.appex", ext)
+            widget = plistlib.loads((ext / "Info.plist").read_bytes())
+            widget.update(CFBundleIdentifier=identifiant + ".activite", CFBundleShortVersionString="1.0")
             (ext / "Info.plist").write_bytes(plistlib.dumps(widget))
-            shutil.copy2(tmp / "ActiviteAccio", ext / "ActiviteAccio")
             lancer("codesign", "--force", "--sign", "-", ext)
         lancer("codesign", "--force", "--sign", "-", app)
 
@@ -65,7 +64,7 @@ def essai(tmp, uid, modele):
         raise TimeoutError(f"{nom}, étape {etape} sans résultat")
 
     def capture(nom):
-        time.sleep(2)
+        time.sleep(8)
         sim("io", uid, "screenshot", f"captures/{modele}-{nom}.png")
 
     for nom in ("session", "seconde", "sans"):
@@ -75,11 +74,15 @@ def essai(tmp, uid, modele):
     sim("launch", uid, "com.apple.Preferences")
     capture("compact")
     constater("session", "absence")
+    if modele == "telephone":
+        capture("compact-stable")
     sim("launch", uid, "test.accio.seconde")
     constater("seconde", "debut")
     sim("launch", uid, "com.apple.Preferences")
     capture("partage")
     constater("seconde", "absence")
+    if modele == "telephone":
+        capture("partage-stable")
     for nom in ("session", "seconde"):
         sim("launch", uid, "test.accio." + nom)
         constater(nom, "retour")
@@ -104,7 +107,16 @@ def verifier(tmp):
         try:
             sim("boot", uid)
             sim("bootstatus", uid, "-b")
-            essai(tmp, uid, modele)
+            filtre = ('process == "ActiviteAccio" OR (eventMessage CONTAINS[c] "test.accio." '
+                      'AND (process == "chronod" OR process == "liveactivitiesd" OR process == "SpringBoard"))')
+            with Path(f"captures/{modele}.log").open("w") as flux:
+                traces = subprocess.Popen(["xcrun", "simctl", "spawn", uid, "log", "stream", "--style", "compact",
+                                           "--level", "info", "--predicate", filtre], stdout=flux)
+                try:
+                    essai(tmp, uid, modele)
+                finally:
+                    traces.terminate()
+                    traces.wait(timeout=15)
         finally:
             etat = json.loads(sim("list", "devices", "-j"))["devices"][ios["identifier"]]
             if any(d["udid"] == uid and d["state"] == "Booted" for d in etat):
