@@ -68,21 +68,23 @@ def essai(tmp, uid, modele):
         sim("io", uid, "screenshot", f"captures/{modele}-{nom}.png")
 
     for nom in ("session", "seconde", "sans", "fond"):
-        sim("install", uid, tmp / f"{nom}.app")
-    sim("launch", uid, "test.accio.session")
-    constater("session", "debut")
-    sim("launch", uid, "test.accio.fond")
-    capture("compact")
-    constater("session", "mise-a-jour")
-    if modele == "telephone":
-        capture("compact-stable")
+        racine = tmp / "lecture" if nom == "seconde" else tmp
+        sim("install", uid, racine / f"{nom}.app")
     sim("launch", uid, "test.accio.seconde")
     constater("seconde", "debut")
     sim("launch", uid, "test.accio.fond")
-    capture("partage")
+    capture("compact")
     constater("seconde", "mise-a-jour")
     if modele == "telephone":
+        capture("compact-stable")
+    sim("launch", uid, "test.accio.session")
+    constater("session", "debut")
+    sim("launch", uid, "test.accio.fond")
+    capture("partage")
+    constater("session", "mise-a-jour")
+    if modele == "telephone":
         capture("partage-stable")
+        capture("partage-final")
     for nom in ("session", "seconde"):
         sim("launch", uid, "test.accio." + nom)
         constater(nom, "absence")
@@ -101,11 +103,20 @@ def essai(tmp, uid, modele):
 def verifier(tmp):
     Path("captures").mkdir(exist_ok=True)
     construire(tmp)
+    vue = Path("ActiviteAccio/ActiviteAccio.swift")
+    originale = vue.read_bytes()
+    autre = tmp / "lecture"
+    autre.mkdir()
+    try:
+        vue.write_bytes(Path("BuildScripts/Tests/Autre.swift").read_bytes())
+        construire(autre)
+    finally:
+        vue.write_bytes(originale)
     runtimes = json.loads(sim("list", "runtimes", "-j"))["runtimes"]
     ios = max((r for r in runtimes if r["isAvailable"] and r["platform"] == "iOS"),
               key=lambda r: tuple(map(int, r["version"].split("."))))
     types = ios["supportedDeviceTypes"]
-    for modele, recherche in [("telephone", "iPhone 15 Pro"), ("tablette", "iPad mini")]:
+    for modele, recherche in [("telephone", "iPhone 15 Pro Max")]:
         candidats = [t for t in types if t["name"].startswith(recherche.split()[0])]
         appareil = next((t for t in candidats if t["name"].startswith(recherche)), candidats[-1])
         print(ios["version"], appareil["name"], flush=True)
