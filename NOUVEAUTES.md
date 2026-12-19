@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.26-alpha
+
+- Dans la Dynamic Island dépliée, le nom Accio PC et le compteur restent à distance des coins arrondis.
+
 ## 0.17.25-alpha
 
 - Retrouvez votre session depuis l’écran verrouillé ou la Dynamic Island. Quand vous quittez Accio PC sans vous déconnecter, un décompte indique le temps restant avant la déconnexion automatique.

@@ -123,6 +123,18 @@ private extension AffichageSession {
     }
 }
 
+struct BasIlotSession: View {
+    let etat: AffichageSession
+
+    var body: some View {
+        // Le masque intérieur de la capsule remonte dans les deux coins.
+        // Garder les pieds des lettres et des chiffres dans sa partie droite.
+        DetailsSession(etat: etat)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+    }
+}
+
 struct CarteSession: View {
     let etat: AffichageSession
     @Environment(\.dynamicTypeSize) private var taille

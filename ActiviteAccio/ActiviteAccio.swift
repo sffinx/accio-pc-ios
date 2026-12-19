@@ -23,7 +23,7 @@ struct ActiviteAccio: Widget {
                     SymboleSession(etat: etat).accessibilityHidden(true)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    DetailsSession(etat: etat).padding(.top, 4)
+                    BasIlotSession(etat: etat)
                 }
             } compactLeading: {
                 FlammeSession().accessibilityHidden(true)

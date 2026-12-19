@@ -61,7 +61,7 @@ struct EssaiActivite {
             }
             VStack(spacing: 4) {
                 HStack { FlammeSession(); Spacer(); SymboleSession(etat: etat) }
-                DetailsSession(etat: etat).padding(.top, 4)
+                BasIlotSession(etat: etat)
             }.padding(16).frame(width: 300).background(.black, in: RoundedRectangle(cornerRadius: 28))
             CarteSession(etat: etat).frame(width: 288)
                 .background(CouleurSession.atre, in: RoundedRectangle(cornerRadius: 22))
