@@ -75,13 +75,21 @@ struct EssaiActivite {
         let cible = URL(fileURLWithPath: CommandLine.arguments[1])
         let etats: [AffichageSession] = [.ouverte(maintenant.addingTimeInterval(-28425)),
                                        .enArrierePlan(maintenant.addingTimeInterval(1476)), .incertain]
+        var maximum: CGFloat = 0
+        var horsLimites = 0
         for (index, etat) in etats.enumerated() {
             for taille: DynamicTypeSize in [.small, .large, .xxxLarge, .accessibility5] {
                 for largeur: CGFloat in [268, 288, 320, 361, 398, 430, 512, 720] {
                     let carte = CarteSession(etat: etat).environment(\.dynamicTypeSize, taille)
                     let mesure = ImageRenderer(content: carte.frame(width: largeur))
                     guard let image = mesure.uiImage else { fatalError("Rendu de la carte indisponible") }
-                    precondition(image.size.height <= 160 && image.size.height > 32, "Hauteur de carte incorrecte")
+                    maximum = max(maximum, image.size.height)
+                    if image.size.height > 160 || image.size.height <= 32 {
+                        horsLimites += 1
+                        let detail = "Carte \(index), \(taille), \(largeur) pt, hauteur \(image.size.height) pt\n"
+                        FileHandle.standardError.write(Data(detail.utf8))
+                        try image.pngData()?.write(to: cible.appendingPathComponent("hors-limites-\(horsLimites).png"))
+                    }
                 }
             }
             let vues = HStack(alignment: .top, spacing: 16) {
@@ -93,6 +101,7 @@ struct EssaiActivite {
             guard let png = rendu.uiImage?.pngData() else { fatalError("Planche indisponible") }
             try png.write(to: cible.appendingPathComponent("activite-\(index).png"))
         }
-        print("Cycle, confidentialité, 96 cartes et 3 planches de l’activité vérifiés.")
+        precondition(horsLimites == 0, "\(horsLimites) cartes hors limites")
+        print("Cycle, confidentialité, 96 cartes et 3 planches de l’activité vérifiés. Hauteur maximale \(maximum) pt.")
     }
 }

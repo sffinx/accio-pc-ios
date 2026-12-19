@@ -57,12 +57,12 @@ struct DetailsSession: View {
     @Environment(\.isLuminanceReduced) private var veille
 
     private var titre: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(etat.titre).font(.headline).foregroundStyle(.white)
-            Text("Accio PC").font(.caption).foregroundStyle(.white.opacity(0.82))
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
+        Text(etat.titre).font(.headline).foregroundStyle(.white)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var marque: some View {
+        Text("Accio PC").font(.caption).foregroundStyle(.white.opacity(0.82))
     }
 
     // Le système fait avancer les chiffres, même lorsque l’app est suspendue.
@@ -92,13 +92,22 @@ struct DetailsSession: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
-                titre.fixedSize()
+                VStack(alignment: .leading, spacing: 2) {
+                    titre
+                    marque
+                }.fixedSize()
                 Spacer(minLength: 0)
                 if etat != .incertain { temps }
             }
+            // En gros caractères, donner toute la première ligne au statut.
+            // La durée partage alors la seconde ligne avec le nom de l’app.
             VStack(alignment: .leading, spacing: 4) {
                 titre
-                if etat != .incertain { temps }
+                HStack(spacing: 6) {
+                    marque.lineLimit(1).minimumScaleFactor(0.75)
+                    Spacer(minLength: 0)
+                    if etat != .incertain { temps }
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -116,6 +125,7 @@ private extension AffichageSession {
 
 struct CarteSession: View {
     let etat: AffichageSession
+    @Environment(\.dynamicTypeSize) private var taille
 
     var body: some View {
         HStack(spacing: 12) {
@@ -123,6 +133,6 @@ struct CarteSession: View {
             DetailsSession(etat: etat)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, taille.isAccessibilitySize ? 8 : 12)
     }
 }

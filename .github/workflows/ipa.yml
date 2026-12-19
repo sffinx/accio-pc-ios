@@ -109,7 +109,7 @@ jobs:
         run: python3 BuildScripts/test-rendu.py
 
       - name: Planches des composants iOS
-        if: github.event_name == 'workflow_dispatch'
+        if: always() && github.event_name == 'workflow_dispatch' && hashFiles('build/rendu-ios/*.png') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rendu-ios
