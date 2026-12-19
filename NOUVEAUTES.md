@@ -4,9 +4,8 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 
 ## 0.17.26-alpha
 
-- Dans la Dynamic Island dépliée, le nom Accio PC et le compteur restent à distance des coins arrondis.
+- Dans la Dynamic Island dépliée et sur l’écran verrouillé, seuls l’état de la session et le temps utile s’affichent, sur une même ligne.
 - Quand plusieurs activités se partagent la Dynamic Island, la flamme est centrée dans sa bulle.
-- Sur l’écran verrouillé et dans la Dynamic Island, le compteur s’aligne sur son libellé, même en grands caractères.
 
 ## 0.17.25-alpha
 

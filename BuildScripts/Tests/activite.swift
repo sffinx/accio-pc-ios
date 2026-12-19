@@ -101,8 +101,8 @@ struct EssaiActivite {
         print("Flamme \(echelle)×, bornes \(gauche)...\(droite) et \(haut)...\(bas) dans \(largeur) × \(hauteur) pixels.")
     }
 
-    // Mesurer le bas de l’encre des deux textes. La marque, plus bas, est
-    // séparée par une rangée vide. Les glyphes ronds peuvent dépasser la ligne.
+    // Mesurer le bas de l’encre des deux textes sur l’unique ligne.
+    // L’arrondi des glyphes peut dépasser légèrement la ligne de base.
     @MainActor static func ecart(_ etat: AffichageSession, largeur: CGFloat,
                                  taille: DynamicTypeSize, echelle: CGFloat) -> CGFloat {
         let vue = BasIlotSession(etat: etat).environment(\.dynamicTypeSize, taille).frame(width: largeur)
@@ -110,9 +110,8 @@ struct EssaiActivite {
         rendu.scale = echelle
         guard let image = rendu.cgImage else { fatalError("Détails indisponibles") }
         let rgba = pixels(image)
-        var titre = -1, temps = -1, deuxiemeLigne = false
+        var titre = -1, temps = -1
         for y in 0..<image.height {
-            var blanc = false
             for x in 0..<image.width {
                 let i = (y * image.width + x) * 4
                 if rgba[i+3] < 128 { continue }
@@ -120,11 +119,9 @@ struct EssaiActivite {
                 if rgba[i+1] > rgba[i] {
                     temps = y
                 } else {
-                    blanc = true
+                    titre = y
                 }
             }
-            if blanc && !deuxiemeLigne { titre = y }
-            if !blanc && titre >= 0 { deuxiemeLigne = true }
         }
         precondition(titre >= 0 && temps >= 0, "Texte ou temps absent")
         return CGFloat(abs(titre - temps)) / echelle

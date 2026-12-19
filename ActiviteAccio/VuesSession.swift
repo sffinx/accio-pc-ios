@@ -60,10 +60,6 @@ struct DetailsSession: View {
     @Environment(\.accessibilityReduceMotion) private var reduire
     @Environment(\.isLuminanceReduced) private var veille
 
-    private var marque: some View {
-        Text("Accio PC").font(.caption).foregroundStyle(.white.opacity(0.82))
-    }
-
     // Le système fait avancer les chiffres, même lorsque l’app est suspendue.
     @ViewBuilder private var compteur: some View {
         switch etat {
@@ -98,20 +94,19 @@ struct DetailsSession: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        Group {
             if etat == .incertain {
                 Text(etat.titre).font(.headline).foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                // Le nom de l’app n’entre jamais dans l’alignement du temps.
+                // Préserver la ligne de base et le compteur, même en largeur réduite.
                 ViewThatFits(in: .horizontal) {
                     ligne(etat.titre)
                     ligne(etat.avecHeures ? "Durée" : "Fin dans")
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
             }
-            marque
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .contentTransition(reduire || veille ? .identity : .opacity)
