@@ -7,7 +7,9 @@ import UserNotifications
 final class Sonde: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
     private let session = AccioActiviteSession()
-    private var retour = false
+    private var echeance: Date?
+    private var tache = UIBackgroundTaskIdentifier.invalid
+    private var fond: Bool { Bundle.main.bundleIdentifier == "test.accio.fond" }
     private var avecExtension: Bool { Bundle.main.bundleIdentifier != "test.accio.sans" }
 
     func application(_ application: UIApplication,
@@ -18,7 +20,7 @@ final class Sonde: UIResponder, UIApplicationDelegate {
         fenetre.rootViewController = controleur
         fenetre.makeKeyAndVisible()
         window = fenetre
-        AccioActiviteSession.nettoyerAuLancement()
+        if !fond { AccioActiviteSession.nettoyerAuLancement() }
         return true
     }
 
@@ -58,9 +60,23 @@ final class Sonde: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
+        guard !fond else { return }
         Task { @MainActor in
-            // Autorisation silencieuse réservée au banc de simulateur.
-            if !retour {
+            let retour = echeance != nil
+            if let date = echeance {
+                // Lire l’état persistant avant tout appel à premierPlan ou terminer.
+                // Le système n’a pas à garder la sonde active pour ces lectures.
+                await constater("absence", fin: date) {
+                    guard let fin = $0.content.state.deconnexion, let limite = $0.content.staleDate else { return false }
+                    return abs(fin.timeIntervalSince(date)) < 0.1 && abs(limite.timeIntervalSince(date)) < 0.1
+                }
+                if !avecExtension {
+                    session.terminer()
+                    await constater("fin") { _ in false }
+                    return
+                }
+            } else {
+                // Autorisation silencieuse réservée au banc de simulateur.
                 do {
                     _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.provisional, .alert])
                 } catch {
@@ -80,20 +96,26 @@ final class Sonde: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
-        retour = true
-        let tache = application.beginBackgroundTask(expirationHandler: nil)
+        guard !fond, echeance == nil else { return }
+        tache = application.beginBackgroundTask(withName: "Actualisation de la session") { [weak self] in
+            self?.finDeTache("Délai système dépassé avant la réponse")
+        }
         let date = Date().addingTimeInterval(1800)
+        echeance = date
         session.arrierePlan(jusqua: date)
         Task { @MainActor in
-            defer { if tache != .invalid { application.endBackgroundTask(tache) } }
-            await constater("absence", fin: date) {
-                guard let fin = $0.content.state.deconnexion, let limite = $0.content.staleDate else { return false }
-                return abs(fin.timeIntervalSince(date)) < 0.1 && abs(limite.timeIntervalSince(date)) < 0.1
-            }
-            if !avecExtension {
-                session.terminer()
-                await constater("fin") { _ in false }
-            }
+            await AccioActiviteSession.attendreOperationsDeTest()
+            finDeTache("ok")
+        }
+    }
+
+    private func finDeTache(_ resultat: String) {
+        guard tache != .invalid else { return }
+        defer { UIApplication.shared.endBackgroundTask(tache); tache = .invalid }
+        do {
+            try Data(resultat.utf8).write(to: URL.documentsDirectory.appendingPathComponent("mise-a-jour"), options: .atomic)
+        } catch {
+            fatalError("Écriture du résultat impossible \(error)")
         }
     }
 }

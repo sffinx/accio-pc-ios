@@ -28,7 +28,7 @@ def construire(tmp):
                     "-configuration", "Release", "-sdk", "iphonesimulator", "ARCHS=" + platform.machine(),
                     "CONFIGURATION_BUILD_DIR=" + str(tmp), "CODE_SIGNING_ALLOWED=NO", "DEVELOPMENT_TEAM=",
                     "build"], check=True, timeout=360)
-    for nom in ("session", "seconde", "sans"):
+    for nom in ("session", "seconde", "sans", "fond"):
         app = tmp / f"{nom}.app"
         app.mkdir()
         identifiant = f"test.accio.{nom}"
@@ -40,7 +40,7 @@ def construire(tmp):
                     "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"])
         (app / "Info.plist").write_bytes(plistlib.dumps(info))
         shutil.copy2(tmp / "Sonde", app / "Sonde")
-        if nom != "sans":
+        if nom in ("session", "seconde"):
             ext = app / "PlugIns/ActiviteAccio.appex"
             shutil.copytree(tmp / "ActiviteAccio.appex", ext)
             widget = plistlib.loads((ext / "Info.plist").read_bytes())
@@ -67,30 +67,33 @@ def essai(tmp, uid, modele):
         time.sleep(8)
         sim("io", uid, "screenshot", f"captures/{modele}-{nom}.png")
 
-    for nom in ("session", "seconde", "sans"):
+    for nom in ("session", "seconde", "sans", "fond"):
         sim("install", uid, tmp / f"{nom}.app")
     sim("launch", uid, "test.accio.session")
     constater("session", "debut")
-    sim("launch", uid, "com.apple.Preferences")
+    sim("launch", uid, "test.accio.fond")
     capture("compact")
-    constater("session", "absence")
+    constater("session", "mise-a-jour")
     if modele == "telephone":
         capture("compact-stable")
     sim("launch", uid, "test.accio.seconde")
     constater("seconde", "debut")
-    sim("launch", uid, "com.apple.Preferences")
+    sim("launch", uid, "test.accio.fond")
     capture("partage")
-    constater("seconde", "absence")
+    constater("seconde", "mise-a-jour")
     if modele == "telephone":
         capture("partage-stable")
     for nom in ("session", "seconde"):
         sim("launch", uid, "test.accio." + nom)
+        constater(nom, "absence")
         constater(nom, "retour")
         constater(nom, "fin")
     sim("launch", uid, "test.accio.sans")
     constater("sans", "debut")
     capture("fin")
-    sim("launch", uid, "com.apple.Preferences")
+    sim("launch", uid, "test.accio.fond")
+    constater("sans", "mise-a-jour")
+    sim("launch", uid, "test.accio.sans")
     constater("sans", "absence")
     constater("sans", "fin")
 
