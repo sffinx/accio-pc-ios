@@ -2,6 +2,10 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.27-alpha
+
+- Quand vous passez en arrière-plan, la Dynamic Island affiche directement l’horloge. Un appui prolongé indique le temps restant avant la déconnexion.
+
 ## 0.17.26-alpha
 
 - Dans la Dynamic Island dépliée et sur l’écran verrouillé, seuls l’état de la session et le temps utile s’affichent, sur une même ligne.

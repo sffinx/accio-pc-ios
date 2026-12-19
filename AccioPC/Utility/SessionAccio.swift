@@ -15,7 +15,7 @@ struct SessionAccio: ActivityAttributes {
 }
 
 enum AffichageSession: Equatable {
-    case ouverte(Date)
+    case duree(Date)
     case enArrierePlan(Date)
     case incertain
 
@@ -25,13 +25,13 @@ enum AffichageSession: Equatable {
         } else if let fin = etat.deconnexion {
             self = fin > maintenant ? .enArrierePlan(fin) : .incertain
         } else {
-            self = .ouverte(session.ouverture)
+            self = .duree(session.ouverture)
         }
     }
 
     var titre: String {
         switch self {
-        case .ouverte: return "Session ouverte"
+        case .duree: return "Durée de session"
         case .enArrierePlan: return "Déconnexion dans"
         case .incertain: return "État à vérifier"
         }
@@ -39,15 +39,16 @@ enum AffichageSession: Equatable {
 
     var symbole: String {
         switch self {
-        case .ouverte: return "display"
-        case .enArrierePlan: return "clock"
+        // iOS peut exposer le dernier rendu avant de recevoir l’échéance.
+        // L’horloge est donc déjà en place, sans amorcer le décompte.
+        case .duree, .enArrierePlan: return "clock"
         case .incertain: return "questionmark.circle"
         }
     }
 
     var descriptionCourte: String {
         switch self {
-        case .ouverte: return "Accio PC, session ouverte"
+        case .duree: return "Accio PC, durée de session"
         case .enArrierePlan: return "Accio PC, déconnexion programmée"
         case .incertain: return "Accio PC, état à vérifier"
         }

@@ -63,7 +63,7 @@ struct DetailsSession: View {
     // Le système fait avancer les chiffres, même lorsque l’app est suspendue.
     @ViewBuilder private var compteur: some View {
         switch etat {
-        case .ouverte(let ouverture):
+        case .duree(let ouverture):
             Text(timerInterval: ouverture...Date.distantFuture, countsDown: false)
                 .accessibilityLabel("Durée de la session")
         case .enArrierePlan(let fin):
@@ -109,14 +109,14 @@ struct DetailsSession: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .contentTransition(reduire || veille ? .identity : .opacity)
-        .animation(reduire || veille ? nil : .easeOut(duration: 0.2), value: etat.titre)
+        .contentTransition(etat == .incertain && !reduire && !veille ? .opacity : .identity)
+        .animation(etat == .incertain && !reduire && !veille ? .easeOut(duration: 0.2) : nil, value: etat.titre)
     }
 }
 
 private extension AffichageSession {
     var avecHeures: Bool {
-        if case .ouverte = self { return true }
+        if case .duree = self { return true }
         return false
     }
 }

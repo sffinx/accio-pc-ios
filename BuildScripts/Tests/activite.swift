@@ -34,7 +34,7 @@ struct EssaiActivite {
         func vue(_ contenu: ActivityContent<SessionAccio.ContentState>, _ perime: Bool, _ maintenant: Date) -> AffichageSession {
             AffichageSession(session: session, etat: contenu.state, perime: perime, maintenant: maintenant)
         }
-        precondition(vue(active, false, date) == .ouverte(date))
+        precondition(vue(active, false, date) == .duree(date))
         precondition(vue(absence, false, date) == .enArrierePlan(fin))
         precondition(vue(absence, false, fin) == .incertain)
         precondition(vue(absence, true, date) == .incertain)
@@ -77,6 +77,24 @@ struct EssaiActivite {
               let donnees = contexte.data else { fatalError("Pixels indisponibles") }
         contexte.draw(image, in: CGRect(x: 0, y: 0, width: largeur, height: hauteur))
         return Array(UnsafeBufferPointer(start: donnees.assumingMemoryBound(to: UInt8.self), count: largeur * hauteur * 4))
+    }
+
+    @MainActor static func verifierHorloge(_ echelle: CGFloat) {
+        let maintenant = Date()
+        let premierPlan = AffichageSession.duree(maintenant)
+        let absence = AffichageSession.enArrierePlan(maintenant.addingTimeInterval(1800))
+        precondition(premierPlan.symbole == "clock" && absence.symbole == "clock")
+        precondition(AffichageSession.incertain.symbole != absence.symbole)
+        precondition(premierPlan.titre == "Durée de session" && absence.titre == "Déconnexion dans")
+        let avant = ImageRenderer(content: SymboleSession(etat: premierPlan))
+        let apres = ImageRenderer(content: SymboleSession(etat: absence))
+        avant.scale = echelle
+        apres.scale = echelle
+        guard let a = avant.cgImage, let b = apres.cgImage else { fatalError("Horloge absente") }
+        let dessin = pixels(a)
+        precondition(a.width == b.width && a.height == b.height)
+        precondition(dessin.contains(where: { $0 != 0 }) && dessin == pixels(b), "Le pictogramme change à la sortie")
+        print("Horloge identique pixel par pixel à \(echelle)× avant et après le passage en arrière-plan.")
     }
 
     @MainActor static func verifierCentrage(_ echelle: CGFloat) {
@@ -128,12 +146,14 @@ struct EssaiActivite {
     }
 
     @MainActor static func main() throws {
+        verifierHorloge(2)
+        verifierHorloge(3)
         verifierCentrage(2)
         verifierCentrage(3)
         let maintenant = Date()
         try verifierCycle(maintenant)
         let cible = URL(fileURLWithPath: CommandLine.arguments[1])
-        let etats: [AffichageSession] = [.ouverte(maintenant.addingTimeInterval(-28425)),
+        let etats: [AffichageSession] = [.duree(maintenant.addingTimeInterval(-28425)),
                                        .enArrierePlan(maintenant.addingTimeInterval(1476)), .incertain]
         var maximum: CGFloat = 0
         var ecartMax: CGFloat = 0
