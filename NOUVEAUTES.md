@@ -5,6 +5,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 ## 0.17.26-alpha
 
 - Dans la Dynamic Island dépliée, le nom Accio PC et le compteur restent à distance des coins arrondis.
+- Quand plusieurs activités se partagent la Dynamic Island, la flamme est centrée dans sa bulle.
 
 ## 0.17.25-alpha
 

@@ -69,7 +69,35 @@ struct EssaiActivite {
         .environment(\.dynamicTypeSize, taille)
     }
 
+    @MainActor static func verifierCentrage(_ echelle: CGFloat) {
+        let rendu = ImageRenderer(content: FlammeSession().frame(width: 28, height: 28))
+        rendu.scale = echelle
+        guard let image = rendu.cgImage else { fatalError("Rendu de flamme indisponible") }
+        let largeur = image.width, hauteur = image.height
+        guard let contexte = CGContext(data: nil, width: largeur, height: hauteur, bitsPerComponent: 8,
+                                       bytesPerRow: largeur, space: nil, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue),
+              let donnees = contexte.data else { fatalError("Masque de flamme indisponible") }
+        contexte.draw(image, in: CGRect(x: 0, y: 0, width: largeur, height: hauteur))
+        let alpha = donnees.assumingMemoryBound(to: UInt8.self)
+        var gauche = largeur, droite = -1, haut = hauteur, bas = -1
+        for y in 0..<hauteur {
+            for x in 0..<largeur where alpha[y * largeur + x] >= 128 {
+                gauche = min(x, gauche)
+                droite = max(x, droite)
+                haut = min(y, haut)
+                bas = max(y, bas)
+            }
+        }
+        precondition(gauche < droite && haut < bas)
+        // Au plus un demi-pixel d’écart entre le centre peint et le centre du cadre.
+        precondition(abs(gauche + droite + 1 - largeur) <= 1 && abs(haut + bas + 1 - hauteur) <= 1,
+                     "Flamme décentrée à l’échelle \(echelle)")
+        print("Flamme \(echelle)×, bornes \(gauche)...\(droite) et \(haut)...\(bas) dans \(largeur) × \(hauteur) pixels.")
+    }
+
     @MainActor static func main() throws {
+        verifierCentrage(2)
+        verifierCentrage(3)
         let maintenant = Date()
         try verifierCycle(maintenant)
         let cible = URL(fileURLWithPath: CommandLine.arguments[1])

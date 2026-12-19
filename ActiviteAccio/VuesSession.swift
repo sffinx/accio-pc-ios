@@ -8,7 +8,11 @@ enum CouleurSession {
 // Tracé vectoriel de la flamme Accio. La silhouette reste entière dans
 // le cercle de 28 points, y compris si l’îlot est partagé ou en paysage.
 struct FlammeSession: View {
-    private let tracé = CGAffineTransform(scaleX: 22/410, y: 22/410).translatedBy(x: -380, y: -330)
+    // Centrer les bornes du dessin (388...636, 330...740) dans le cadre,
+    // indépendamment de la densité de pixels et de la position de l’îlot.
+    private let trace = CGAffineTransform(translationX: 8, y: 11)
+        .scaledBy(x: 22/410, y: 22/410)
+        .translatedBy(x: -512, y: -535)
 
     var body: some View {
         ZStack {
@@ -21,7 +25,7 @@ struct FlammeSession: View {
                 p.addCurve(to: CGPoint(x: 504, y: 496), control1: CGPoint(x: 464, y: 470), control2: CGPoint(x: 486, y: 494))
                 p.addCurve(to: CGPoint(x: 512, y: 330), control1: CGPoint(x: 494, y: 444), control2: CGPoint(x: 488, y: 386))
                 p.closeSubpath()
-            }.applying(tracé).fill(Color(red: 37/255, green: 208/255, blue: 134/255))
+            }.applying(trace).fill(Color(red: 37/255, green: 208/255, blue: 134/255))
             Path { p in
                 p.move(to: CGPoint(x: 512, y: 500))
                 p.addCurve(to: CGPoint(x: 572, y: 630), control1: CGPoint(x: 540, y: 546), control2: CGPoint(x: 572, y: 572))
@@ -29,7 +33,7 @@ struct FlammeSession: View {
                 p.addCurve(to: CGPoint(x: 452, y: 632), control1: CGPoint(x: 479, y: 712), control2: CGPoint(x: 452, y: 680))
                 p.addCurve(to: CGPoint(x: 512, y: 500), control1: CGPoint(x: 452, y: 588), control2: CGPoint(x: 486, y: 560))
                 p.closeSubpath()
-            }.applying(tracé).fill(Color(red: 197/255, green: 250/255, blue: 218/255))
+            }.applying(trace).fill(Color(red: 197/255, green: 250/255, blue: 218/255))
         }
         .frame(width: 16, height: 22)
     }
