@@ -22,44 +22,59 @@ final class Sonde: UIResponder, UIApplicationDelegate {
         return true
     }
 
-    private var debut = false
-    private var autoriser: Bool { Bundle.main.bundleIdentifier == "test.accio.session" }
+    private func constater(_ fichier: String, fin: Date? = nil, attente: (Activity<SessionAccio>) -> Bool) async {
+        let adresse = URL.documentsDirectory.appendingPathComponent(fichier)
+        // Le tout premier lancement du processus WidgetKit peut prendre plusieurs
+        // secondes sur un simulateur neuf. Observer après la réponse d’ActivityKit.
+        await AccioActiviteSession.attendreOperationsDeTest()
+        for _ in 0..<80 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            let liste = Activity<SessionAccio>.activities
+            let vide = !avecExtension || fichier == "fin"
+            if vide ? liste.isEmpty : (liste.count == 1 && liste.allSatisfy(attente)) {
+                let nombre = Activity<SessionAccio>.activities.count
+                if nombre == (vide ? 0 : 1), await verifierRappel(fin) {
+                    try? Data("ok".utf8).write(to: adresse, options: .atomic)
+                    return
+                }
+            }
+        }
+        let centre = UNUserNotificationCenter.current()
+        let droits = await centre.notificationSettings()
+        let rappels = await centre.pendingNotificationRequests()
+        let etat = "Activités \(Activity<SessionAccio>.activities.count), autorisation \(droits.authorizationStatus.rawValue), rappels \(rappels.count)"
+        try? Data(etat.utf8).write(to: adresse, options: .atomic)
+    }
 
-    private func noter(_ texte: String) {
-        try? Data(texte.utf8).write(to: URL.documentsDirectory.appendingPathComponent("controle"), options: .atomic)
+    private func verifierRappel(_ fin: Date?) async -> Bool {
+        let rappels = await UNUserNotificationCenter.current().pendingNotificationRequests()
+        guard let fin else { return rappels.isEmpty }
+        guard rappels.count == 1, let rappel = rappels.first,
+              rappel.identifier == RappelSession.identifiant,
+              let alarme = rappel.trigger as? UNTimeIntervalNotificationTrigger else { return false }
+        // Le déclencheur conserve la durée d’origine, même si le contrôle arrive plus tard.
+        return !alarme.repeats && alarme.timeInterval <= 1500 &&
+               alarme.timeInterval >= fin.timeIntervalSinceNow - 301
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        if !debut {
-            debut = true
+        Task { @MainActor in
+            // Autorisation silencieuse réservée au banc de simulateur.
+            if !retour {
+                do {
+                    _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.provisional, .alert])
+                } catch {
+                    fatalError("Autorisation de test indisponible \(error)")
+                }
+            }
             session.premierPlan()
-        } else if retour {
-            retour = false
-            Task { @MainActor in
-                let centre = UNUserNotificationCenter.current()
-                let droits = await centre.notificationSettings()
-                let recus = await centre.deliveredNotifications()
-                let demandes = await centre.pendingNotificationRequests()
-                let attendu = autoriser ? UNAuthorizationStatus.authorized : .denied
-                guard droits.authorizationStatus == attendu, demandes.isEmpty,
-                      recus.count == (autoriser ? 1 : 0),
-                      recus.allSatisfy({ $0.request.identifier == RappelSession.identifiant }) else {
-                    noter("Droits \(droits.authorizationStatus.rawValue), reçus \(recus.count), en attente \(demandes.count)")
-                    return
-                }
-                session.premierPlan()
-                await AccioActiviteSession.attendreOperationsDeTest()
-                for _ in 0..<50 {
-                    let restants = await centre.deliveredNotifications()
-                    let enAttente = await centre.pendingNotificationRequests()
-                    if restants.isEmpty && enAttente.isEmpty {
-                        noter("ok")
-                        session.terminer()
-                        return
-                    }
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                }
-                noter("Rappel encore visible")
+            session.premierPlan()
+            await constater(retour ? "retour" : "debut") {
+                $0.activityState == .active && $0.content.state.deconnexion == nil && $0.content.staleDate == nil
+            }
+            if retour {
+                session.terminer()
+                await constater("fin") { _ in false }
             }
         }
     }
@@ -67,11 +82,18 @@ final class Sonde: UIResponder, UIApplicationDelegate {
     func applicationDidEnterBackground(_ application: UIApplication) {
         retour = true
         let tache = application.beginBackgroundTask(expirationHandler: nil)
-        // À 5 min 12 s de la fin fictive, déclenchement dans 12 s.
-        session.arrierePlan(jusqua: Date().addingTimeInterval(312))
+        let date = Date().addingTimeInterval(1800)
+        session.arrierePlan(jusqua: date)
         Task { @MainActor in
-            await AccioActiviteSession.attendreOperationsDeTest()
-            if tache != .invalid { application.endBackgroundTask(tache) }
+            defer { if tache != .invalid { application.endBackgroundTask(tache) } }
+            await constater("absence", fin: date) {
+                guard let fin = $0.content.state.deconnexion, let limite = $0.content.staleDate else { return false }
+                return abs(fin.timeIntervalSince(date)) < 0.1 && abs(limite.timeIntervalSince(date)) < 0.1
+            }
+            if !avecExtension {
+                session.terminer()
+                await constater("fin") { _ in false }
+            }
         }
     }
 }

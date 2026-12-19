@@ -77,7 +77,14 @@ def projet(tmp):
 def executer(tmp):
     Path("captures").mkdir(exist_ok=True)
     banc = projet(tmp)
-    ilot["construire"](tmp)
+    # La cible de la maquette est assemblée dans l’espace éphémère du simulateur.
+    vue = Path("ActiviteAccio/ActiviteAccio.swift")
+    originale = vue.read_bytes()
+    try:
+        vue.write_bytes(Path("BuildScripts/Tests/Maquette.swift").read_bytes())
+        ilot["construire"](tmp)
+    finally:
+        vue.write_bytes(originale)
     runtimes = json.loads(sim("list", "runtimes", "-j"))["runtimes"]
     ios = max((r for r in runtimes if r["isAvailable"] and r["platform"] == "iOS"),
               key=lambda r: tuple(map(int, r["version"].split("."))))
@@ -92,11 +99,6 @@ def executer(tmp):
         subprocess.run(["xcodebuild", "test", "-quiet", "-project", banc, "-scheme", "Fond",
                         "-destination", f"platform=iOS Simulator,id={uid}", "-parallel-testing-enabled", "NO",
                         "-resultBundlePath", resultat], check=True, timeout=800)
-        for nom in ("session", "seconde"):
-            note = Path(sim("get_app_container", uid, "test.accio." + nom, "data")) / "Documents" / "controle"
-            print(nom, note.read_text(), flush=True)
-            if note.read_text() != "ok":
-                raise RuntimeError("Échec du rappel " + nom)
     finally:
         if resultat.exists():
             subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", resultat,

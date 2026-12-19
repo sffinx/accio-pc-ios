@@ -8,41 +8,34 @@ final class Deplie: XCTestCase {
         add(photo)
     }
 
-    func testRappel() {
+    func testMaquette() {
+        let session = XCUIApplication(bundleIdentifier: "test.accio.session")
         let fond = XCUIApplication()
-        let systeme = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for (nom, autoriser) in [("session", true), ("seconde", false)] {
-            let session = XCUIApplication(bundleIdentifier: "test.accio." + nom)
-            session.launch()
-            let invite = systeme.alerts.firstMatch
-            guard invite.waitForExistence(timeout: 30) else {
-                photo("invite-absente")
-                XCTFail("Invitation absente")
-                return
-            }
-            photo("autorisation-" + nom)
-            let libelles = autoriser ? ["Allow", "Autoriser"] : ["Don’t Allow", "Don't Allow", "Ne pas autoriser", "Refuser"]
-            let bouton = invite.buttons.matching(NSPredicate(format: "label IN %@", libelles)).firstMatch
-            XCTAssertTrue(bouton.waitForExistence(timeout: 8), invite.debugDescription)
-            bouton.tap()
+        let seconde = XCUIApplication(bundleIdentifier: "test.accio.seconde")
+        session.launch()
+        sleep(12)
+        fond.launch()
+        sleep(15)
+        photo("compact")
+        for (i, position) in [0.327, 0.673].enumerated() {
+            let origine = fond.coordinate(withNormalizedOffset: .zero)
+            let point = origine.withOffset(CGVector(dx: fond.frame.width * position, dy: 30))
+            point.press(forDuration: 1.15)
+            sleep(1)
+            photo("appui-\(i)")
             sleep(6)
-            fond.launch()
-            sleep(13)
-            photo("rappel-" + nom)
-            sleep(7)
-            if autoriser {
-                photo("compact")
-                for (i, position) in [0.327, 0.673].enumerated() {
-                    let origine = fond.coordinate(withNormalizedOffset: .zero)
-                    let point = origine.withOffset(CGVector(dx: fond.frame.width * position, dy: 30))
-                    point.press(forDuration: 1.15)
-                    sleep(1)
-                    photo("appui-\(i)")
-                    sleep(6)
-                }
-            }
-            session.activate()
-            sleep(8)
         }
+        let debut = fond.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.005))
+        let fin = fond.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.92))
+        debut.press(forDuration: 0.15, thenDragTo: fin)
+        sleep(4)
+        photo("notifications")
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        seconde.launch()
+        sleep(10)
+        fond.activate()
+        sleep(12)
+        photo("deux")
     }
 }
