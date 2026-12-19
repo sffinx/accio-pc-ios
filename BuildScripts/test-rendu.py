@@ -35,6 +35,12 @@ def verifier(tmp):
                     "-framework", "CoreGraphics", "-framework", "QuartzCore", "-framework", "Foundation",
                     "AccioPC/Utility/BureauDegrade.m", "BuildScripts/Tests/rendu.m", "-o", banc], check=True)
     subprocess.run(["codesign", "--force", "--sign", "-", banc], check=True)
+    activite = tmp / "BancActivite"
+    subprocess.run(["xcrun", "swiftc", "-sdk", sdk, "-target", platform.machine() + "-apple-ios17.0-simulator",
+                    "-swift-version", "5", "-parse-as-library", "AccioPC/Utility/SessionAccio.swift",
+                    "AccioPC/Utility/AccioActiviteSession.swift", "ActiviteAccio/VuesSession.swift",
+                    "BuildScripts/Tests/activite.swift", "-o", activite], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", activite], check=True)
     liste = json.loads(sortie(*sim, "list", "devices", "available", "-j"))["devices"]
     appareil = next(d for k in sorted(liste, reverse=True) if ".iOS-" in k for d in liste[k]
                      if d["name"].startswith("iPhone") and d["state"] == "Shutdown")
@@ -54,9 +60,12 @@ def verifier(tmp):
         cible = Path("build/rendu-ios").resolve()
         cible.mkdir(exist_ok=True, parents=True)
         subprocess.run([*sim, "spawn", uid, banc, cible], check=True, timeout=180)
-        images = list(cible.glob("*.png"))
+        images = [p for p in cible.glob("*.png") if not p.name.startswith("activite-")]
         if len(images) != 16:
             raise RuntimeError(f"{len(images)}/16 rendus disponibles")
+        subprocess.run([*sim, "spawn", uid, activite, cible], check=True, timeout=120)
+        if len(list(cible.glob("activite-*.png"))) != 3:
+            raise RuntimeError("Planches de l’activité manquantes")
     finally:
         subprocess.run([*sim, "shutdown", uid], check=True, timeout=120)
 

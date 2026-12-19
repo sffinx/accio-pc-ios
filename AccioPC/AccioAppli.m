@@ -3,6 +3,7 @@
 // qu'à la fin du lancement : services et raccourci sont prêts quand « Mes PC » se charge.
 
 #import "AccioAppli.h"
+#import "AccioPC-Swift.h"
 #import "Ecrans/AccioAccueil.h"
 #import "Ecrans/AccioNavigation.h"
 #import "Stream/TailscaleBridge.h"
@@ -71,6 +72,7 @@
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    [AccioActiviteSession nettoyerAuLancement];
     [self bureauPreparerFenetre];
     [self bureauDemarrerServices];
     UIApplicationShortcutItem *shortcut = launchOptions[UIApplicationLaunchOptionsShortcutItemKey];

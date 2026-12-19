@@ -7,6 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		032A4A1BCCF281C1294223BA /* ActiviteAccio.appex */ = {
+			isa = PBXBuildFile;
+			fileRef = D0B88FF4246817D1EA114B22 /* ActiviteAccio.appex */;
+			settings = {
+				ATTRIBUTES = (
+					RemoveHeadersOnCopy,
+				);
+			};
+		};
 		05D1D2A70411FCE27A068174 /* Lancement.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = A24779A255ECDC289DFA07BB /* Lancement.m */;
@@ -22,6 +31,10 @@
 		105427CBA586A7C3AB678D7F /* Foundation.framework in liens */ = {
 			isa = PBXBuildFile;
 			fileRef = 101CC1A44D7E964068DA0026 /* Foundation.framework */;
+		};
+		11A3C1139ACC98C96025076D /* AccioActiviteSession.swift in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 716592E399F8E3E7074B76A6 /* AccioActiviteSession.swift */;
 		};
 		18430E1941B95490DE21B69A /* AccioToucherDirect.m in sources */ = {
 			isa = PBXBuildFile;
@@ -67,6 +80,10 @@
 			isa = PBXBuildFile;
 			fileRef = 8F28622B489BF56908ECD15C /* AccioClavier.m */;
 		};
+		4EA57EC547949886B705B78C /* SessionAccio.swift in activite */ = {
+			isa = PBXBuildFile;
+			fileRef = 1CD4F4E5C6AC5A0E9589A7B6 /* SessionAccio.swift */;
+		};
 		4F80C00C3E921045D7B24A59 /* AccioVibreur.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 998B4697CF175B2BB22B5AAA /* AccioVibreur.m */;
@@ -74,6 +91,14 @@
 		500B148788F47E34E6E08D57 /* AccioIdentitePQ.m in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = 37A403E8CA96199841FA2055 /* AccioIdentitePQ.m */;
+		};
+		542DFE648B6B8EC2908C8696 /* VuesSession.swift in activite */ = {
+			isa = PBXBuildFile;
+			fileRef = 09F6E97122C658171706AF6B /* VuesSession.swift */;
+		};
+		557DA7877824AC0F66EACA44 /* SessionAccio.swift in sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 1CD4F4E5C6AC5A0E9589A7B6 /* SessionAccio.swift */;
 		};
 		55D197E2F0B90A9401FEE57C /* OpenSSL in liens */ = {
 			isa = PBXBuildFile;
@@ -110,6 +135,10 @@
 		82005AE5F254F5944C1992AC /* accio_punktfunk.c in sources */ = {
 			isa = PBXBuildFile;
 			fileRef = ED4AE0958CC5A6914B2842EA /* accio_punktfunk.c */;
+		};
+		841C37C403F23E5C723CEDB7 /* ActiviteAccio.swift in activite */ = {
+			isa = PBXBuildFile;
+			fileRef = 9E82191D0F37D9DE9E930DE7 /* ActiviteAccio.swift */;
 		};
 		8A9D25B68A88B3CA2F39A4B2 /* AccioCatalogue.m in sources */ = {
 			isa = PBXBuildFile;
@@ -201,6 +230,30 @@
 		};
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		7FAF975C797255593DCA8E02 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0046DB513F04DB1A3B0273BC /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A93C6B382AF05CC6DC7D72A8 /* ActiviteAccio */;
+			remoteInfo = ActiviteAccio;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1245BA6E2A7008AB550F732C /* Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				032A4A1BCCF281C1294223BA /* ActiviteAccio.appex */,
+			);
+			name = Extensions;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		01FFB7D57EF6641DBCC99190 /* AccioRenduVideo.m */ = {
 			isa = PBXFileReference;
@@ -222,6 +275,14 @@
 			lastKnownFileType = sourcecode.c.h;
 			path = BureauAssociation.h;
 			sourceTree = "<group>";
+		};
+		09F6E97122C658171706AF6B /* VuesSession.swift */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.swift;
+			name = VuesSession.swift;
+			path = ActiviteAccio/VuesSession.swift;
+			sourceTree = SOURCE_ROOT;
 		};
 		0B94CC39F6A9FA10BC8E10EF /* AccioVoile.m */ = {
 			isa = PBXFileReference;
@@ -277,6 +338,13 @@
 			fileEncoding = 4;
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioParametresSession.h;
+			sourceTree = "<group>";
+		};
+		1CD4F4E5C6AC5A0E9589A7B6 /* SessionAccio.swift */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.swift;
+			path = SessionAccio.swift;
 			sourceTree = "<group>";
 		};
 		1F46DA74E3C3FCDF6E093B5D /* Prefixe.pch */ = {
@@ -539,6 +607,13 @@
 			path = AccioConnexion.m;
 			sourceTree = "<group>";
 		};
+		716592E399F8E3E7074B76A6 /* AccioActiviteSession.swift */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.swift;
+			path = AccioActiviteSession.swift;
+			sourceTree = "<group>";
+		};
 		74496BCA769B2D239BC71580 /* AccioReveil.m */ = {
 			isa = PBXFileReference;
 			fileEncoding = 4;
@@ -663,6 +738,14 @@
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioRoutes.h;
 			sourceTree = "<group>";
+		};
+		9E82191D0F37D9DE9E930DE7 /* ActiviteAccio.swift */ = {
+			isa = PBXFileReference;
+			fileEncoding = 4;
+			lastKnownFileType = sourcecode.swift;
+			name = ActiviteAccio.swift;
+			path = ActiviteAccio/ActiviteAccio.swift;
+			sourceTree = SOURCE_ROOT;
 		};
 		A16E1A7D4464838C4BF8EB18 /* AccioPaveTactile.m */ = {
 			isa = PBXFileReference;
@@ -789,6 +872,13 @@
 			path = AccioMesuresVideo.h;
 			sourceTree = "<group>";
 		};
+		D0B88FF4246817D1EA114B22 /* ActiviteAccio.appex */ = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			includeInIndex = 0;
+			path = ActiviteAccio.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
 		D7049AADCDBEEAE4E4E96398 /* AccioPC.app */ = {
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
@@ -858,6 +948,13 @@
 			lastKnownFileType = sourcecode.c.h;
 			path = AccioSettings.h;
 			sourceTree = "<group>";
+		};
+		E4554E799C4579118DFAE26C /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			name = Info.plist;
+			path = ActiviteAccio/Info.plist;
+			sourceTree = SOURCE_ROOT;
 		};
 		E51AC621CEB8CCD9AB514949 /* AccioClavier.h */ = {
 			isa = PBXFileReference;
@@ -954,6 +1051,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EF70F3A77D3C6DF1A8F3C530 /* Frameworks activité */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -968,6 +1072,9 @@
 		2C83993B2E8450D5C363A463 /* Externes */ = {
 			isa = PBXGroup;
 			children = (
+				E4554E799C4579118DFAE26C /* Info.plist */,
+				9E82191D0F37D9DE9E930DE7 /* ActiviteAccio.swift */,
+				09F6E97122C658171706AF6B /* VuesSession.swift */,
 				ED4AE0958CC5A6914B2842EA /* accio_punktfunk.c */,
 				2152B1D232C45C5AFDDDDB4C /* X1Kit.swift */,
 			);
@@ -998,6 +1105,7 @@
 		550B84D290C933187FEAD833 /* Utility */ = {
 			isa = PBXGroup;
 			children = (
+				716592E399F8E3E7074B76A6 /* AccioActiviteSession.swift */,
 				E1B6884A9D0F34549DCD6456 /* AccioOutils.h */,
 				F358AEA32A2A0D4540F3B6C9 /* AccioOutils.m */,
 				2B9FD2D3F0D68D57C38177F9 /* AccioTraceVideo.h */,
@@ -1014,6 +1122,7 @@
 				42B1930D27FC2BB42E476365 /* BureauTrame.h */,
 				8EC7C910FC2B6FA8B0E0394D /* Journal.h */,
 				CABE3EC986DE1AFF8B31D110 /* Journal.m */,
+				1CD4F4E5C6AC5A0E9589A7B6 /* SessionAccio.swift */,
 			);
 			path = Utility;
 			sourceTree = "<group>";
@@ -1022,6 +1131,7 @@
 			isa = PBXGroup;
 			children = (
 				D7049AADCDBEEAE4E4E96398 /* AccioPC.app */,
+				D0B88FF4246817D1EA114B22 /* ActiviteAccio.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -1175,10 +1285,12 @@
 				92B93C777325DDD2C1DF5858 /* Sources */,
 				2FE97916231C5BBD1AF6E3C2 /* Frameworks */,
 				C870F018944EADCE49748CA8 /* Resources */,
+				1245BA6E2A7008AB550F732C /* Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A3D1DE47D9EDDB96CE852361 /* PBXTargetDependency */,
 			);
 			name = AccioPC;
 			packageProductDependencies = (
@@ -1187,6 +1299,23 @@
 			productName = AccioPC;
 			productReference = D7049AADCDBEEAE4E4E96398 /* AccioPC.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A93C6B382AF05CC6DC7D72A8 /* ActiviteAccio */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 677F9DB8A6E7D8C53D832DE7 /* Build configuration list for PBXNativeTarget "ActiviteAccio" */;
+			buildPhases = (
+				E01AC416ACB0BA633C86AE41 /* Sources activité */,
+				EF70F3A77D3C6DF1A8F3C530 /* Frameworks activité */,
+				37E9C7F510A856ED26BB8967 /* Ressources activité */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ActiviteAccio;
+			productName = ActiviteAccio;
+			productReference = D0B88FF4246817D1EA114B22 /* ActiviteAccio.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -1215,11 +1344,19 @@
 			projectRoot = "";
 			targets = (
 				3B3403159653AAD0F43D0866 /* AccioPC */,
+				A93C6B382AF05CC6DC7D72A8 /* ActiviteAccio */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		37E9C7F510A856ED26BB8967 /* Ressources activité */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C870F018944EADCE49748CA8 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1289,16 +1426,36 @@
 				8FD1E395E5746114B6C79D13 /* AccioRenduVideo.m in sources */,
 				AC49D3582963DA8BC0DF3AFC /* AccioSession.m in sources */,
 				BF778CCFBF9F41230184AE49 /* AccioSon.m in sources */,
+				11A3C1139ACC98C96025076D /* AccioActiviteSession.swift in sources */,
 				1F4CBF57A1C03511961A55F8 /* AccioOutils.m in sources */,
 				BD2B399D75A45AF6DC6CFC36 /* BureauDegrade.m in sources */,
 				CB60035E2E15516C77AF3F65 /* BureauServices.m in sources */,
 				363CA277EAFCC7387FCC4B0F /* Journal.m in sources */,
+				557DA7877824AC0F66EACA44 /* SessionAccio.swift in sources */,
 				82005AE5F254F5944C1992AC /* accio_punktfunk.c in sources */,
 				6E2A5C5E20E510E962884A06 /* X1Kit.swift in sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E01AC416ACB0BA633C86AE41 /* Sources activité */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4EA57EC547949886B705B78C /* SessionAccio.swift in activite */,
+				841C37C403F23E5C723CEDB7 /* ActiviteAccio.swift in activite */,
+				542DFE648B6B8EC2908C8696 /* VuesSession.swift in activite */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A3D1DE47D9EDDB96CE852361 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A93C6B382AF05CC6DC7D72A8 /* ActiviteAccio */;
+			targetProxy = 7FAF975C797255593DCA8E02 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		160B65A5F5EC37F5294E6F0A /* Debug */ = {
@@ -1413,6 +1570,8 @@
 				);
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
+					"-ltsbridge",
+					"-lacciocode",
 					"-lpunktfunk_ffi",
 					"-lresolv",
 					"-framework",
@@ -1432,6 +1591,44 @@
 				WRAPPER_EXTENSION = app;
 			};
 			name = Debug;
+		};
+		7D18AB8BA6F7BAC8C9AEB464 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = ActiviteAccio/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 9.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.moonlight-stream.Moonlight.activite";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		868BE7A5F96C9632536615AC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = ActiviteAccio/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 9.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.moonlight-stream.Moonlight.activite";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
 		};
 		AC984A52EE1EB02BEA033EDB /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -1486,6 +1683,8 @@
 				);
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
 					"$(inherited)",
+					"-ltsbridge",
+					"-lacciocode",
 					"-lpunktfunk_ffi",
 					"-lresolv",
 					"-framework",
@@ -1581,6 +1780,15 @@
 			buildConfigurations = (
 				160B65A5F5EC37F5294E6F0A /* Debug */,
 				CDECE727E61E545FF9DF7E0E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		677F9DB8A6E7D8C53D832DE7 /* Build configuration list for PBXNativeTarget "ActiviteAccio" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7D18AB8BA6F7BAC8C9AEB464 /* Debug */,
+				868BE7A5F96C9632536615AC /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

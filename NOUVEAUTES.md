@@ -2,6 +2,11 @@
 
 Une section par version publiée, la plus récente en tête. Son titre est la version (`0.x.y-alpha`) ; son texte devient « Quoi de neuf » dans SideStore et les notes de la publication GitHub. Le workflow refuse de publier une version déjà publiée.
 
+## 0.17.25-alpha
+
+- Retrouvez votre session depuis l’écran verrouillé ou la Dynamic Island. Quand vous quittez Accio PC sans vous déconnecter, un décompte indique le temps restant avant la déconnexion automatique.
+- Si SideStore vous le demande, conservez les extensions pour afficher l’activité en direct. Sans l’extension, vous pouvez toujours vous connecter au PC.
+
 ## 0.17.24-alpha
 
 - Dès le premier écran, scannez le QR code du PC ou saisissez son code à 12 caractères sans utiliser la caméra.

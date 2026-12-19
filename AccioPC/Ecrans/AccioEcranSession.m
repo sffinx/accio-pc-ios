@@ -3,6 +3,7 @@
 // Accio PC, écran de session.
 
 #import "AccioEcranSession.h"
+#import "AccioPC-Swift.h"
 #import "AccioAccueil.h"
 #import "AccioManettes.h"
 #import "AccioRenduVideo.h"
@@ -1879,6 +1880,7 @@ static BOOL BureauClavierAncre(CGRect frame, CGRect bounds, CGFloat bottomInset)
     BOOL _bureauWeakFire;              // poor connection: the flame of the round button is low
     BOOL _bureauWeakToldOnce;
     BOOL _bureauFirstFrameSeen;
+    AccioActiviteSession *_activiteSession;
     BOOL _bureauFireOut;               // the connection failed: its fire is out, none flies back
 }
 
@@ -2259,6 +2261,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 // Écran retiré à la fin de la session : minuteurs, manettes, session et observateurs arrêtés.
 - (void)willMoveToParentViewController:(UIViewController *)parent {
     if (parent != nil) return;
+    [_activiteSession terminer];
     [_bureauDataTimer invalidate];
     _bureauDataTimer = nil;
     [_bureauDiagTimer invalidate];
@@ -2298,6 +2301,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
+    [_activiteSession premierPlan];
     if (!_bureauInBackground) {
         [self bureauHidePrivacyBlur];
     } else {
@@ -2365,6 +2369,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
                                                       selector:@selector(bureauBackgroundExpired)
                                                       userInfo:nil
                                                        repeats:NO];
+    [_activiteSession arrierePlanJusqua:_inactivityTimer.fireDate];
 }
 
 - (void)sessionOuverte {
@@ -2408,6 +2413,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 // Une coupure en arrière-plan (ou juste au retour) reconnecte sans message ; une fin normale
 // ramène à « Mes PC » ; sinon le feu s'éteint et le message propose de reconnecter.
 - (void)bureauSessionFermee:(int)errorCode {
+    [_activiteSession terminer];
     // Une sortie demandée sur le téléphone a pu gagner la course avec la fermeture distante.
     if (self.navigationController.topViewController != self) return;
     // L'écran peut de nouveau se mettre en veille.
@@ -2476,6 +2482,7 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 
     dispatch_async(dispatch_get_main_queue(), ^{
         self->_bureauFireOut = YES;
+        [self->_activiteSession terminer];
         [self->_bureauHearth bureauExtinguish];
         BureauHaptic(BureauHapticError);
         // L'écran peut de nouveau se mettre en veille.
@@ -2701,6 +2708,10 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
     [self bureauDropCancel];
     if (!_bureauFirstFrameSeen) {
         _bureauFirstFrameSeen = YES;
+        if (self.parentViewController && !_bureauFireOut) {
+            _activiteSession = [AccioActiviteSession new];
+            [_activiteSession premierPlan];
+        }
         long long ms = [self bureauSinceStart];
         BureauDiagEvent(@"first_frame", @{@"ms": @(ms)});
         BureauDiagStat(@"first_frame_ms", ms);

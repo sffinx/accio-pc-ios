@@ -19,6 +19,7 @@ import sys
 DEPOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJET = os.path.join(DEPOT, "AccioPC.xcodeproj", "project.pbxproj")
 CIBLE = "AccioPC"
+ACTIVITE = "ActiviteAccio"
 
 # Fichiers compilés hors du dossier de l'appli (chemin depuis la racine du dépôt).
 SOURCES_EXTERNES = [
@@ -116,7 +117,7 @@ def bibliotheques(plateforme):
     # Simulateur : le pont Tailscale y est remplacé par un module vide (captures.yml).
     dossiers = ["tsbridge/lib/iOS", "acciocode/lib/iOS", "acciopunktfunk/lib/iphoneos"] if appareil else [
                 "tsbridge/lib/iOS-Sim", "acciocode/lib/iOS-Sim", "acciopunktfunk/lib/iphonesimulator"]
-    liens = (["-ltsbridge", "-lacciocode"] if appareil else []) + ["-lpunktfunk_ffi", "-lresolv"]
+    liens = ["-ltsbridge", "-lacciocode", "-lpunktfunk_ffi", "-lresolv"]
     cadres = ["Security", "CoreFoundation", "SystemConfiguration", "Network"] if appareil else [
         "Security", "SystemConfiguration"]
     for c in cadres:
@@ -216,7 +217,7 @@ def fichiers_appli():
 
 def genere():
     p = Projet()
-    construits = {"sources": [], "ressources": [], "liens": []}
+    construits = {"sources": [], "ressources": [], "liens": [], "activite": [], "inclusion": []}
     racine = ident("groupe", "#racine")
     appli = ident("groupe", "AccioPC")
     groupes = {"AccioPC": (appli, [], "AccioPC")}  # chemin du dossier -> (id, enfants, nom)
@@ -268,6 +269,14 @@ def genere():
             construit("ressources", ref, nom)
 
     externes = []
+    # L’extension n’embarque ni le transport, ni l’identité, ni le décodeur.
+    partage = "AccioPC/Utility/SessionAccio.swift"
+    construit("activite", ident("ref", "<group>", partage), os.path.basename(partage))
+    for nom in ("Info.plist", "ActiviteAccio.swift", "VuesSession.swift"):
+        ref = reference(f"{ACTIVITE}/{nom}", "SOURCE_ROOT", nom)
+        externes.append(ref)
+        if nom.endswith(".swift"):
+            construit("activite", ref, nom)
     for chemin in SOURCES_EXTERNES:
         ref = reference(chemin, "SOURCE_ROOT", os.path.basename(chemin))
         externes.append(ref)
@@ -302,6 +311,14 @@ def genere():
                                         "includeInIndex": "0", "path": f"{CIBLE}.app",
                                         "sourceTree": "BUILT_PRODUCTS_DIR"}, f"{CIBLE}.app")
 
+    extension = p.ajoute(("produit-activite",), {
+        "isa": "PBXFileReference", "explicitFileType": "wrapper.app-extension", "includeInIndex": "0",
+        "path": f"{ACTIVITE}.appex", "sourceTree": "BUILT_PRODUCTS_DIR"}, f"{ACTIVITE}.appex")
+    inclusion = p.ajoute(("inclure-activite",), {
+        "isa": "PBXBuildFile", "fileRef": extension, "settings": {"ATTRIBUTES": ["RemoveHeadersOnCopy"]}},
+        f"{ACTIVITE}.appex")
+    construits["inclusion"].append((inclusion, ACTIVITE))
+
     # Groupes : l'appli (un groupe par dossier), les fichiers externes, les bibliothèques, les produits.
     for i, enfants, nom in groupes.values():
         p.objets[i] = ({"isa": "PBXGroup", "children": enfants, "path": nom, "sourceTree": "<group>"}, nom)
@@ -309,7 +326,7 @@ def genere():
                                                "sourceTree": "<group>"}, "Externes")
     lib_g = p.ajoute(("groupe", "#liees"), {"isa": "PBXGroup", "children": liees, "name": "Bibliothèques",
                                             "sourceTree": "<group>"}, "Bibliothèques")
-    prod_g = p.ajoute(("groupe", "#produits"), {"isa": "PBXGroup", "children": [app], "name": "Products",
+    prod_g = p.ajoute(("groupe", "#produits"), {"isa": "PBXGroup", "children": [app, extension], "name": "Products",
                                                 "sourceTree": "<group>"}, "Products")
     p.objets[racine] = ({"isa": "PBXGroup", "children": [appli, ext_g, lib_g, prod_g], "sourceTree": "<group>"}, None)
 
@@ -327,6 +344,8 @@ def genere():
         phase("PBXSourcesBuildPhase", "Sources", "sources"),
         phase("PBXFrameworksBuildPhase", "Frameworks", "liens"),
         phase("PBXResourcesBuildPhase", "Resources", "ressources"),
+        phase("PBXCopyFilesBuildPhase", "Extensions", "inclusion",
+              {"name": "Extensions", "dstPath": "", "dstSubfolderSpec": "13"}),
     ]
 
     def configurations(proprietaire, reglages):
@@ -337,11 +356,36 @@ def genere():
                                                      "defaultConfigurationName": "Release"},
                         f'Build configuration list for {proprietaire}')
 
+    def reglages_activite(config):
+        app = reglages_cible(config)
+        return {
+            "APPLICATION_EXTENSION_API_ONLY": "YES", "SKIP_INSTALL": "YES",
+            "CURRENT_PROJECT_VERSION": app["CURRENT_PROJECT_VERSION"], "MARKETING_VERSION": app["MARKETING_VERSION"],
+            "PRODUCT_BUNDLE_IDENTIFIER": app["PRODUCT_BUNDLE_IDENTIFIER"] + ".activite",
+            "PRODUCT_NAME": "$(TARGET_NAME)", "SWIFT_VERSION": app["SWIFT_VERSION"],
+            "INFOPLIST_FILE": f"{ACTIVITE}/Info.plist",
+            "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks",
+                                        "@executable_path/../../Frameworks"],
+        }
+
+    activite = p.ajoute(("cible", ACTIVITE), {
+        "isa": "PBXNativeTarget", "name": ACTIVITE, "productName": ACTIVITE, "productReference": extension,
+        "productType": "com.apple.product-type.app-extension", "buildRules": [], "dependencies": [],
+        "buildConfigurationList": configurations(f'PBXNativeTarget "{ACTIVITE}"',
+                                                 {c: reglages_activite(c) for c in PROJET_CONFIGS}),
+        "buildPhases": [phase("PBXSourcesBuildPhase", "Sources activité", "activite"),
+                        phase("PBXFrameworksBuildPhase", "Frameworks activité", None),
+                        phase("PBXResourcesBuildPhase", "Ressources activité", None)]}, ACTIVITE)
+    proxy = p.ajoute(("proxy", ACTIVITE), {
+        "isa": "PBXContainerItemProxy", "containerPortal": ident("projet"), "proxyType": "1",
+        "remoteGlobalIDString": activite, "remoteInfo": ACTIVITE}, "PBXContainerItemProxy")
+    dependance = p.ajoute(("dependance", ACTIVITE), {
+        "isa": "PBXTargetDependency", "target": activite, "targetProxy": proxy}, "PBXTargetDependency")
     cible = p.ajoute(("cible", CIBLE), {
         "isa": "PBXNativeTarget",
         "buildConfigurationList": configurations(f'PBXNativeTarget "{CIBLE}"',
                                                  {c: reglages_cible(c) for c in ("Debug", "Release")}),
-        "buildPhases": phases, "buildRules": [], "dependencies": [], "name": CIBLE,
+        "buildPhases": phases, "buildRules": [], "dependencies": [dependance], "name": CIBLE,
         "packageProductDependencies": produits, "productName": CIBLE, "productReference": app,
         "productType": "com.apple.product-type.application"}, CIBLE)
     projet = p.ajoute(("projet",), {
@@ -352,7 +396,7 @@ def genere():
                                                  {c: {**PROJET_COMMUN, **PROJET_CONFIGS[c]} for c in ("Debug", "Release")}),
         "compatibilityVersion": "Xcode 8.0", "developmentRegion": "en", "hasScannedForEncodings": "0",
         "knownRegions": ["en", "Base"], "mainGroup": racine, "packageReferences": paquets,
-        "productRefGroup": prod_g, "projectDirPath": "", "projectRoot": "", "targets": [cible]}, "Project object")
+        "productRefGroup": prod_g, "projectDirPath": "", "projectRoot": "", "targets": [cible, activite]}, "Project object")
     return ecrit(p, projet)
 
 

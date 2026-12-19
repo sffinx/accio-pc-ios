@@ -115,7 +115,7 @@ jobs:
           set -o pipefail
           xcodebuild -project AccioPC.xcodeproj -scheme AccioPC -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO 'OTHER_LDFLAGS=$(inherited) -ltsbridge -lacciocode' \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
             build 2>&1 | tee build-sim.log | tail -60
           echo "Avertissements du compilateur :"

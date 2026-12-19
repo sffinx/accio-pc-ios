@@ -277,12 +277,16 @@ jobs:
           cp "$RUNNER_TEMP/ComposantsTiers.txt" "Payload/$(basename "$APP")/"
           # Numéro de build = numéro de run : SideStore exige qu'il corresponde au buildVersion de la source
           PLIST="Payload/$(basename "$APP")/Info.plist"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$PLIST"
+          ACTIVITE="Payload/$(basename "$APP")/PlugIns/ActiviteAccio.appex/Info.plist"
           # Version de NOUVEAUTES.md (0.x.y-alpha), une par publication
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$PLIST"
+          for cible in "$PLIST" "$ACTIVITE"; do
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$cible"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$cible"
+          done
           # Commit de cette compilation, noté dans chaque rapport de diagnostic
           /usr/libexec/PlistBuddy -c "Add :AccioCommit string ${GITHUB_SHA::7}" "$PLIST"
           zip -qry AccioPC.ipa Payload
+          python3 BuildScripts/verifier-activite.py AccioPC.ipa
           unzip -l AccioPC.ipa 'Payload/*.app/ComposantsTiers.txt'
           ls -l AccioPC.ipa
           shasum -a 256 AccioPC.ipa
