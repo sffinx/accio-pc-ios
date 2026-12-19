@@ -42,6 +42,26 @@ final class Sonde: UIResponder, UIApplicationDelegate {
         try? Data(etat.utf8).write(to: adresse, options: .atomic)
     }
 
+    private func tourner(_ cible: UIInterfaceOrientationMask, nom: String) async {
+        let resultat = URL.documentsDirectory.appendingPathComponent(nom)
+        guard let scene = window?.windowScene else {
+            try? Data("Scène absente".utf8).write(to: resultat, options: .atomic)
+            return
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: cible)) { erreur in
+            try? Data(erreur.localizedDescription.utf8).write(to: resultat, options: .atomic)
+        }
+        for _ in 0..<120 {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            let taille = scene.coordinateSpace.bounds.size
+            if (cible == .portrait ? taille.height > taille.width : taille.width > taille.height) {
+                try? Data("ok".utf8).write(to: resultat, options: .atomic)
+                return
+            }
+        }
+        try? Data("Rotation inachevée".utf8).write(to: resultat, options: .atomic)
+    }
+
     func applicationDidBecomeActive(_ application: UIApplication) {
         Task { @MainActor in
             session.premierPlan()
@@ -49,10 +69,24 @@ final class Sonde: UIResponder, UIApplicationDelegate {
             await constater(retour ? "retour" : "debut") {
                 $0.activityState == .active && $0.content.state.deconnexion == nil && $0.content.staleDate == nil
             }
-            if retour {
+            if !avecExtension && !retour {
+                await tourner(.landscapeRight, nom: "paysage")
+                await tournerApresCapture()
+            } else if retour {
                 session.terminer()
                 await constater("fin") { _ in false }
             }
+        }
+    }
+
+    private func tournerApresCapture() async {
+        let signal = URL.documentsDirectory.appendingPathComponent("redresser")
+        for _ in 0..<360 {
+            if FileManager.default.fileExists(atPath: signal.path) {
+                await tourner(.portrait, nom: "portrait")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
         }
     }
 

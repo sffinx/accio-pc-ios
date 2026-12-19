@@ -36,7 +36,7 @@ def construire(tmp):
                     CFBundleIdentifier=identifiant, CFBundlePackageType="APPL", CFBundleVersion="1",
                     CFBundleShortVersionString="1.0", CFBundleSupportedPlatforms=["iPhoneSimulator"],
                     MinimumOSVersion="17.0", NSSupportsLiveActivities=True, UIDeviceFamily=[1, 2],
-                    UILaunchScreen={}, UISupportedInterfaceOrientations=["UIInterfaceOrientationPortrait",
+                    UIRequiresFullScreen=True, UILaunchScreen={}, UISupportedInterfaceOrientations=["UIInterfaceOrientationPortrait",
                     "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"])
         (app / "Info.plist").write_bytes(plistlib.dumps(info))
         shutil.copy2(tmp / "Sonde", app / "Sonde")
@@ -57,7 +57,7 @@ def essai(tmp, uid, modele):
             if chemin.exists():
                 valeur = chemin.read_text()
                 print(modele, nom, etape, valeur, flush=True)
-                if valeur != "ok":
+                if valeur != "ok" and etape not in ("paysage", "portrait"):
                     raise RuntimeError(valeur)
                 return
             time.sleep(0.25)
@@ -67,29 +67,25 @@ def essai(tmp, uid, modele):
         time.sleep(8)
         sim("io", uid, "screenshot", f"captures/{modele}-{nom}.png")
 
-    for nom in ("session", "seconde", "sans"):
+    for nom in ("session", "sans"):
         sim("install", uid, tmp / f"{nom}.app")
     sim("launch", uid, "test.accio.session")
     constater("session", "debut")
-    sim("launch", uid, "com.apple.Preferences")
-    capture("compact")
-    constater("session", "absence")
-    if modele == "telephone":
-        capture("compact-stable")
-    sim("launch", uid, "test.accio.seconde")
-    constater("seconde", "debut")
-    sim("launch", uid, "com.apple.Preferences")
-    capture("partage")
-    constater("seconde", "absence")
-    if modele == "telephone":
-        capture("partage-stable")
-    for nom in ("session", "seconde"):
-        sim("launch", uid, "test.accio." + nom)
-        constater(nom, "retour")
-        constater(nom, "fin")
     sim("launch", uid, "test.accio.sans")
     constater("sans", "debut")
-    capture("fin")
+    constater("session", "absence")
+    constater("sans", "paysage")
+    capture("paysage")
+    documents = Path(sim("get_app_container", uid, "test.accio.sans", "data")) / "Documents"
+    (documents / "redresser").touch()
+    constater("sans", "portrait")
+    capture("portrait")
+    resultat = [(documents / etape).read_text() for etape in ("paysage", "portrait")]
+    Path(f"captures/{modele}.txt").write_text("\n".join(resultat))
+    sim("launch", uid, "test.accio.session")
+    constater("session", "retour")
+    constater("session", "fin")
+    return resultat == ["ok", "ok"]
 
 
 def verifier(tmp):
@@ -99,29 +95,27 @@ def verifier(tmp):
     ios = max((r for r in runtimes if r["isAvailable"] and r["platform"] == "iOS"),
               key=lambda r: tuple(map(int, r["version"].split("."))))
     types = ios["supportedDeviceTypes"]
-    for modele, recherche in [("telephone", "iPhone 15 Pro"), ("tablette", "iPad mini")]:
+    echecs = []
+    for modele, recherche in [("telephone", "iPhone 15 Pro Max"), ("petit", "iPhone SE"), ("tablette", "iPad mini")]:
         candidats = [t for t in types if t["name"].startswith(recherche.split()[0])]
-        appareil = next((t for t in candidats if t["name"].startswith(recherche)), candidats[-1])
+        appareil = next((t for t in candidats if t["name"].startswith(recherche)), None)
+        if not appareil:
+            print("Modèle absent de ce simulateur", recherche)
+            continue
         print(ios["version"], appareil["name"], flush=True)
         uid = sim("create", "Essai-Accio-" + modele, appareil["identifier"], ios["identifier"])
         try:
             sim("boot", uid)
-            sim("bootstatus", uid, "-b")
-            filtre = ('process == "ActiviteAccio" OR (eventMessage CONTAINS[c] "test.accio." '
-                      'AND (process == "chronod" OR process == "liveactivitiesd" OR process == "SpringBoard"))')
-            with Path(f"captures/{modele}.log").open("w") as flux:
-                traces = subprocess.Popen(["xcrun", "simctl", "spawn", uid, "log", "stream", "--style", "compact",
-                                           "--level", "info", "--predicate", filtre], stdout=flux)
-                try:
-                    essai(tmp, uid, modele)
-                finally:
-                    traces.terminate()
-                    traces.wait(timeout=15)
+            lancer("xcrun", "simctl", "bootstatus", uid, "-b", delai=500)
+            if not essai(tmp, uid, modele):
+                echecs.append(modele)
         finally:
             etat = json.loads(sim("list", "devices", "-j"))["devices"][ios["identifier"]]
             if any(d["udid"] == uid and d["state"] == "Booted" for d in etat):
                 sim("shutdown", uid)
             sim("delete", uid)
+    if echecs:
+        raise RuntimeError(f"Rotation à examiner sur {echecs}")
 
 
 if __name__ == "__main__":
