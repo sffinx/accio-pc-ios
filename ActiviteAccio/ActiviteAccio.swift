@@ -17,10 +17,10 @@ struct ActiviteAccio: Widget {
             let etat = affichage(contexte)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    FlammeSession().accessibilityHidden(true)
+                    MarqueIlot()
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    SymboleSession(etat: etat).accessibilityHidden(true)
+                    StatutSession(etat: etat)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     BasIlotSession(etat: etat)
@@ -28,7 +28,7 @@ struct ActiviteAccio: Widget {
             } compactLeading: {
                 FlammeSession().accessibilityHidden(true)
             } compactTrailing: {
-                SymboleSession(etat: etat)
+                VoyantSession(etat: etat)
             } minimal: {
                 FlammeSession().accessibilityLabel(etat.descriptionCourte)
             }

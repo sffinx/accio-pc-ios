@@ -4,7 +4,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 
 ## 0.17.27-alpha
 
-- La Dynamic Island et l’écran verrouillé gardent la mention « Session ouverte », sans compteur.
+- La Dynamic Island et l’écran verrouillé affichent « Session ouverte » sans compteur. Le voyant passe du vert à l’orange si la connexion reste à vérifier.
 - Si vous autorisez les notifications, Accio PC vous prévient cinq minutes avant la déconnexion automatique. Rouvrez l’app pour garder la session ouverte.
 
 ## 0.17.26-alpha

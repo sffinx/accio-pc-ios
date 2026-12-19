@@ -2413,19 +2413,23 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
 // Une coupure en arrière-plan (ou juste au retour) reconnecte sans message ; une fin normale
 // ramène à « Mes PC » ; sinon le feu s'éteint et le message propose de reconnecter.
 - (void)bureauSessionFermee:(int)errorCode {
-    [_activiteSession terminer];
     // Une sortie demandée sur le téléphone a pu gagner la course avec la fermeture distante.
-    if (self.navigationController.topViewController != self) return;
+    if (self.navigationController.topViewController != self) {
+        [_activiteSession terminer];
+        return;
+    }
     // L'écran peut de nouveau se mettre en veille.
     UIApplication.sharedApplication.idleTimerDisabled = NO;
     BOOL justBack = self->_bureauForegroundAt != nil && -[self->_bureauForegroundAt timeIntervalSinceNow] < 20;
     if (errorCode != ACCIO_FIN_NORMALE && (self->_bureauInBackground || justBack)) {
+        [_activiteSession terminer];
         AccioTrace(AccioInfo, @"Accio PC: connection lost while away, reconnecting");
         [AccioAccueil bureauRequestResume];
         [self returnToMainFrame];
         return;
     }
     if (errorCode == ACCIO_FIN_NORMALE) {
+        [_activiteSession terminer];
         [AccioAccueil bureauCancelResume];
         if (_bureauFirstFrameSeen && !_bureauInBackground) {
             [AccioAccueil bureauExpectLanding];
@@ -2436,6 +2440,8 @@ static CGFloat BureauViewportCenter(CGFloat cursor, CGFloat low, CGFloat high, C
         [self returnToMainFrame];
         return;
     }
+    // L’état d’erreur ne vit que le temps de la carte « Connexion interrompue ».
+    [_activiteSession signalerErreur];
     // Les grands codes se lisent en hexadécimal, les autres (statuts, errno) en décimal.
     NSString *valeur = abs(errorCode) > 1000 ? [NSString stringWithFormat:@"%08X", (uint32_t)errorCode]
                                         : [NSString stringWithFormat:@"%d", errorCode];

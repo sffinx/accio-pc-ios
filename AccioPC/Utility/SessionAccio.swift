@@ -1,11 +1,16 @@
 import ActivityKit
 import Foundation
 
-// Seule l’échéance permet de ne plus annoncer une session ouverte si l’app
-// a été suspendue. La durée de la session n’est pas transmise au widget.
+// Échéance ou interruption confirmée. Aucune identité ni détail technique.
 struct SessionAccio: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         let deconnexion: Date?
+        let interrompue: Bool?
+
+        init(deconnexion: Date?, interrompue: Bool? = nil) {
+            self.deconnexion = deconnexion
+            self.interrompue = interrompue
+        }
     }
 
     static func contenu(deconnexion: Date?) -> ActivityContent<ContentState> {
@@ -16,23 +21,38 @@ struct SessionAccio: ActivityAttributes {
 enum AffichageSession: Equatable {
     case ouverte
     case incertain
+    case erreur
 
     init(etat: SessionAccio.ContentState, perime: Bool, maintenant: Date = Date()) {
         let echue = etat.deconnexion.map { $0 <= maintenant } ?? false
-        self = perime || echue ? .incertain : .ouverte
+        if etat.interrompue == true {
+            self = .erreur
+        } else {
+            self = perime || echue ? .incertain : .ouverte
+        }
     }
 
     var titre: String {
         switch self {
         case .ouverte: return "Session ouverte"
-        case .incertain: return "État à vérifier"
+        case .incertain: return "Délai écoulé"
+        case .erreur: return "Session interrompue"
         }
     }
 
-    var symbole: String {
+    var statut: String {
         switch self {
-        case .ouverte: return "display"
-        case .incertain: return "questionmark.circle"
+        case .ouverte: return "Connecté"
+        case .incertain: return "À vérifier"
+        case .erreur: return "Erreur"
+        }
+    }
+
+    var action: String {
+        switch self {
+        case .ouverte: return "Reprendre la session"
+        case .incertain: return "Ouvrir Accio PC"
+        case .erreur: return "Voir le problème"
         }
     }
 
@@ -40,6 +60,7 @@ enum AffichageSession: Equatable {
         switch self {
         case .ouverte: return "Accio PC, session ouverte"
         case .incertain: return "Accio PC, état à vérifier"
+        case .erreur: return "Accio PC, session interrompue"
         }
     }
 }

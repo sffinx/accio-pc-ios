@@ -39,36 +39,80 @@ struct FlammeSession: View {
     }
 }
 
-struct SymboleSession: View {
-    let etat: AffichageSession
-    @Environment(\.accessibilityReduceMotion) private var reduire
-    @Environment(\.isLuminanceReduced) private var veille
+private extension AffichageSession {
+    var couleur: Color {
+        switch self {
+        case .ouverte: return CouleurSession.accent
+        case .incertain: return .orange
+        case .erreur: return .red
+        }
+    }
 
-    var body: some View {
-        Image(systemName: etat.symbole)
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(CouleurSession.accent)
-            .frame(width: 22, height: 20)
-            .contentTransition(reduire || veille ? .identity : .opacity)
-            .animation(reduire || veille ? nil : .easeOut(duration: 0.2), value: etat.symbole)
-            .accessibilityLabel(etat.descriptionCourte)
+    var pictogramme: String {
+        switch self {
+        case .ouverte: return "display"
+        case .incertain: return "questionmark.circle"
+        case .erreur: return "exclamationmark.triangle"
+        }
     }
 }
 
-struct DetailsSession: View {
+// Le simple passage en arrière-plan ne change pas l’état affiché.
+private struct TransitionSession: ViewModifier {
     let etat: AffichageSession
     @Environment(\.accessibilityReduceMotion) private var reduire
     @Environment(\.isLuminanceReduced) private var veille
 
-    var body: some View {
-        Text(etat.titre)
-            .font(.headline)
-            .foregroundStyle(.white)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    func body(content: Content) -> some View {
+        content
             .contentTransition(reduire || veille ? .identity : .opacity)
-            .animation(reduire || veille ? nil : .easeOut(duration: 0.2), value: etat)
+            .animation(reduire || veille ? nil : .easeInOut(duration: 0.2), value: etat)
+    }
+}
+
+struct VoyantSession: View {
+    let etat: AffichageSession
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differencier
+
+    var body: some View {
+        Group {
+            if differencier && etat != .ouverte {
+                Image(systemName: etat.pictogramme + ".fill").font(.caption2)
+            } else {
+                Circle().frame(width: 8, height: 8)
+            }
+        }
+        .foregroundStyle(etat.couleur)
+        .frame(width: 14, height: 20)
+        .modifier(TransitionSession(etat: etat))
+        .accessibilityLabel(etat.descriptionCourte)
+    }
+}
+
+struct MarqueIlot: View {
+    var body: some View {
+        FlammeSession().padding(.leading, 5).accessibilityHidden(true)
+    }
+}
+
+struct StatutSession: View {
+    let etat: AffichageSession
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 5) {
+                Circle().frame(width: 7, height: 7)
+                Text(etat.statut).font(.footnote.weight(.medium))
+            }.fixedSize()
+            VoyantSession(etat: etat)
+        }
+        .foregroundStyle(etat.couleur)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .frame(minHeight: 22)
+        .padding(.trailing, 5)
+        .modifier(TransitionSession(etat: etat))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(etat.statut)
     }
 }
 
@@ -76,24 +120,68 @@ struct BasIlotSession: View {
     let etat: AffichageSession
 
     var body: some View {
-        // Le masque intérieur de la capsule remonte dans les deux coins.
-        // Garder les pieds des lettres dans sa partie droite.
-        DetailsSession(etat: etat)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(etat.titre).font(.title3.weight(.semibold)).foregroundStyle(.white)
+                    .lineLimit(2)
+                Text("Accio PC").font(.subheadline).foregroundStyle(Color(white: 0.7))
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.13), in: Circle())
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 6)
+        .padding(.bottom, 5)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .modifier(TransitionSession(etat: etat))
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(etat.action)
     }
 }
 
 struct CarteSession: View {
     let etat: AffichageSession
-    @Environment(\.dynamicTypeSize) private var taille
 
     var body: some View {
-        HStack(spacing: 12) {
-            FlammeSession().accessibilityHidden(true)
-            DetailsSession(etat: etat)
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                FlammeSession().scaleEffect(0.85).accessibilityHidden(true)
+                Text("Accio PC").font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                StatutSession(etat: etat)
+            }
+            HStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    Text(etat.titre).font(.title2.weight(.semibold)).fixedSize()
+                    Text(etat.titre).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: etat.pictogramme)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(etat.couleur)
+                    .padding(.trailing, 5)
+                    .accessibilityHidden(true)
+            }
+            // Toute la carte rouvre l’app par le geste natif de l’activité.
+            Text(etat.action)
+                .font(.headline)
+                .lineLimit(1).minimumScaleFactor(0.9)
+                .foregroundStyle(etat.couleur)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(etat.couleur.opacity(0.14), in: Capsule())
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, taille.isAccessibilitySize ? 8 : 12)
+        .padding(.vertical, 12)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .foregroundStyle(.white)
+        .modifier(TransitionSession(etat: etat))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }

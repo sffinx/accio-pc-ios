@@ -57,10 +57,11 @@ struct CycleActivite {
     enum Action: Equatable {
         case debut
         case actualiser(Date?)
+        case erreur
         case fin
     }
 
-    private enum Phase { case attente, visible, absente, terminee }
+    private enum Phase { case attente, visible, absente, erreur, terminee }
     private var phase = Phase.attente
     var visible: Bool { phase == .visible }
 
@@ -72,7 +73,7 @@ struct CycleActivite {
         case .absente:
             phase = .visible
             return .actualiser(nil)
-        case .visible, .terminee:
+        case .visible, .erreur, .terminee:
             return nil
         }
     }
@@ -83,9 +84,15 @@ struct CycleActivite {
         return .actualiser(fin)
     }
 
+    mutating func signalerErreur() -> Action? {
+        guard phase == .visible else { return nil }
+        phase = .erreur
+        return .erreur
+    }
+
     mutating func terminer() -> Action? {
         defer { phase = .terminee }
-        return phase == .visible || phase == .absente ? .fin : nil
+        return phase == .visible || phase == .absente || phase == .erreur ? .fin : nil
     }
 }
 
@@ -145,6 +152,10 @@ struct CycleActivite {
         appliquer(cycle.terminer())
     }
 
+    @MainActor @objc func signalerErreur() {
+        appliquer(cycle.signalerErreur())
+    }
+
     @MainActor private func appliquer(_ action: CycleActivite.Action?) {
         guard let action else { return }
         Self.ordonner { [self] in
@@ -165,6 +176,10 @@ struct CycleActivite {
                 }
                 guard let activite, activite.activityState == .active || activite.activityState == .stale else { return }
                 await activite.update(SessionAccio.contenu(deconnexion: fin))
+            case .erreur:
+                RappelSession.effacer()
+                let etat = SessionAccio.ContentState(deconnexion: nil, interrompue: true)
+                await activite?.update(ActivityContent(state: etat, staleDate: nil))
             case .fin:
                 RappelSession.effacer()
                 await activite?.end(nil, dismissalPolicy: .immediate)

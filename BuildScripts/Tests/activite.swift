@@ -27,6 +27,16 @@ struct EssaiActivite {
         precondition(retour.terminer() == .fin)
         precondition(retour.premierPlan() == nil)
 
+        var erreur = CycleActivite()
+        precondition(erreur.signalerErreur() == nil)
+        precondition(erreur.premierPlan() == .debut)
+        precondition(erreur.signalerErreur() == .erreur)
+        precondition(erreur.signalerErreur() == nil)
+        precondition(erreur.arrierePlan(date) == nil)
+        precondition(erreur.premierPlan() == nil)
+        precondition(erreur.terminer() == .fin)
+        precondition(erreur.signalerErreur() == nil)
+
         let session = SessionAccio()
         let fin = date.addingTimeInterval(1800)
         let absence = SessionAccio.contenu(deconnexion: fin)
@@ -39,7 +49,7 @@ struct EssaiActivite {
         precondition(vue(active, false, date.addingTimeInterval(448)) == .ouverte)
         precondition(vue(absence, false, date) == .ouverte)
         precondition(vue(absence, false, fin.addingTimeInterval(-1)) == .ouverte)
-        precondition(AffichageSession.ouverte.symbole == "display" && AffichageSession.ouverte.titre == "Session ouverte")
+        precondition(AffichageSession.ouverte.statut == "Connecté" && AffichageSession.ouverte.titre == "Session ouverte")
         precondition(vue(absence, false, fin) == .incertain)
         precondition(vue(absence, true, date) == .incertain)
         precondition(vue(active, true, date) == .incertain)
@@ -70,16 +80,8 @@ struct EssaiActivite {
 
     @MainActor static func planche(_ etat: AffichageSession, taille: DynamicTypeSize) -> some View {
         VStack(spacing: 10) {
-            HStack(spacing: 20) {
-                HStack(spacing: 6) {
-                    FlammeSession()
-                    Color.clear.frame(width: 92, height: 24)
-                    SymboleSession(etat: etat)
-                }.padding(6).background(.black, in: Capsule())
-                FlammeSession().frame(width: 34, height: 34).background(.black, in: Circle())
-            }
             VStack(spacing: 4) {
-                HStack { FlammeSession(); Spacer(); SymboleSession(etat: etat) }
+                HStack { MarqueIlot(); Spacer(); StatutSession(etat: etat) }
                 BasIlotSession(etat: etat)
             }.padding(16).frame(width: 300).background(.black, in: RoundedRectangle(cornerRadius: 28))
             CarteSession(etat: etat).frame(width: 288)
@@ -120,11 +122,26 @@ struct EssaiActivite {
         print("Flamme \(echelle)×, bornes \(gauche)...\(droite) et \(haut)...\(bas) dans \(largeur) × \(hauteur) pixels.")
     }
 
+    @MainActor static func verifierVoyant(_ etat: AffichageSession, echelle: CGFloat) {
+        let rendu = ImageRenderer(content: VoyantSession(etat: etat))
+        rendu.scale = echelle
+        guard let image = rendu.cgImage else { fatalError("Voyant absent") }
+        let donnees = pixels(image)
+        let i = (image.width * (image.height / 2) + image.width / 2) * 4
+        let r = donnees[i], v = donnees[i+1], b = donnees[i+2]
+        switch etat {
+        case .ouverte: precondition(v > r && v > b)
+        case .incertain: precondition(r > v && v > 100 && v > b)
+        case .erreur: precondition(r > v && v < 100 && r > b)
+        }
+    }
+
     @MainActor static func verifierStabilite(_ etats: [AffichageSession], largeur: CGFloat,
                                              taille: DynamicTypeSize, echelle: CGFloat) {
         func dessin(_ etat: AffichageSession) -> [UInt8] {
             let contenu = VStack {
-                SymboleSession(etat: etat)
+                VoyantSession(etat: etat)
+                HStack { MarqueIlot(); Spacer(); StatutSession(etat: etat) }
                 BasIlotSession(etat: etat)
                 CarteSession(etat: etat)
             }.environment(\.dynamicTypeSize, taille).frame(width: largeur)
@@ -151,18 +168,22 @@ struct EssaiActivite {
         let maintenant = Date()
         try verifierCycle(maintenant)
         let cible = URL(fileURLWithPath: CommandLine.arguments[1])
-        let etats = [nil, maintenant.addingTimeInterval(1800), maintenant].map {
+        let phases = [nil, maintenant.addingTimeInterval(1800), maintenant].map {
             AffichageSession(etat: .init(deconnexion: $0), perime: false, maintenant: maintenant)
         }
-        precondition(etats == [.ouverte, .ouverte, .incertain])
+        let erreur = AffichageSession(etat: .init(deconnexion: nil, interrompue: true), perime: false)
+        precondition(phases == [.ouverte, .ouverte, .incertain] && erreur == .erreur)
+        let etats = [phases[0], phases[2], erreur]
+        precondition(etats[0].action == "Reprendre la session" && etats[1].statut == "À vérifier")
         var maximum: CGFloat = 0
         var horsLimites = 0
         for (index, etat) in etats.enumerated() {
+            for echelle: CGFloat in [2, 3] { verifierVoyant(etat, echelle: echelle) }
             for taille: DynamicTypeSize in [.small, .large, .xxxLarge, .accessibility5] {
                 if index == 0 {
                     for largeur: CGFloat in [228, 268, 300, 344, 370] {
                         for echelle: CGFloat in [2, 3] {
-                            verifierStabilite(etats, largeur: largeur, taille: taille, echelle: echelle)
+                            verifierStabilite(phases, largeur: largeur, taille: taille, echelle: echelle)
                         }
                     }
                 }
@@ -171,7 +192,7 @@ struct EssaiActivite {
                     let mesure = ImageRenderer(content: carte.frame(width: largeur))
                     guard let image = mesure.uiImage else { fatalError("Rendu de la carte indisponible") }
                     maximum = max(maximum, image.size.height)
-                    if image.size.height > 160 || image.size.height <= 32 {
+                    if image.size.height > 160 || image.size.height < 112 {
                         horsLimites += 1
                         let detail = "Carte \(index), \(taille), \(largeur) pt, hauteur \(image.size.height) pt\n"
                         FileHandle.standardError.write(Data(detail.utf8))
@@ -190,6 +211,7 @@ struct EssaiActivite {
         }
         precondition(horsLimites == 0, "\(horsLimites) cartes hors limites")
         print("40 comparaisons identiques au pixel près entre premier plan et arrière-plan.")
+        print("Voyants vert, orange et rouge contrôlés à 2× et 3×.")
         print("Cycle, confidentialité, 96 cartes et 3 planches de l’activité vérifiés. Hauteur maximale \(maximum) pt.")
     }
 }
