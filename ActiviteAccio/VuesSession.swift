@@ -60,11 +60,6 @@ struct DetailsSession: View {
     @Environment(\.accessibilityReduceMotion) private var reduire
     @Environment(\.isLuminanceReduced) private var veille
 
-    private var titre: some View {
-        Text(etat.titre).font(.headline).foregroundStyle(.white)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
     private var marque: some View {
         Text("Accio PC").font(.caption).foregroundStyle(.white.opacity(0.82))
     }
@@ -93,26 +88,30 @@ struct DetailsSession: View {
             .fixedSize()
     }
 
+    private func ligne(_ libelle: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(libelle).font(.headline).foregroundStyle(.white)
+                .fixedSize().accessibilityLabel(etat.titre)
+            Spacer(minLength: 8)
+            temps
+        }
+    }
+
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    titre
-                    marque
-                }.fixedSize()
-                Spacer(minLength: 0)
-                if etat != .incertain { temps }
-            }
-            // En gros caractères, donner toute la première ligne au statut.
-            // La durée partage alors la seconde ligne avec le nom de l’app.
-            VStack(alignment: .leading, spacing: 4) {
-                titre
-                HStack(spacing: 6) {
-                    marque.lineLimit(1).minimumScaleFactor(0.75)
-                    Spacer(minLength: 0)
-                    if etat != .incertain { temps }
+        VStack(alignment: .leading, spacing: 2) {
+            if etat == .incertain {
+                Text(etat.titre).font(.headline).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                // Le nom de l’app n’entre jamais dans l’alignement du temps.
+                ViewThatFits(in: .horizontal) {
+                    ligne(etat.titre)
+                    ligne(etat.avecHeures ? "Durée" : "Fin dans")
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            marque
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .contentTransition(reduire || veille ? .identity : .opacity)

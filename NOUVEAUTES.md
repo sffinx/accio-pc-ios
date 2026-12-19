@@ -6,6 +6,7 @@ Une section par version publiée, la plus récente en tête. Son titre est la ve
 
 - Dans la Dynamic Island dépliée, le nom Accio PC et le compteur restent à distance des coins arrondis.
 - Quand plusieurs activités se partagent la Dynamic Island, la flamme est centrée dans sa bulle.
+- Sur l’écran verrouillé et dans la Dynamic Island, le compteur s’aligne sur son libellé, même en grands caractères.
 
 ## 0.17.25-alpha
 

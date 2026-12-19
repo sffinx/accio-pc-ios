@@ -69,19 +69,25 @@ struct EssaiActivite {
         .environment(\.dynamicTypeSize, taille)
     }
 
+    static func pixels(_ image: CGImage) -> [UInt8] {
+        let largeur = image.width, hauteur = image.height
+        let format = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let contexte = CGContext(data: nil, width: largeur, height: hauteur, bitsPerComponent: 8,
+                                       bytesPerRow: largeur * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format),
+              let donnees = contexte.data else { fatalError("Pixels indisponibles") }
+        contexte.draw(image, in: CGRect(x: 0, y: 0, width: largeur, height: hauteur))
+        return Array(UnsafeBufferPointer(start: donnees.assumingMemoryBound(to: UInt8.self), count: largeur * hauteur * 4))
+    }
+
     @MainActor static func verifierCentrage(_ echelle: CGFloat) {
         let rendu = ImageRenderer(content: FlammeSession().frame(width: 28, height: 28))
         rendu.scale = echelle
         guard let image = rendu.cgImage else { fatalError("Rendu de flamme indisponible") }
         let largeur = image.width, hauteur = image.height
-        guard let contexte = CGContext(data: nil, width: largeur, height: hauteur, bitsPerComponent: 8,
-                                       bytesPerRow: largeur, space: nil, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue),
-              let donnees = contexte.data else { fatalError("Masque de flamme indisponible") }
-        contexte.draw(image, in: CGRect(x: 0, y: 0, width: largeur, height: hauteur))
-        let alpha = donnees.assumingMemoryBound(to: UInt8.self)
+        let rgba = pixels(image)
         var gauche = largeur, droite = -1, haut = hauteur, bas = -1
         for y in 0..<hauteur {
-            for x in 0..<largeur where alpha[y * largeur + x] >= 128 {
+            for x in 0..<largeur where rgba[(y * largeur + x) * 4 + 3] >= 128 {
                 gauche = min(x, gauche)
                 droite = max(x, droite)
                 haut = min(y, haut)
@@ -95,6 +101,35 @@ struct EssaiActivite {
         print("Flamme \(echelle)×, bornes \(gauche)...\(droite) et \(haut)...\(bas) dans \(largeur) × \(hauteur) pixels.")
     }
 
+    // Mesurer le bas de l’encre des deux textes. La marque, plus bas, est
+    // séparée par une rangée vide. Les glyphes ronds peuvent dépasser la ligne.
+    @MainActor static func ecart(_ etat: AffichageSession, largeur: CGFloat,
+                                 taille: DynamicTypeSize, echelle: CGFloat) -> CGFloat {
+        let vue = BasIlotSession(etat: etat).environment(\.dynamicTypeSize, taille).frame(width: largeur)
+        let rendu = ImageRenderer(content: vue)
+        rendu.scale = echelle
+        guard let image = rendu.cgImage else { fatalError("Détails indisponibles") }
+        let rgba = pixels(image)
+        var titre = -1, temps = -1, deuxiemeLigne = false
+        for y in 0..<image.height {
+            var blanc = false
+            for x in 0..<image.width {
+                let i = (y * image.width + x) * 4
+                if rgba[i+3] < 128 { continue }
+                precondition(x >= Int(5 * echelle) && x < image.width - Int(5 * echelle), "Marge latérale perdue")
+                if rgba[i+1] > rgba[i] {
+                    temps = y
+                } else {
+                    blanc = true
+                }
+            }
+            if blanc && !deuxiemeLigne { titre = y }
+            if !blanc && titre >= 0 { deuxiemeLigne = true }
+        }
+        precondition(titre >= 0 && temps >= 0, "Texte ou temps absent")
+        return CGFloat(abs(titre - temps)) / echelle
+    }
+
     @MainActor static func main() throws {
         verifierCentrage(2)
         verifierCentrage(3)
@@ -104,9 +139,22 @@ struct EssaiActivite {
         let etats: [AffichageSession] = [.ouverte(maintenant.addingTimeInterval(-28425)),
                                        .enArrierePlan(maintenant.addingTimeInterval(1476)), .incertain]
         var maximum: CGFloat = 0
+        var ecartMax: CGFloat = 0
         var horsLimites = 0
         for (index, etat) in etats.enumerated() {
             for taille: DynamicTypeSize in [.small, .large, .xxxLarge, .accessibility5] {
+                if etat != .incertain {
+                    for largeur: CGFloat in [228, 268, 300, 344, 370] {
+                        for echelle: CGFloat in [2, 3] {
+                            let distance = ecart(etat, largeur: largeur, taille: taille, echelle: echelle)
+                            ecartMax = max(ecartMax, distance)
+                            if distance > 1 {
+                                let detail = "Écart \(distance) pt à \(largeur) pt, \(taille), \(echelle)×\n"
+                                FileHandle.standardError.write(Data(detail.utf8))
+                            }
+                        }
+                    }
+                }
                 for largeur: CGFloat in [268, 288, 320, 361, 398, 430, 512, 720] {
                     let carte = CarteSession(etat: etat).environment(\.dynamicTypeSize, taille)
                     let mesure = ImageRenderer(content: carte.frame(width: largeur))
@@ -130,6 +178,8 @@ struct EssaiActivite {
             try png.write(to: cible.appendingPathComponent("activite-\(index).png"))
         }
         precondition(horsLimites == 0, "\(horsLimites) cartes hors limites")
+        precondition(ecartMax <= 1, "Compteur décalé de \(ecartMax) points")
+        print("80 alignements, écart maximal \(ecartMax) pt.")
         print("Cycle, confidentialité, 96 cartes et 3 planches de l’activité vérifiés. Hauteur maximale \(maximum) pt.")
     }
 }

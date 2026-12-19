@@ -37,7 +37,7 @@ def verifier(tmp):
     subprocess.run(["codesign", "--force", "--sign", "-", banc], check=True)
     activite = tmp / "BancActivite"
     subprocess.run(["xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk, "-target", platform.machine() + "-apple-ios17.0-simulator",
-                    "-swift-version", "5", "-parse-as-library", "AccioPC/Utility/SessionAccio.swift",
+                    "-swift-version", "5", "-O", "-parse-as-library", "AccioPC/Utility/SessionAccio.swift",
                     "AccioPC/Utility/AccioActiviteSession.swift", "ActiviteAccio/VuesSession.swift",
                     "BuildScripts/Tests/activite.swift", "-o", activite], check=True)
     subprocess.run(["codesign", "--force", "--sign", "-", activite], check=True)
